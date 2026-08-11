@@ -666,9 +666,17 @@ fn clean(runtime: &Runtime, level: CleanLevel) -> BuildResult<()> {
     release_cleanup_desktop(runtime, level)?;
     require_cleanup_process_safety(runtime, &plan, false)?;
     // A failed cleanup must still hand the rescued executables back before it
-    // reports, so both results are collected and then raised.
+    // reports, so both results are collected and then raised. A supervised
+    // clean leaves them parked instead: Builder General's postcondition scan
+    // requires every declared target to be absent, and the next Builder
+    // command restores the holdings on startup.
     let cleaned = execute_cleanup(runtime, &plan).and_then(|report| report.require_success());
-    let restored = restore_rescued_outputs(runtime);
+    let supervised = std::env::var_os(builder_core::CLEAN_PLAN_TOKEN_ENV).is_some();
+    let restored = if cleaned.is_ok() && supervised {
+        Ok(())
+    } else {
+        restore_rescued_outputs(runtime)
+    };
     cleaned?;
     restored?;
     if runtime.dry_run() {
