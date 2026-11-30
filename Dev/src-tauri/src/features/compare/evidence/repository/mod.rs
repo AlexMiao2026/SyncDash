@@ -15,7 +15,8 @@ mod tests;
 use std::sync::Mutex;
 
 use super::model::error::CompareResultRepositoryError;
-use super::persistence::CompareResultPersistence;
+use super::model::set_aside::SetAsideCompareResult;
+use super::persistence::{CompareResultPersistence, LoadedCompareResults};
 use super::state::CompareResultStore;
 
 use self::error::storage_error;
@@ -44,13 +45,25 @@ impl Default for CompareResultRepository {
 }
 
 impl CompareResultRepository {
-    pub(crate) fn open_default() -> Result<Self, CompareResultRepositoryError> {
+    /// Opens this machine's retained results. A stored result that fails validation does not fail
+    /// the opening: it is set aside, and the caller is handed each one to report.
+    pub(crate) fn open_default(
+    ) -> Result<(Self, Vec<SetAsideCompareResult>), CompareResultRepositoryError> {
         let (persistence, loaded) = CompareResultPersistence::open_default()
             .map_err(|error| storage_error("Cannot open durable Compare results", error))?;
-        Ok(Self {
+        Ok(Self::with_persistence(persistence, loaded))
+    }
+
+    fn with_persistence(
+        persistence: CompareResultPersistence,
+        mut loaded: LoadedCompareResults,
+    ) -> (Self, Vec<SetAsideCompareResult>) {
+        let set_aside = std::mem::take(&mut loaded.set_aside);
+        let repository = Self {
             store: Mutex::new(CompareResultStore::from_loaded(loaded)),
             persistence: Some(persistence),
-        })
+        };
+        (repository, set_aside)
     }
 
     #[cfg(test)]
@@ -62,12 +75,11 @@ impl CompareResultRepository {
     }
 
     #[cfg(test)]
-    fn open_at(path: std::path::PathBuf) -> Result<Self, CompareResultRepositoryError> {
+    fn open_at(
+        path: std::path::PathBuf,
+    ) -> Result<(Self, Vec<SetAsideCompareResult>), CompareResultRepositoryError> {
         let (persistence, loaded) = CompareResultPersistence::open_at(path)
             .map_err(|error| storage_error("Cannot open durable Compare results", error))?;
-        Ok(Self {
-            store: Mutex::new(CompareResultStore::from_loaded(loaded)),
-            persistence: Some(persistence),
-        })
+        Ok(Self::with_persistence(persistence, loaded))
     }
 }

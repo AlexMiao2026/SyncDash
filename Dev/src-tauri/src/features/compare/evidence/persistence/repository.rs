@@ -1,4 +1,5 @@
-//! Locked persistence coordinator and crash-safe publication protocol.
+//! Locked persistence coordinator, crash-safe publication protocol, and the startup pass that sets
+//! aside stored results this build cannot validate.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -11,6 +12,7 @@ use syncdash::fs::local_root::LocalRoot;
 use crate::contracts::compare::CompareIdentity;
 
 use super::super::model::result::CompareResultVersion;
+use super::super::model::set_aside::SetAsideCompareResult;
 use super::artifact_codec::{read_result_artifact, write_result_artifact};
 use super::artifact_validation::validate_compare_result;
 use super::error::invalid_data;
@@ -19,13 +21,26 @@ use super::integrity::{calculate_result_checksum, index_envelope, require_genera
 use super::io::{serialize_json, write_staged};
 use super::paths::{
     index_path, lock_path, parse_result_file_name, result_directory, result_file_name, result_path,
-    root_directory,
+    root_directory, set_aside_directory, set_aside_path,
 };
 use super::schema::{IndexEnvelope, IndexState};
 use super::{
     CompareResultPersistence, LoadedCompareResults, PersistedForget, PersistedPublication,
-    INDEX_FILE_NAME, LOCK_FILE_NAME, RESULT_DIRECTORY_NAME, STORE_DIRECTORY_NAME,
+    INDEX_FILE_NAME, LOCK_FILE_NAME, RESULT_DIRECTORY_NAME, SET_ASIDE_DIRECTORY_NAME,
+    STORE_DIRECTORY_NAME,
 };
+
+const SET_ASIDE_NAME_ATTEMPTS: u32 = 1000;
+
+/// What the unindexed-artifact sweep does with an artifact it cannot validate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InvalidUnindexedArtifact {
+    /// Mid-session this process cannot have left one, so the operation stops rather than guess;
+    /// the next startup sets it aside.
+    Refuse,
+    /// At startup it may be what an interrupted set-aside left between its index write and its move.
+    SetAside,
+}
 
 impl CompareResultPersistence {
     pub(in crate::features::compare::evidence) fn open_default(
@@ -40,7 +55,10 @@ impl CompareResultPersistence {
             root: LocalRoot::create(path)?,
         };
         persistence.root.create_directory_all(&result_directory())?;
-        let loaded = persistence.with_lock(|this| this.load_locked())?;
+        let loaded = {
+            let _lock = persistence.lock_store()?;
+            persistence.open_locked()?
+        };
         Ok((persistence, loaded))
     }
 
@@ -180,12 +198,19 @@ impl CompareResultPersistence {
         &self,
         operation: impl FnOnce(&Self) -> std::io::Result<T>,
     ) -> std::io::Result<T> {
+        let _lock = self.lock_store()?;
+        self.clean_unindexed_artifacts_locked(InvalidUnindexedArtifact::Refuse)?;
+        operation(self)
+    }
+
+    /// Takes the store lock, held until the returned handle drops, discards staged files an
+    /// interrupted write left behind, and creates the index of a new store.
+    fn lock_store(&self) -> std::io::Result<std::fs::File> {
         let lock = self.root.open_lock_file(&lock_path())?;
         lock.lock()?;
         self.clean_staging_files_locked()?;
         self.ensure_index_locked()?;
-        self.clean_unindexed_artifacts_locked()?;
-        operation(self)
+        Ok(lock)
     }
 
     fn ensure_index_locked(&self) -> std::io::Result<()> {
@@ -214,12 +239,46 @@ impl CompareResultPersistence {
         }
     }
 
-    fn load_locked(&self) -> std::io::Result<LoadedCompareResults> {
-        let index = self.read_index_locked()?;
+    /// Startup validation of every artifact. One this build cannot validate is removed from the
+    /// index before anything is loaded and its bytes are moved to `set-aside/`, so it is never
+    /// shown or executed and the results that do validate still open.
+    fn open_locked(&self) -> std::io::Result<LoadedCompareResults> {
+        let mut index = self.read_index_locked()?;
         self.validate_root_inventory_locked()?;
+        let mut rejected = Vec::new();
         for indexed in index.state.results.values() {
-            self.read_result_locked(&indexed.identity, Some(indexed.artifact_checksum.as_str()))?;
+            match self
+                .read_result_locked(&indexed.identity, Some(indexed.artifact_checksum.as_str()))
+            {
+                Ok(_) => {}
+                Err(error) if condemns_stored_result(&error) => {
+                    rejected.push((indexed.identity.clone(), error));
+                }
+                Err(error) => return Err(error),
+            }
         }
+        let mut set_aside = Vec::with_capacity(rejected.len());
+        if !rejected.is_empty() {
+            let mut next = index.state.clone();
+            for (identity, _) in &rejected {
+                next = next.forget(identity)?;
+            }
+            let next = index_envelope(next)?;
+            // The index is written before any artifact moves: an interruption then leaves only
+            // unindexed artifacts that fail validation, which the next startup's sweep sets aside.
+            self.write_index_locked(&next)?;
+            for (identity, error) in rejected {
+                set_aside.push(SetAsideCompareResult {
+                    job_name: index.state.job_names.get(&identity.job_id).cloned(),
+                    reason: describe_rejection(&identity.result_id, &error),
+                    moved_to: self.set_aside_artifact_locked(&identity.result_id)?,
+                    result_id: identity.result_id,
+                });
+            }
+            index = next;
+        }
+        set_aside
+            .extend(self.clean_unindexed_artifacts_locked(InvalidUnindexedArtifact::SetAside)?);
         let latest_by_scope = index
             .state
             .latest_by_scope
@@ -243,6 +302,7 @@ impl CompareResultPersistence {
                 .collect(),
             latest_by_scope,
             job_names: index.state.job_names.into_iter().collect(),
+            set_aside,
         })
     }
 
@@ -299,7 +359,12 @@ impl CompareResultPersistence {
         self.clean_staging_in_directory(&result_directory(), RESULT_DIRECTORY_NAME)
     }
 
-    fn clean_unindexed_artifacts_locked(&self) -> std::io::Result<()> {
+    /// Removes the artifacts of publications whose index write never committed, and returns any
+    /// unindexed artifact that failed validation and was set aside instead.
+    fn clean_unindexed_artifacts_locked(
+        &self,
+        invalid: InvalidUnindexedArtifact,
+    ) -> std::io::Result<Vec<SetAsideCompareResult>> {
         let index = self.read_index_locked()?;
         let indexed_names = index
             .state
@@ -307,6 +372,7 @@ impl CompareResultPersistence {
             .keys()
             .map(|result_id| result_file_name(result_id))
             .collect::<HashSet<_>>();
+        let mut set_aside = Vec::new();
         for name in self.root.read_directory_names(&result_directory())? {
             if indexed_names.contains(name.as_str()) {
                 continue;
@@ -319,17 +385,65 @@ impl CompareResultPersistence {
             };
             let path = result_path(result_id)?;
             let opened = self.root.open_read(&path)?;
-            let orphan = read_result_artifact(&self.root, &path, None)?;
-            if orphan.identity.result_id != result_id {
-                return Err(invalid_data(format!(
-                    "uncommitted Compare artifact '{result_id}' contains result '{}'",
-                    orphan.identity.result_id
-                )));
+            let validated = read_result_artifact(&self.root, &path, None).and_then(|orphan| {
+                if orphan.identity.result_id == result_id {
+                    Ok(())
+                } else {
+                    Err(invalid_data(format!(
+                        "uncommitted Compare artifact '{result_id}' contains result '{}'",
+                        orphan.identity.result_id
+                    )))
+                }
+            });
+            match validated {
+                Ok(()) => {
+                    self.root.remove_open_file(&path, &opened)?;
+                    self.root.sync_parent(&path)?;
+                }
+                Err(error)
+                    if invalid == InvalidUnindexedArtifact::SetAside
+                        && error.kind() == std::io::ErrorKind::InvalidData =>
+                {
+                    drop(opened);
+                    set_aside.push(SetAsideCompareResult {
+                        result_id: result_id.to_string(),
+                        job_name: None,
+                        reason: error.to_string(),
+                        moved_to: self.set_aside_artifact_locked(result_id)?,
+                    });
+                }
+                Err(error) => return Err(error),
             }
-            self.root.remove_open_file(&path, &opened)?;
-            self.root.sync_parent(&path)?;
         }
-        Ok(())
+        Ok(set_aside)
+    }
+
+    /// Moves a result's artifact into `set-aside/` without replacing anything already there, and
+    /// returns where it went, or `None` when there was no artifact to move.
+    fn set_aside_artifact_locked(&self, result_id: &str) -> std::io::Result<Option<PathBuf>> {
+        let source = result_path(result_id)?;
+        match self.root.open_read(&source) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        }
+        self.root.create_directory_all(&set_aside_directory())?;
+        for attempt in 0..SET_ASIDE_NAME_ATTEMPTS {
+            let destination = set_aside_path(result_id, attempt)?;
+            match self.root.rename_noreplace(&source, &destination) {
+                Ok(()) => {
+                    self.root.sync_parent(&destination)?;
+                    self.root.sync_parent(&source)?;
+                    return Ok(Some(self.root.display_path().join(destination.as_str())));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("no free name to set aside Compare result '{result_id}'"),
+        ))
     }
 
     fn clean_staging_in_directory(
@@ -358,7 +472,10 @@ impl CompareResultPersistence {
     fn validate_root_inventory_locked(&self) -> std::io::Result<()> {
         for name in self.root.read_directory_names(&root_directory())? {
             match name.as_str() {
-                INDEX_FILE_NAME | LOCK_FILE_NAME | RESULT_DIRECTORY_NAME => {}
+                INDEX_FILE_NAME
+                | LOCK_FILE_NAME
+                | RESULT_DIRECTORY_NAME
+                | SET_ASIDE_DIRECTORY_NAME => {}
                 unexpected => {
                     return Err(invalid_data(format!(
                         "unexpected entry '{unexpected}' in the Compare-result store"
@@ -367,5 +484,28 @@ impl CompareResultPersistence {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether a failure to read a stored result describes that result's evidence, rather than this
+/// machine's ability to read it.
+///
+/// Only those are set aside: a permission or device error says nothing about the evidence, and
+/// removing a result from the index over one would discard a result that may be intact.
+fn condemns_stored_result(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::InvalidData | std::io::ErrorKind::NotFound
+    )
+}
+
+fn describe_rejection(result_id: &str, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        format!(
+            "its artifact '{RESULT_DIRECTORY_NAME}/{}' is missing",
+            result_file_name(result_id)
+        )
+    } else {
+        error.to_string()
     }
 }

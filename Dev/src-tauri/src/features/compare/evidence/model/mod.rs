@@ -4,4 +4,5 @@ pub(crate) mod error;
 pub(crate) mod execution;
 pub(crate) mod result;
 pub(crate) mod scope;
+pub(crate) mod set_aside;
 pub(crate) mod verification;

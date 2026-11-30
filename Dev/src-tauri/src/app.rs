@@ -37,10 +37,16 @@ pub(crate) fn run() {
     }
     let lifecycle = Arc::new(RunLifecycle::default());
     let authorizations = Arc::new(OperationAuthorizationStore::default());
-    let results = Arc::new(
-        CompareResultRepository::open_default()
-            .expect("durable Compare-result repository must pass integrity validation"),
-    );
+    let (results, set_aside) = CompareResultRepository::open_default().unwrap_or_else(|error| {
+        // A stored result that fails validation is set aside instead of failing the opening. What
+        // still lands here is the store itself — its index, a directory, or an I/O error.
+        syncdash::log_error!("app", "Cannot open the retained Compare results: {error}");
+        panic!("durable Compare-result repository must open: {error}")
+    });
+    for result in &set_aside {
+        syncdash::log_warn!("app", "{result}");
+    }
+    let results = Arc::new(results);
     let autoscan = Arc::new(AutoScanController::new(
         results.clone(),
         authorizations.clone(),

@@ -19,11 +19,14 @@ use syncdash::fs::local_root::LocalRoot;
 
 use super::model::result::CompareResultVersion;
 use super::model::scope::CompareScope;
+use super::model::set_aside::SetAsideCompareResult;
 use crate::contracts::compare::CompareIdentity;
 
 pub(super) const STORE_SCHEMA: u32 = 1;
 pub(super) const STORE_DIRECTORY_NAME: &str = "compare-results";
 pub(super) const RESULT_DIRECTORY_NAME: &str = "results";
+/// Artifacts startup could not validate. The store never reads them back.
+pub(super) const SET_ASIDE_DIRECTORY_NAME: &str = "set-aside";
 pub(super) const INDEX_FILE_NAME: &str = "index.json";
 pub(super) const LOCK_FILE_NAME: &str = ".compare-results.lock";
 pub(super) const RESULT_FILE_SUFFIX: &str = ".jsonl";
@@ -37,6 +40,8 @@ pub(super) struct LoadedCompareResults {
     pub(super) identities_by_id: HashMap<String, CompareIdentity>,
     pub(super) latest_by_scope: HashMap<CompareScope, CompareIdentity>,
     pub(super) job_names: HashMap<String, String>,
+    /// Results this opening moved out of the store because they failed validation.
+    pub(super) set_aside: Vec<SetAsideCompareResult>,
 }
 
 pub(super) struct PersistedPublication {

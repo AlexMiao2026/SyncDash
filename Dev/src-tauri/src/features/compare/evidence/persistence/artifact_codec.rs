@@ -251,11 +251,102 @@ fn read_json_line<T: for<'de> Deserialize<'de> + Serialize>(
     canonical.push(b'\n');
     if canonical != line {
         return Err(invalid_data(format!(
-            "Compare artifact '{}' contains a non-canonical or unknown record field",
-            relative.as_str()
+            "Compare artifact '{}' {}",
+            relative.as_str(),
+            describe_non_canonical(&line, &canonical)
         )));
     }
     Ok(value)
+}
+
+/// Says how a stored record differs from this build's encoding of the value read back from it.
+///
+/// A field can be absent without failing the parse only where its record type supplies a default,
+/// so an absent field means the writer's type did not have it yet. An unknown field is one a record
+/// type without `deny_unknown_fields` dropped while reading.
+fn describe_non_canonical(stored: &[u8], canonical: &[u8]) -> String {
+    let (Ok(stored), Ok(canonical)) = (
+        serde_json::from_slice::<serde_json::Value>(stored),
+        serde_json::from_slice::<serde_json::Value>(canonical),
+    ) else {
+        return "contains a record this build does not re-encode identically".to_string();
+    };
+    let mut drift = FieldDrift::default();
+    drift.collect("", &stored, &canonical);
+    let mut findings = Vec::new();
+    if !drift.absent.is_empty() {
+        findings.push(format!(
+            "lacks the field(s) {} that this build writes, so an older SyncDash build most likely wrote it",
+            drift.absent.join(", ")
+        ));
+    }
+    if !drift.unknown.is_empty() {
+        findings.push(format!(
+            "has the field(s) {} that this build does not read",
+            drift.unknown.join(", ")
+        ));
+    }
+    if !drift.respelled.is_empty() {
+        findings.push(format!(
+            "encodes the field(s) {} differently from this build",
+            drift.respelled.join(", ")
+        ));
+    }
+    if findings.is_empty() {
+        findings.push(
+            "differs from this build's encoding only in spacing, key order, or escaping"
+                .to_string(),
+        );
+    }
+    let record = stored
+        .get("record")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("unlabelled");
+    format!("has a '{record}' record that {}", findings.join("; "))
+}
+
+/// Field paths at which a stored record and its canonical re-encoding disagree.
+#[derive(Default)]
+struct FieldDrift {
+    absent: Vec<String>,
+    unknown: Vec<String>,
+    respelled: Vec<String>,
+}
+
+impl FieldDrift {
+    fn collect(&mut self, path: &str, stored: &serde_json::Value, canonical: &serde_json::Value) {
+        use serde_json::Value;
+
+        match (stored, canonical) {
+            (Value::Object(stored), Value::Object(canonical)) => {
+                for (key, canonical_value) in canonical {
+                    let field = field_path(path, key);
+                    match stored.get(key) {
+                        Some(stored_value) => self.collect(&field, stored_value, canonical_value),
+                        None => self.absent.push(field),
+                    }
+                }
+                for key in stored.keys().filter(|key| !canonical.contains_key(*key)) {
+                    self.unknown.push(field_path(path, key));
+                }
+            }
+            (Value::Array(stored), Value::Array(canonical)) if stored.len() == canonical.len() => {
+                for (position, (stored, canonical)) in stored.iter().zip(canonical).enumerate() {
+                    self.collect(&format!("{path}[{position}]"), stored, canonical);
+                }
+            }
+            _ if stored != canonical => self.respelled.push(path.to_string()),
+            _ => {}
+        }
+    }
+}
+
+fn field_path(parent: &str, key: &str) -> String {
+    if parent.is_empty() {
+        key.to_string()
+    } else {
+        format!("{parent}.{key}")
+    }
 }
 
 fn checked_record_count(
