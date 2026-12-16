@@ -1,4 +1,5 @@
 target/
+out/
 .rescue/
 .operation.lock
 .checkout-id

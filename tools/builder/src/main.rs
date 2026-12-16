@@ -16,7 +16,13 @@ const PROJECT_ID: &str = "syncdash";
 const PROJECT_NAME: &str = "SyncDash";
 const VITE_PORT: u16 = 5173;
 const BUNDLE_ID: &str = "com.dosmiao.syncdash";
-const RESCUE_DIRECTORY: &str = "tools/builder/.rescue";
+/// Windows keeps every packaged output inside the checkout, in the layout the macOS artifact
+/// store uses, outside every build and deep cleanup target: `-c` leaves the apps in place and
+/// running, and only purge removes them.
+const WINDOWS_OUTPUT_HOME: &str = "tools/builder/out";
+/// Where a supervised clean used to park Windows outputs before they moved out of the Cargo
+/// target; read only to bring them home.
+const LEGACY_RESCUE_DIRECTORY: &str = "tools/builder/.rescue";
 const PACKAGED_TIERS: [Tier; 3] = [Tier::Dist, Tier::Max, Tier::Release];
 
 fn main() -> ExitCode {
@@ -44,8 +50,8 @@ fn run() -> BuildResult<()> {
     } else {
         None
     };
-    if command_requires_restored_outputs(&command) {
-        restore_rescued_outputs(&runtime)?;
+    if command_requires_adopted_outputs(&command) {
+        adopt_legacy_windows_outputs(&runtime)?;
     }
 
     match command.as_slice() {
@@ -102,15 +108,16 @@ fn command_requires_operation_lock(command: &[String]) -> bool {
     })
 }
 
-/// Commands that read or write a packaged output, so an interrupted cleanup's
-/// held executables must be back in place before they run.
-fn command_requires_restored_outputs(command: &[String]) -> bool {
+/// Commands that read or write a packaged output, so Windows outputs left in their old homes
+/// must be in the output home before they run. Purge is left out: it removes both homes, and
+/// filling one first would change a target Builder General has already planned.
+fn command_requires_adopted_outputs(command: &[String]) -> bool {
     match command {
         [action] => action == "clean",
         [action, value] => match action.as_str() {
-            "clean" => CleanLevel::parse(value).is_ok(),
-            // `build installer` restores first so a held same-name setup from
-            // an interrupted cleanup can never overwrite the fresh installer.
+            "clean" => CleanLevel::parse(value).is_ok_and(|level| level != CleanLevel::Purge),
+            // `build installer` adopts first so an old same-name setup can
+            // never overwrite the fresh installer.
             "build" => {
                 value == "cli" || value == "installer" || parse_tier_selection(value).is_ok()
             }
@@ -182,17 +189,33 @@ fn cli_store_relative(runtime: &Runtime) -> PathBuf {
     Path::new("cli").join(cli_file_name(runtime))
 }
 
-/// Windows keeps each packaged tier inside the checkout at the documented
-/// `target/builder-tiers/<tier>/` home; build/deep cleanup rescues the
-/// executable across the deletion and restores it afterwards. macOS keeps
-/// publishing tiers to the durable Builder artifact store.
+fn windows_output_path(runtime: &Runtime, relative: impl AsRef<Path>) -> PathBuf {
+    runtime.path(WINDOWS_OUTPUT_HOME).join(relative)
+}
+
+/// The root a purge removes published outputs from: the checkout's output home on Windows,
+/// the durable Builder artifact namespace on macOS.
+fn published_root(runtime: &Runtime) -> BuildResult<PathBuf> {
+    match runtime.host() {
+        Host::Windows => Ok(runtime.path(WINDOWS_OUTPUT_HOME)),
+        Host::Macos => runtime.project_artifact_root(PROJECT_ID),
+    }
+}
+
 fn tier_desktop_binary(runtime: &Runtime, tier: Tier) -> BuildResult<PathBuf> {
     match runtime.host() {
-        Host::Windows => Ok(runtime
-            .path("target/builder-tiers")
-            .join(tier.key())
-            .join(tier_file_name(runtime, tier))),
+        Host::Windows => Ok(windows_output_path(
+            runtime,
+            tier_store_relative(runtime, tier),
+        )),
         Host::Macos => runtime.artifact_path(PROJECT_ID, tier_store_relative(runtime, tier)),
+    }
+}
+
+fn published_cli(runtime: &Runtime) -> BuildResult<PathBuf> {
+    match runtime.host() {
+        Host::Windows => Ok(windows_output_path(runtime, cli_store_relative(runtime))),
+        Host::Macos => runtime.artifact_path(PROJECT_ID, cli_store_relative(runtime)),
     }
 }
 
@@ -202,7 +225,7 @@ fn free_desktop(runtime: &Runtime) -> BuildResult<()> {
     let needles = [
         format!("{}/", runtime.path("target").display()),
         format!("{}/", runtime.path("node_modules").display()),
-        format!("{}/", runtime.project_artifact_root(PROJECT_ID)?.display()),
+        format!("{}/", published_root(runtime)?.display()),
     ];
     if runtime.dry_run() {
         runtime.print_dry_run("stop this checkout's SyncDash desktop processes");
@@ -253,7 +276,7 @@ fn free_cli(runtime: &Runtime) -> BuildResult<()> {
     }
     let roots = [
         format!("{}/", runtime.path("target").display()),
-        format!("{}/", runtime.project_artifact_root(PROJECT_ID)?.display()),
+        format!("{}/", published_root(runtime)?.display()),
     ];
     let processes = runtime
         .processes_matching(&roots)?
@@ -364,30 +387,27 @@ fn build_cli(runtime: &Runtime) -> BuildResult<()> {
     free_cli(runtime)?;
     runtime.wait_unlocked(&cli_binary(runtime))?;
     let environment = Tier::Dist.release_environment(runtime.host());
-    match runtime.host() {
-        // Windows keeps the CLI at its Cargo output inside the checkout;
-        // build/deep cleanup rescues it alongside the packaged tiers.
-        Host::Windows => runtime.total(|| {
-            cli_step(runtime, "[1/1]", Tier::Dist, &environment)?;
-            runtime.print_artifact(&cli_binary(runtime), "CLI OK - syncdash")
-        }),
-        Host::Macos => {
-            let published_cli = runtime.artifact_path(PROJECT_ID, cli_store_relative(runtime))?;
-            runtime.wait_unlocked(&published_cli)?;
-            runtime.total(|| {
-                cli_step(runtime, "[1/1]", Tier::Dist, &environment)?;
-                free_cli(runtime)?;
-                runtime.wait_unlocked(&cli_binary(runtime))?;
-                runtime.wait_unlocked(&published_cli)?;
-                let published = runtime.publish_artifact_file(
-                    PROJECT_ID,
-                    &cli_binary(runtime),
-                    cli_store_relative(runtime),
-                )?;
-                runtime.print_artifact(&published, "CLI OK - syncdash")
-            })
-        }
-    }
+    let published_cli = published_cli(runtime)?;
+    runtime.wait_unlocked(&published_cli)?;
+    runtime.total(|| {
+        cli_step(runtime, "[1/1]", Tier::Dist, &environment)?;
+        free_cli(runtime)?;
+        runtime.wait_unlocked(&cli_binary(runtime))?;
+        runtime.wait_unlocked(&published_cli)?;
+        let published = match runtime.host() {
+            Host::Windows => {
+                runtime.create_directory(parent_directory(&published_cli)?)?;
+                runtime.copy_file(&cli_binary(runtime), &published_cli)?;
+                published_cli.clone()
+            }
+            Host::Macos => runtime.publish_artifact_file(
+                PROJECT_ID,
+                &cli_binary(runtime),
+                cli_store_relative(runtime),
+            )?,
+        };
+        runtime.print_artifact(&published, "CLI OK - syncdash")
+    })
 }
 
 fn frontend_step(runtime: &Runtime, counter: &str) -> BuildResult<()> {
@@ -625,6 +645,7 @@ fn kill_and_unlock(runtime: &Runtime) -> BuildResult<()> {
             runtime.wait_unlocked(&desktop_binary(runtime))?;
             runtime.wait_unlocked(&runtime.path("target/debug/syncdash-desktop.exe"))?;
             runtime.wait_unlocked(&cli_binary(runtime))?;
+            runtime.wait_unlocked(&published_cli(runtime)?)?;
             for tier in PACKAGED_TIERS {
                 runtime.wait_unlocked(&tier_desktop_binary(runtime, tier)?)?;
             }
@@ -660,25 +681,11 @@ fn clean(runtime: &Runtime, level: CleanLevel) -> BuildResult<()> {
     release_cleanup_desktop(runtime, level)?;
     if level != CleanLevel::Purge {
         adopt_legacy_artifacts(runtime)?;
-        rescue_packaged_outputs(runtime)?;
     }
     require_cleanup_preconditions(runtime, level)?;
     release_cleanup_desktop(runtime, level)?;
     require_cleanup_process_safety(runtime, &plan, false)?;
-    // A failed cleanup must still hand the rescued executables back before it
-    // reports, so both results are collected and then raised. A supervised
-    // clean leaves them parked instead: Builder General's postcondition scan
-    // requires every declared target to be absent, and the next Builder
-    // command restores the holdings on startup.
-    let cleaned = execute_cleanup(runtime, &plan).and_then(|report| report.require_success());
-    let supervised = std::env::var_os(builder_core::CLEAN_PLAN_TOKEN_ENV).is_some();
-    let restored = if cleaned.is_ok() && supervised {
-        Ok(())
-    } else {
-        restore_rescued_outputs(runtime)
-    };
-    cleaned?;
-    restored?;
+    execute_cleanup(runtime, &plan)?.require_success()?;
     if runtime.dry_run() {
         println!("  Cleanup dry run complete; committed dist/ would be preserved.");
     } else {
@@ -733,29 +740,8 @@ fn require_cleanup_process_safety(
     )))
 }
 
-fn rescue_root(runtime: &Runtime) -> PathBuf {
-    runtime.path(RESCUE_DIRECTORY)
-}
-
-/// Windows installers live inside the checkout beside the tier homes; nothing
-/// a Windows build produces is published to the external Builder store.
 fn windows_installer_home(runtime: &Runtime) -> PathBuf {
-    runtime.path("target/builder-installers")
-}
-
-fn rescued_installer_root(runtime: &Runtime) -> PathBuf {
-    rescue_root(runtime).join("installers")
-}
-
-fn rescued_tier_path(runtime: &Runtime, tier: Tier) -> PathBuf {
-    rescue_root(runtime)
-        .join("tiers")
-        .join(tier.key())
-        .join(tier_file_name(runtime, tier))
-}
-
-fn rescued_cli_path(runtime: &Runtime) -> PathBuf {
-    rescue_root(runtime).join("cli").join(cli_file_name(runtime))
+    windows_output_path(runtime, "installers")
 }
 
 fn parent_directory(path: &Path) -> BuildResult<&Path> {
@@ -763,106 +749,72 @@ fn parent_directory(path: &Path) -> BuildResult<&Path> {
         .ok_or_else(|| BuildError::new(format!("path has no parent directory: {}", path.display())))
 }
 
-/// Holds the packaged executables outside the Cargo target tree so a build or
-/// deep cleanup can delete that tree without destroying them. Copying rather
-/// than moving leaves the confirmed plan's target fingerprint intact, so this
-/// runs after the plan is accepted; `restore_rescued_outputs` hands them back.
-fn rescue_packaged_outputs(runtime: &Runtime) -> BuildResult<()> {
+/// Before the output home moved out of the Cargo target, Windows outputs lived in
+/// `target/builder-{tiers,installers}/` with the CLI at its Cargo output, and a supervised
+/// clean parked them in the rescue directory. Brings any found there into the output home; a
+/// copy already in the home was built later and wins. The old target homes are only copied
+/// from, since a running tier holds its file there and the next clean removes them; parked
+/// copies are moved.
+fn adopt_legacy_windows_outputs(runtime: &Runtime) -> BuildResult<()> {
     if runtime.host() != Host::Windows {
         return Ok(());
     }
-    let mut holdings = Vec::new();
+    let parked = runtime.path(LEGACY_RESCUE_DIRECTORY);
+    let mut moves = Vec::new();
     for tier in PACKAGED_TIERS {
-        holdings.push((tier_desktop_binary(runtime, tier)?, rescued_tier_path(runtime, tier)));
+        let name = tier_file_name(runtime, tier);
+        let home = tier_desktop_binary(runtime, tier)?;
+        let parked_tier = parked.join("tiers").join(tier.key()).join(&name);
+        let old_tier = runtime
+            .path("target/builder-tiers")
+            .join(tier.key())
+            .join(&name);
+        moves.push((parked_tier, home.clone(), true));
+        moves.push((old_tier, home, false));
     }
-    holdings.push((cli_binary(runtime), rescued_cli_path(runtime)));
-    for (output, rescued) in holdings {
-        if !output.is_file() {
-            continue;
-        }
-        runtime.create_directory(parent_directory(&rescued)?)?;
-        runtime.copy_file(&output, &rescued)?;
-        if !runtime.dry_run() {
-            println!("  [Rescue] holding {}", output.display());
-        }
-    }
-    for installer in direct_entries_with_suffix(&windows_installer_home(runtime), ".exe", false)? {
-        let name = installer.file_name().ok_or_else(|| {
-            BuildError::new(format!(
-                "installer has no file name: {}",
-                installer.display()
-            ))
-        })?;
-        let rescued = rescued_installer_root(runtime).join(name);
-        runtime.create_directory(parent_directory(&rescued)?)?;
-        runtime.copy_file(&installer, &rescued)?;
-        if !runtime.dry_run() {
-            println!("  [Rescue] holding {}", installer.display());
+    moves.push((
+        parked.join("cli").join(cli_file_name(runtime)),
+        published_cli(runtime)?,
+        true,
+    ));
+    let installers = windows_installer_home(runtime);
+    for (root, move_source) in [
+        (parked.join("installers"), true),
+        (runtime.path("target/builder-installers"), false),
+    ] {
+        for setup in direct_entries_with_suffix(&root, ".exe", false)? {
+            let name = direct_file_name(&setup, "legacy installer")?;
+            moves.push((setup, installers.join(name), move_source));
         }
     }
-    Ok(())
-}
-
-/// Returns the held executables to their in-checkout homes. A cleanup that
-/// fails or is interrupted leaves the holding directory behind, so every
-/// command that reads or writes a packaged output restores it before it runs.
-/// Rescue and restore are one Windows-only mechanism: only Windows has
-/// in-checkout output homes, and restoring into the macOS artifact store would
-/// trip the project-root guard on `copy_file`.
-fn restore_rescued_outputs(runtime: &Runtime) -> BuildResult<()> {
-    if runtime.host() != Host::Windows {
-        return Ok(());
-    }
-    let root = rescue_root(runtime);
-    if !root.exists() {
+    moves.retain(|(source, destination, move_source)| {
+        source.is_file() && (*move_source || !destination.exists())
+    });
+    if moves.is_empty() && !parked.exists() {
         return Ok(());
     }
     if runtime.dry_run() {
-        runtime.print_dry_run("restore held packaged executables");
+        runtime.print_dry_run(&format!(
+            "move legacy Windows outputs into {}",
+            runtime.path(WINDOWS_OUTPUT_HOME).display()
+        ));
         return Ok(());
     }
-    for tier in PACKAGED_TIERS {
-        let rescued = rescued_tier_path(runtime, tier);
-        if !rescued.is_file() {
-            continue;
+    for (source, destination, move_source) in moves {
+        if !destination.exists() {
+            runtime.create_directory(parent_directory(&destination)?)?;
+            runtime.copy_file(&source, &destination)?;
+            println!("  [Adopt] kept {}", destination.display());
         }
-        let output = tier_desktop_binary(runtime, tier)?;
-        free_exact_executable(
-            runtime,
-            &output,
-            &format!("SyncDash {} tier", tier.output_label()),
-        )?;
-        runtime.create_directory(parent_directory(&output)?)?;
-        runtime.copy_file(&rescued, &output)?;
-        runtime.remove_file(&rescued)?;
-        println!("  [Rescue] restored {}", output.display());
+        if move_source {
+            runtime.remove_file(&source)?;
+        }
     }
-    let rescued_cli = rescued_cli_path(runtime);
-    if rescued_cli.is_file() {
-        let output = cli_binary(runtime);
-        // The CLI may be mid-apply and holding root leases, so its release
-        // stays interactive instead of an exact-process kill.
-        free_cli(runtime)?;
-        runtime.wait_unlocked(&output)?;
-        runtime.create_directory(parent_directory(&output)?)?;
-        runtime.copy_file(&rescued_cli, &output)?;
-        runtime.remove_file(&rescued_cli)?;
-        println!("  [Rescue] restored {}", output.display());
+    if !parked.exists() {
+        return Ok(());
     }
-    let home = windows_installer_home(runtime);
-    for rescued in direct_entries_with_suffix(&rescued_installer_root(runtime), ".exe", false)? {
-        let name = rescued.file_name().ok_or_else(|| {
-            BuildError::new(format!("installer has no file name: {}", rescued.display()))
-        })?;
-        let output = home.join(name);
-        free_exact_executable(runtime, &output, "held SyncDash installer")?;
-        runtime.create_directory(&home)?;
-        runtime.copy_file(&rescued, &output)?;
-        runtime.remove_file(&rescued)?;
-        println!("  [Rescue] restored {}", output.display());
-    }
-    require_empty_rescue_root(&root)?;
-    runtime.remove_directory(&root)
+    require_empty_rescue_root(&parked)?;
+    runtime.remove_directory(&parked)
 }
 
 fn require_empty_rescue_root(root: &Path) -> BuildResult<()> {
@@ -894,32 +846,40 @@ fn require_empty_rescue_root(root: &Path) -> BuildResult<()> {
 }
 
 fn adopt_legacy_artifacts(runtime: &Runtime) -> BuildResult<()> {
-    // On Windows `target/builder-tiers/` and the CLI's Cargo output are the
-    // live in-checkout homes protected by rescue, not legacy copies; only
-    // macOS still adopts them into the durable artifact store.
-    if runtime.host() == Host::Macos {
-        for tier in PACKAGED_TIERS {
-            let legacy = runtime.path("target/builder-tiers").join(tier.key());
-            let desktop = legacy.join(tier_file_name(runtime, tier));
-            if desktop.is_file() {
-                runtime.adopt_artifact_file(
-                    PROJECT_ID,
-                    &desktop,
-                    tier_store_relative(runtime, tier),
-                )?;
+    let cli = cli_binary(runtime);
+    match runtime.host() {
+        // A published CLI already in the output home is the kept one.
+        Host::Windows => {
+            let published = published_cli(runtime)?;
+            if cli.is_file() && !published.exists() {
+                runtime.create_directory(parent_directory(&published)?)?;
+                runtime.copy_file(&cli, &published)?;
+                if !runtime.dry_run() {
+                    println!("  [Adopt] kept CLI {}", published.display());
+                }
             }
         }
-
-        let cli = cli_binary(runtime);
-        if cli.is_file() {
-            runtime.adopt_artifact_file(PROJECT_ID, &cli, cli_store_relative(runtime))?;
+        Host::Macos => {
+            for tier in PACKAGED_TIERS {
+                let legacy = runtime.path("target/builder-tiers").join(tier.key());
+                let desktop = legacy.join(tier_file_name(runtime, tier));
+                if desktop.is_file() {
+                    runtime.adopt_artifact_file(
+                        PROJECT_ID,
+                        &desktop,
+                        tier_store_relative(runtime, tier),
+                    )?;
+                }
+            }
+            if cli.is_file() {
+                runtime.adopt_artifact_file(PROJECT_ID, &cli, cli_store_relative(runtime))?;
+            }
         }
     }
 
     let bundle = release_dir(runtime).join("bundle");
     match runtime.host() {
-        // Windows adoption keeps a not-yet-kept setup inside the checkout
-        // installer home; a same-name copy there is the durable one.
+        // A same-name setup already in the installer home is the kept one.
         Host::Windows => {
             let home = windows_installer_home(runtime);
             for setup in direct_entries_with_suffix(&bundle.join("nsis"), ".exe", false)? {
@@ -1260,10 +1220,7 @@ fn require_cleanup_blockers_stopped(
     }
     let mut roots = vec![format!("{}/", runtime.path("target").display())];
     if include_published_artifacts {
-        roots.push(format!(
-            "{}/",
-            runtime.project_artifact_root(PROJECT_ID)?.display()
-        ));
+        roots.push(format!("{}/", published_root(runtime)?.display()));
     }
     let blockers = runtime
         .processes_matching(&roots)?
@@ -1293,7 +1250,7 @@ fn require_installer_processes_stopped(runtime: &Runtime) -> BuildResult<()> {
     }
     let roots = [
         format!("{}/", release_dir(runtime).join("bundle").display()),
-        format!("{}/", runtime.project_artifact_root(PROJECT_ID)?.display()),
+        format!("{}/", published_root(runtime)?.display()),
     ];
     let blockers = runtime
         .processes_matching(&roots)?
@@ -1332,10 +1289,7 @@ fn release_cleanup_desktop(runtime: &Runtime, level: CleanLevel) -> BuildResult<
         format!("{}/", runtime.path("node_modules").display()),
     ];
     if level == CleanLevel::Purge {
-        owned_roots.push(format!(
-            "{}/",
-            runtime.project_artifact_root(PROJECT_ID)?.display()
-        ));
+        owned_roots.push(format!("{}/", published_root(runtime)?.display()));
     }
     let candidates = runtime
         .processes_matching(&owned_roots)?
@@ -1349,10 +1303,9 @@ fn release_cleanup_desktop(runtime: &Runtime, level: CleanLevel) -> BuildResult<
 
 fn reveal(runtime: &Runtime) -> BuildResult<()> {
     match runtime.host() {
-        // Windows keeps every packaged output inside the checkout.
         Host::Windows => {
             let installers = windows_installer_home(runtime);
-            let tiers = runtime.path("target/builder-tiers");
+            let tiers = windows_output_path(runtime, "tiers");
             let target = if installers.is_dir() {
                 installers
             } else if tiers.is_dir() {
@@ -1449,7 +1402,7 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::{
-        command_requires_operation_lock, command_requires_restored_outputs, direct_candidate_paths,
+        command_requires_adopted_outputs, command_requires_operation_lock, direct_candidate_paths,
         is_syncdash_desktop_process, normalize_command, require_real_entry, require_single_pair,
         validate_existing_macos_installer,
     };
@@ -1520,27 +1473,27 @@ mod tests {
     }
 
     #[test]
-    fn output_touching_commands_restore_held_executables_first() {
+    fn output_touching_commands_adopt_legacy_outputs_first() {
         for command in [
             vec!["clean".to_owned()],
             vec!["clean".to_owned(), "deep".to_owned()],
-            vec!["clean".to_owned(), "purge".to_owned()],
             vec!["build".to_owned(), "dist".to_owned()],
             vec!["build".to_owned(), "123".to_owned()],
             vec!["build".to_owned(), "cli".to_owned()],
             vec!["build".to_owned(), "installer".to_owned()],
             vec!["run".to_owned(), "dist".to_owned()],
         ] {
-            assert!(command_requires_restored_outputs(&command), "{command:?}");
+            assert!(command_requires_adopted_outputs(&command), "{command:?}");
         }
         for command in [
+            vec!["clean".to_owned(), "purge".to_owned()],
             vec!["dev".to_owned()],
             vec!["run".to_owned(), "dev".to_owned()],
             vec!["kill".to_owned()],
             vec!["unlock".to_owned()],
             vec!["doctor".to_owned()],
         ] {
-            assert!(!command_requires_restored_outputs(&command), "{command:?}");
+            assert!(!command_requires_adopted_outputs(&command), "{command:?}");
         }
     }
 

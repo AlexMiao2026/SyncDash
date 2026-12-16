@@ -58,6 +58,20 @@ path = "tools/builder/target"
 level = "build"
 
 [[targets]]
+id = "windows-outputs"
+label = "Windows executables and installers"
+path = "tools/builder/out"
+level = "purge"
+host = "windows"
+
+[[targets]]
+id = "legacy-windows-rescue"
+label = "Legacy parked Windows outputs"
+path = "tools/builder/.rescue"
+level = "purge"
+host = "windows"
+
+[[targets]]
 id = "published-artifacts"
 label = "Published executables and installers"
 path = "."
