@@ -285,10 +285,10 @@ Five rules govern every platform-conditional line:
    The generated TypeScript union is one contract for all hosts. The same acknowledgement fits an
    internal seam vocabulary whose outcomes are host-independent even where one arm cannot produce
    them all — `expect` rather than `allow`, so it lapses loudly once a new lane does.
-5. **Foreign drift is caught before the other machine boots.** `npm run check:cross` type-checks
-   the workspace for the non-host targets where toolchains permit, and changes under a platform
-   seam are checked natively on both a Windows and a macOS checkout before handoff. The pure-half
-   rule is the primary net: foreign logic that compiles under `test` cannot silently rot.
+5. **Platform verification.** Prefer approved native checks on the affected Windows and macOS
+   hosts. `npm run check:cross` can check foreign targets when toolchains permit. Record any
+   unverified targets. A cross-check alone cannot establish native runtime behavior.
+   The pure-half rule keeps foreign logic compilable under `test`.
 
 The host-facing exceptions are deliberate: `NameRules::host()` really is about this process's path
 layer, shell conveniences (`ipc/native/reveal.rs`, `power.rs`) really do run on this host, and

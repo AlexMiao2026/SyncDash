@@ -24,51 +24,24 @@ The authoritative Rust layer contract and its accepted exception are documented 
 
 Contributors may implement or refactor core sync behavior, storage, VFS backends, CLI commands, Tauri IPC, React UI, job-schema migrations, tests, build integration, and documentation. Contract changes should be completed across every caller and layer in one coherent change. Update `README.md` and relevant module headers whenever user-visible behavior or an invariant changes.
 
+## Execution approval
+
+- Default to reading source and reviewing diffs. Edits, handoffs, commits, pushes, PRs and tags do not authorize runs. Report what remains unverified.
+- Before any check, test, install, generation, build, debug session, launch or packaging, ask for approval with the reason, smallest useful scope and host. A direct request covers that scope only. Do not repeat after each edit, retry, expand to a full suite or start a watcher without approval.
+- Prefer local tools. Run shared checks once. For approved platform work, use the Mac for Apple targets and the Windows PC for Windows (`ssh mac` or `ssh win` from the other host). Match revisions and pending changes first. Report unavailable or mismatched hosts.
+- GitHub Actions and other cloud runs need separate explicit approval for the run and target. Never fall back to the cloud automatically. Commands below are references. Keep release requirements intact and flag any missing evidence before release.
+
 ## Commands and tools
 
 Use `rg` and `rg --files` for code discovery. Read implementations and call sites before changing behavior.
 
-Use the smallest relevant check while developing. The default cross-language test loop is:
+Choose one approved check for the affected behavior. Prefer a narrow Rust or frontend test filter.
 
-```bash
-npm test
-```
-
-`npm test` runs Rust library/binary tests and executable frontend behavior tests. Use focused
-package, module, or test-name filters during iteration. Run `npm run test:integration` after
-changes to apply, package, restore, leases, or filesystem transactions. Run
-`npm run test:frontend:audit` after changing TSX structure, CSP-sensitive layout, IPC
-registration, capabilities, or permissions. `npm run test:all` is the release and broad-refactor
-suite; do not rerun it after unrelated edits.
-
-Before handoff, format and type-check the affected languages. Rust changes also require the
-workspace check and warning gate:
-
-```bash
-cargo fmt --all -- --check
-cargo check --workspace --all-targets
-cargo clippy -p syncdash-desktop --all-targets --no-deps -- -D warnings
-npm run typecheck
-```
-
-Platform-conditional code follows the "Platform seams" section of `Dev/ARCHITECTURE.md`. After
-changing a platform seam (`base/fs`, `base/foundation/host.rs`, watch, local discovery, localid,
-or the desktop autoscan worker), also run `npm run check:cross`; it type-checks the library and
-CLI for the foreign supported hosts and names any target it cannot verify on this machine. A
-target it reports as unverified must be checked natively (`cargo check --workspace --all-targets`
-on that host) before the change is considered complete.
-
-After changing a Rust type annotated with `#[ts(export_to = ...)]`, regenerate the frontend contract:
-
-```bash
-npm run gen:types
-```
-
-After any frontend change, refresh the committed bundle:
-
-```bash
-npm run build
-```
+- `npm test` runs Rust and frontend tests. Reserve `npm run test:all` for explicit broad coverage.
+- For apply, package, restore, lease or filesystem transactions, consider `npm run test:integration`. For TSX, CSP, IPC registration or permission changes, consider `npm run test:frontend:audit`.
+- Rust options include `cargo fmt --all -- --check`, `cargo check --workspace --all-targets` and `cargo clippy -p syncdash-desktop --all-targets --no-deps -- -D warnings`. Use `npm run typecheck` for TypeScript.
+- For platform seams in `Dev/ARCHITECTURE.md`, prefer native checks on the affected hosts. `npm run check:cross` can identify gaps. Only claim native coverage with native evidence.
+- For changed `#[ts(export_to = ...)]` contracts, request `npm run gen:types`. For frontend delivery, request `npm run build` once for the final changes so the committed `dist/` matches the sources before packaging. Report any pending refresh.
 
 Use the repository Builder for project builds, development launches, optimized artifacts, installers, and running built artifacts. Before any Builder or maintenance action, read `../../0_devControl/builder/skills/builder-workflow/SKILL.md` on macOS or Windows.
 

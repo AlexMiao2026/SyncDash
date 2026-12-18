@@ -203,19 +203,9 @@ The plan records intent; `items.jsonl` records actual per-operation outcomes. In
 
 ## Development, testing, and builds
 
-Use the fast behavior suite while developing:
+Choose the smallest relevant local check on demand. `npm run typecheck` covers TypeScript. `npm test` covers Rust library/binary tests and frontend behavior. Use `npm run test:integration` for filesystem transactions and `npm run test:frontend:audit` for TSX, CSP and IPC permissions. Reserve `npm run test:all` for explicit full-suite verification.
 
-```bash
-npm test
-npm run typecheck
-```
-
-`npm test` covers Rust library/binary tests and executable frontend behavior. Run
-`npm run test:integration` for apply, package, restore, lease, or filesystem-transaction changes;
-`npm run test:frontend:audit` for TSX/CSP/IPC permission changes; and `npm run test:all` for a
-release or broad refactor.
-
-After changing a Rust `#[ts(export_to = ...)]` type, run `npm run gen:types`. After a frontend change, run `npm run build` and include the refreshed committed `dist/`; optimized macOS builds embed it without requiring Node.
+For delivery, regenerate changed Rust exports with `npm run gen:types` and refresh the committed `dist/` once with `npm run build` if the frontend changed. Optimized macOS builds embed it without requiring Node. Agents must get approval before executing these steps and report any pending generation.
 
 Use the repository Builder for builds and launches. Its Windows and macOS launchers share the Rust implementation under `tools/builder/`:
 
