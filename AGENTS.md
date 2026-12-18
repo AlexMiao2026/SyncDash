@@ -24,39 +24,12 @@ The authoritative Rust layer contract and its accepted exception are documented 
 
 Contributors may implement or refactor core sync behavior, storage, VFS backends, CLI commands, Tauri IPC, React UI, job-schema migrations, tests, build integration, and documentation. Contract changes should be completed across every caller and layer in one coherent change. Update `README.md` and relevant module headers whenever user-visible behavior or an invariant changes.
 
-## Execution approval
-
-- Default to reading source and reviewing diffs. Edits, handoffs, commits, pushes, PRs and tags do not authorize runs. Report what remains unverified.
-- Before any check, test, install, generation, build, debug session, launch or packaging, ask for approval with the reason, smallest useful scope and host. A direct request covers that scope only. Do not repeat after each edit, retry, expand to a full suite or start a watcher without approval.
-- Prefer local tools. Run shared checks once. For approved platform work, use the Mac for Apple targets and the Windows PC for Windows (`ssh mac` or `ssh win` from the other host). Match revisions and pending changes first. Report unavailable or mismatched hosts.
-- GitHub Actions and other cloud runs need separate explicit approval for the run and target. Never fall back to the cloud automatically. Commands below are references. Keep release requirements intact and flag any missing evidence before release.
-
-## Commands and tools
-
 Use `rg` and `rg --files` for code discovery. Read implementations and call sites before changing behavior.
 
-Choose one approved check for the affected behavior. Prefer a narrow Rust or frontend test filter.
+## Local development
 
-- `npm test` runs Rust and frontend tests. Reserve `npm run test:all` for explicit broad coverage.
-- For apply, package, restore, lease or filesystem transactions, consider `npm run test:integration`. For TSX, CSP, IPC registration or permission changes, consider `npm run test:frontend:audit`.
-- Rust options include `cargo fmt --all -- --check`, `cargo check --workspace --all-targets` and `cargo clippy -p syncdash-desktop --all-targets --no-deps -- -D warnings`. Use `npm run typecheck` for TypeScript.
-- For platform seams in `Dev/ARCHITECTURE.md`, prefer native checks on the affected hosts. `npm run check:cross` can identify gaps. Only claim native coverage with native evidence.
-- For changed `#[ts(export_to = ...)]` contracts, request `npm run gen:types`. For frontend delivery, request `npm run build` once for the final changes so the committed `dist/` matches the sources before packaging. Report any pending refresh.
-
-Use the repository Builder for project builds, development launches, optimized artifacts, installers, and running built artifacts. Before any Builder or maintenance action, read `../../0_devControl/builder/skills/builder-workflow/SKILL.md` on macOS or Windows.
-
-```bash
-./builder.command info
-./builder.command dev
-./builder.command build dist
-./builder.command build 123
-./builder.command build cli
-./builder.command run dist
-```
-
-On Windows, use the corresponding `builder.bat` commands. `cargo check`/`test`, type generation, and the documented `npm run build` dist refresh remain direct commands. Optimized Dist, Max, Release, and compact numbered tiers build only the desktop artifact; on Windows it stays inside the checkout under `tools/builder/out/tiers/<tier>/`, outside every build and deep cleanup target, so cleanup and `-c` leave it in place and running and only purge removes it; macOS publishes it to the durable Builder artifact store. `build cli` is the sole standalone-CLI Builder path, uses Dist policy, and writes `target/release/syncdash[.exe]`, then keeps a copy in `tools/builder/out/cli/` on Windows or the durable store on macOS; optimized desktop tiers never build it implicitly.
-
-A desktop process may be closed by Builder when replacing its binary. A running `syncdash` CLI may be applying changes and holding root leases, so report it and obtain explicit approval before terminating it. Interactive GUI acceptance remains the user's step unless they ask for a launch.
+Run focused local checks, tests, code generation, development builds and debugging as needed without asking, including retries after fixes. Both `ssh win` and `ssh mac` count as local. Skip duplicate runs.
+Ask before cloud runs, full suites, installs, release work or external changes unless already authorized. See [local development](docs/local-development.md) for commands and limits.
 
 ## Core engineering contracts
 
@@ -94,4 +67,4 @@ Preserve unrelated work in the shared worktree. Check `git status` and the targe
 ## Shared Agent Skills
 
 - The shared skill catalog is `/Users/xuanbomiao/Code/0_devControl/agent-skills` on macOS and `D:\Code\0_devControl\agent-skills` on Windows; do not infer its location relative to this project. Its `CATALOG.md` lists the canonical skill names and the install, discovery and invocation rules.
-- A documented path or skill mention is not standing authorization to install, generate, commit, merge, rebase, push, deploy, or perform another mutation.
+- A documented path or skill mention is not standing authorization to install, commit, merge, rebase, push, deploy, or modify external state.

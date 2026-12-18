@@ -285,7 +285,7 @@ Five rules govern every platform-conditional line:
    The generated TypeScript union is one contract for all hosts. The same acknowledgement fits an
    internal seam vocabulary whose outcomes are host-independent even where one arm cannot produce
    them all — `expect` rather than `allow`, so it lapses loudly once a new lane does.
-5. **Platform verification.** Prefer approved native checks on the affected Windows and macOS
+5. **Platform verification.** Prefer native checks on the affected Windows and macOS
    hosts. `npm run check:cross` can check foreign targets when toolchains permit. Record any
    unverified targets. A cross-check alone cannot establish native runtime behavior.
    The pure-half rule keeps foreign logic compilable under `test`.
