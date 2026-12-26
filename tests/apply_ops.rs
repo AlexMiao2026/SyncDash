@@ -577,6 +577,13 @@ fn readonly_files_delete_and_update_like_git_objects() {
         let p = t.join(name);
         std::fs::write(&p, b"old").unwrap();
         let mut perms = std::fs::metadata(&p).unwrap().permissions();
+        // Model Git's exact mode even when the invoking shell masks group and other reads.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            perms.set_mode(0o444);
+        }
+        #[cfg(not(unix))]
         perms.set_readonly(true);
         std::fs::set_permissions(&p, perms).unwrap();
     }
@@ -609,15 +616,17 @@ fn readonly_files_delete_and_update_like_git_objects() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(tr.join("target/gone.bin"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(
-            mode, 0o444,
-            "preserving a read-only file must not widen it (0o{mode:o}); on unix the retry is not the remedy and must not run"
-        );
+        for name in ["gone.bin", "upd.bin"] {
+            let mode = std::fs::metadata(tr.join("target").join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(
+                mode, 0o444,
+                "preserving {name} must not widen it (0o{mode:o}); on Unix the retry must not run"
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -251,7 +251,12 @@ The plan records intent; `items.jsonl` records actual per-operation outcomes. In
 
 ## Development, testing, and builds
 
-Choose the smallest relevant local check on demand. `npm run typecheck` covers TypeScript. `npm test` covers Rust library/binary tests and frontend behavior. Use `npm run test:integration` for filesystem transactions and `npm run test:frontend:audit` for TSX, CSP and IPC permissions. Reserve `npm run test:all` for explicit full-suite verification.
+Start with `npm run test:plan` to preview affected modules, risk levels and cases. Use
+`npm run test:changed` to run the selected local checks. For a fast iteration try
+`npm run test:changed -- --stage iterate --module history`. See the
+[testing workflow](docs/testing-workflow.md) for handoff, approval and staged verification.
+
+`npm run typecheck` covers TypeScript. `npm test` covers Rust library and binary tests plus Node behavior tests. Use `npm run test:integration` for filesystem transactions and `npm run test:frontend:audit` for source, IPC and test policy checks. Reserve `npm run test:all` for explicit full-suite verification.
 
 Run `npm run test:recorded` to replay [sanitized Windows and macOS runs](docs/recorded-fixtures.md)
 through Compare, desktop review and history migration. The tests use repository fixtures and

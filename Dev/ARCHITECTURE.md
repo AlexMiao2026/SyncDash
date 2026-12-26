@@ -11,7 +11,8 @@ Dev/
 |-- src-tauri/              Tauri desktop crate
 `-- typescript/             Shared frontend logic and both webview windows
 design/                     Interactive HTML pages and sample data for design review
-Script/tests/               Frontend behavior tests by module
+Script/testing/             Change discovery, test selection, execution and local evidence
+Script/tests/               Frontend and testing workflow behavior by module
 Script/visual/              Isolated browser checks of the built webviews
 Script/performance/         Workload drivers and local process measurements
 Script/audits/              Repository dependency and delivery checks

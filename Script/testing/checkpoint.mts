@@ -1,0 +1,84 @@
+import { parseArgs } from 'node:util';
+import type { readChanges } from './changes.mts';
+import { parseMatrix, policyFile, replayExamples, select, type Matrix } from './selection.mts';
+
+export const help = [
+  'npm run test:plan -- [options]     Preview selected checks and missing requirements',
+  'npm run test:changed -- [options]  Run the selected local checks',
+  '  --stage classify|iterate|handoff|publish|milestone (default handoff)',
+  '  --base REF (default HEAD)   --staged (implied by publish)',
+  '  --module OWNER (repeatable, restricts only iteration)   --level 0|1|2|3',
+  '  --flag boundary|wire|platform|presentation|resource|high-risk|milestone (repeatable)',
+  '  --reviewed   --tooling-only REASON   --allow-full',
+  '  --verified LANE=REFERENCE   --omit LANE=REASON (repeatable)',
+  '  --task ID (opt in to matching local evidence reuse)   --json',
+].join('\n');
+
+export function options(args: string[]) {
+  const { values } = parseArgs({ args, options: {
+    stage: { type: 'string', default: 'handoff' }, base: { type: 'string', default: 'HEAD' },
+    staged: { type: 'boolean' }, level: { type: 'string', default: '0' },
+    module: { type: 'string', multiple: true }, flag: { type: 'string', multiple: true },
+    reviewed: { type: 'boolean' }, 'tooling-only': { type: 'string' }, 'allow-full': { type: 'boolean' },
+    verified: { type: 'string', multiple: true }, omit: { type: 'string', multiple: true },
+    json: { type: 'boolean' }, task: { type: 'string' },
+  } });
+  if (!/^[0-3]$/.test(values.level)) throw new Error('Expected --level 0 through 3');
+  if (values.task !== undefined && !/^[\w.-]{1,64}$/.test(values.task)) throw new Error('Invalid task ID');
+  return {
+    ...values, stage: values.stage, staged: !!values.staged || values.stage === 'publish',
+    level: Number(values.level), flags: values.flag ?? [], modules: values.module ?? [],
+  };
+}
+
+export type Options = ReturnType<typeof options>;
+export type Changes = ReturnType<typeof readChanges>;
+
+function decisions(entries: string[] = []) {
+  const results = new Map<string, string>();
+  for (const entry of entries) {
+    const index = entry.indexOf('=');
+    const lane = entry.slice(0, index);
+    const reason = entry.slice(index + 1).trim();
+    if (index < 1 || !reason || results.has(lane)) throw new Error('Expected one LANE=REASON per check');
+    results.set(lane, reason);
+  }
+  return results;
+}
+
+export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
+  const policyChanged = changes.paths.includes(policyFile);
+  if (policyChanged) {
+    replayExamples(matrix);
+    if (changes.previousMatrix) replayExamples(matrix, parseMatrix(changes.previousMatrix).examples);
+  }
+  const plan = select(matrix, { ...changes, ...opts });
+  const required: string[] = [];
+  const unverified: string[] = [];
+  if (opts.staged && changes.dirty) plan.blocked.push('Worktree differs from the index');
+  if (opts.stage !== 'iterate') {
+    if ((plan.checks.includes('review') || policyChanged) && !opts.reviewed) {
+      required.push('Confirm the diff and any policy changes with --reviewed');
+    }
+    const affected = opts.modules.some(key => !matrix.requires_impact_review.includes(key) && matrix.rules[key].floor > 0);
+    if (plan.impact.length && !affected && !opts['tooling-only']?.trim() && plan.level < 3) {
+      required.push('Declare affected --module, --tooling-only REASON or --level 3 for ' + plan.impact.join(', '));
+    }
+  }
+  if (plan.level === 3 && !opts['allow-full']) required.push('Full suite requires --allow-full');
+  const verified = decisions(opts.verified);
+  const omitted = decisions(opts.omit);
+  const mandatory = new Set(opts.flags.flatMap(flag => matrix.flags[flag].separate ?? []));
+  for (const lane of [...verified.keys(), ...omitted.keys()]) {
+    if (!plan.separate.includes(lane) || (verified.has(lane) && omitted.has(lane))) {
+      throw new Error('Unknown or conflicting check decision ' + lane);
+    }
+    if (mandatory.has(lane) && omitted.has(lane)) throw new Error('Required check cannot be omitted ' + lane);
+  }
+  const lanes = plan.separate.map(lane => {
+    const status = verified.has(lane) ? 'PASS' : omitted.has(lane) ? 'NOT REQUESTED' : 'UNVERIFIED';
+    if (status === 'UNVERIFIED') unverified.push(lane);
+    return { lane, status, evidence: verified.get(lane) ?? omitted.get(lane) };
+  });
+  return { ...plan, required, lanes, unverified };
+}

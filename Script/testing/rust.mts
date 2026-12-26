@@ -1,0 +1,128 @@
+// Resolve against the host's compiled libtest names. File paths diverge from module paths
+// and a successful Cargo exit can still mean that every requested case was filtered out.
+type Run = (program: string, args: string[]) => string;
+export interface RustGroup {
+  target: string;
+  names: string[];
+}
+
+const targets = new Map([
+  ['core', ['-p', 'syncdash', '--lib']],
+  ['cli', ['-p', 'syncdash', '--bin', 'syncdash']],
+  ['desktop', ['-p', 'syncdash-desktop', '--bin', 'syncdash-desktop']],
+  ...['apply_ops', 'pack_roundtrip', 'version_restore'].map((name): [string, string[]] =>
+    [`integration:${name}`, ['-p', 'syncdash', '--test', name]]),
+]);
+export const rustTargets = [...targets.keys()];
+const testName = /^[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*$/;
+
+export function parseRustSelector(selector: string): { target: string; prefix: string } {
+  if (typeof selector !== 'string') throw new Error('Expected a Rust selector string');
+  const split = selector.indexOf(selector.startsWith('integration:') ? '#' : ':');
+  const target = split < 0 ? selector : selector.slice(0, split);
+  const prefix = split < 0 ? '' : selector.slice(split + 1);
+  if (!targets.has(target) || (split >= 0 && (target === 'cli' || !testName.test(prefix.replace(/::$/, ''))))) {
+    throw new Error(`Invalid Rust selector ${selector}`);
+  }
+  return { target, prefix };
+}
+
+function libtest(target: string, args: string[], run: Run): string[] {
+  const flags = targets.get(target);
+  if (!flags) throw new Error(`Unknown Rust target ${target}`);
+  const output = run('cargo', ['test', '--locked', ...flags, '--', '--color', 'never', '--format', 'pretty', ...args]);
+  return output.split(/\r?\n/).filter(Boolean);
+}
+
+function inventory(target: string, ignored: boolean, run: Run): Set<string> {
+  const lines = libtest(target, ignored ? ['--list', '--ignored'] : ['--list'], run);
+  const summary = /^(\d+) tests?, 0 benchmarks?$/.exec(lines.pop() ?? '');
+  const names = new Set<string>();
+  for (const line of lines) {
+    const name = line.slice(0, -': test'.length);
+    if (!line.endsWith(': test') || !testName.test(name) || names.has(name)) {
+      throw new Error(`Invalid or duplicate test in ${target} inventory`);
+    }
+    names.add(name);
+  }
+  if (!summary || Number(summary[1]) !== names.size) throw new Error(`Incomplete ${target} inventory`);
+  return names;
+}
+
+export function resolveRust(selectors: readonly string[], run: Run): RustGroup[] {
+  if (!Array.isArray(selectors)) throw new Error('Expected an array of Rust selectors');
+  const requests = new Map<string, Set<string>>();
+  for (const selector of selectors) {
+    const { target, prefix } = parseRustSelector(selector);
+    const prefixes = requests.get(target) ?? new Set<string>();
+    prefixes.add(prefix);
+    requests.set(target, prefixes);
+  }
+
+  return Array.from(requests, ([target, prefixes]) => {
+    const runnable = inventory(target, false, run);
+    for (const name of inventory(target, true, run)) {
+      if (!runnable.delete(name)) throw new Error(`Inconsistent ignored inventory for ${target}`);
+    }
+    const selected = new Set<string>();
+    for (const prefix of prefixes) {
+      const matches = [...runnable].filter((name) => name.startsWith(prefix));
+      if (!matches.length) throw new Error(`No runnable tests in ${target} matching "${prefix}"`);
+      for (const name of matches) selected.add(name);
+    }
+    return { target, names: [...selected].sort() };
+  });
+}
+
+// Leave room for Cargo and the test binary path under Windows' command-line limit.
+const maxNameChars = 16_000;
+function* batches(names: string[]): Generator<string[]> {
+  let start = 0;
+  let chars = 0;
+  for (const [index, name] of names.entries()) {
+    if (index - start === 128 || chars + name.length + 1 > maxNameChars) {
+      yield names.slice(start, index);
+      start = index;
+      chars = 0;
+    }
+    chars += name.length + 1;
+  }
+  yield names.slice(start);
+}
+
+function verifyBatch(target: string, names: string[], lines: string[]): void {
+  const running = /^running (\d+) tests?$/.exec(lines.shift() ?? '');
+  const summary = /^test result: ok\. (\d+) passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out; finished in [\d.]+s$/.exec(lines.pop() ?? '');
+  const missing = new Set(names);
+  for (const line of lines) {
+    const passed = /^test (\S+)(?: - should panic)? \.\.\. ok$/.exec(line);
+    if (!passed || !missing.delete(passed[1])) {
+      throw new Error(`Skipped or unexpected test in ${target}: ${line}`);
+    }
+  }
+  if (missing.size || Number(running?.[1]) !== names.length || Number(summary?.[1]) !== names.length) {
+    throw new Error(`Incomplete Rust results for ${target}: verified ${names.length - missing.size} of ${names.length}`);
+  }
+}
+
+export function executeRust(groups: readonly RustGroup[], run: Run): number {
+  const seen = new Set<string>();
+  for (const { target, names } of groups) {
+    if (!targets.has(target) || seen.has(target) || !Array.isArray(names) || !names.length
+      || new Set(names).size !== names.length) throw new Error(`Invalid Rust test group for ${target}`);
+    seen.add(target);
+    for (const name of names) {
+      if (typeof name !== 'string' || !testName.test(name) || name.length >= maxNameChars) {
+        throw new Error(`Invalid Rust test name for ${target}`);
+      }
+    }
+  }
+  let passed = 0;
+  for (const { target, names } of groups) {
+    for (const batch of batches(names)) {
+      verifyBatch(target, batch, libtest(target, ['--exact', ...batch], run));
+      passed += batch.length;
+    }
+  }
+  return passed;
+}

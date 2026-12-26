@@ -1,0 +1,313 @@
+{
+  "schema": 1,
+  "example_counts_at": "9c1de05",
+  "requires_impact_review": ["shared", "delivery", "frontend-delivery"],
+  "additive_checks": [
+    {"paths": ["Dev/src-tauri/src/ipc/", "Dev/typescript/core/infrastructure/tauri/", "Dev/src-tauri/permissions/", "Dev/src-tauri/capabilities/"], "floor": 2, "add": ["desktop:ipc::tests::", "audit:ipc-capabilities", "typecheck"]},
+    {"paths": ["Dev/src/base/model/event.rs", "Dev/src/base/model/plan.rs", "Dev/src/application/run/history/model.rs", "Dev/src/application/run/history/relocation.rs", "Dev/src/application/job/model.rs", "Dev/src/application/job/persistence/types.rs", "Dev/src/services/store/settings.rs", "Dev/src/workflow/pipeline/compare/evidence.rs", "Dev/src-tauri/src/contracts/", "Dev/src-tauri/src/features/autoscan/model.rs", "Dev/src-tauri/src/features/operations/lifecycle/model.rs", "Dev/typescript/core/types/generated/"], "floor": 2, "add": ["bindings", "typecheck"]},
+    {"paths": ["Dev/typescript/", "tsconfig.json"], "floor": 1, "add": ["typecheck"]},
+    {"paths": ["Dev/typescript/styles/", "Dev/typescript/styles.css", "index.html", "progress.html"], "floor": 1, "add": ["audit:frontend-contracts"], "separate": ["visual"]},
+    {"paths": ["Dev/src/application/run/history/migration.rs", "Dev/src/application/run/history/codec.rs", "Dev/src/application/job/persistence/migration.rs", "Dev/src/workflow/pipeline/scan/vfs/"], "floor": 2, "add": []},
+    {"paths": ["Dev/src/shell/"], "floor": 1, "add": ["cli"]},
+    {"paths": ["Dev/src/workflow/pipeline/apply/execute/file_transaction.rs", "Dev/src/application/run/archive/binding.rs", "Dev/src/services/store/version/restore/transaction.rs", "Dev/src-tauri/src/features/operations/authorization/store/issuance.rs"], "floor": 3, "add": []}
+  ],
+  "flags": {
+    "boundary": {"floor": 2},
+    "wire": {"floor": 2, "add": ["bindings", "typecheck", "audit:ipc-capabilities"]},
+    "platform": {"floor": 2, "separate": ["native-host"]},
+    "presentation": {"floor": 1, "add": ["audit:frontend-contracts"], "separate": ["visual"]},
+    "resource": {"floor": 1, "separate": ["performance"]},
+    "high-risk": {"floor": 3},
+    "milestone": {"floor": 3}
+  },
+  "examples": [
+    {"files": ["README.md"], "stage": "handoff", "level": 0, "cases": 0, "require": ["review"]},
+    {"files": ["Dev/typescript/core/domain/runs/logs.ts"], "stage": "handoff", "level": 1, "cases": 4, "require": ["ui:log-parsing", "typecheck"], "exclude": ["integration:apply_ops"]},
+    {"files": ["Dev/src/application/run/history/migration.rs"], "stage": "handoff", "level": 2, "cases": 38, "require": ["integration:apply_ops#ledger_", "ui:log-parsing"], "exclude": ["integration:apply_ops"]},
+    {"files": ["Dev/src/services/store/settings.rs"], "stage": "publish", "level": 2, "require": ["bindings", "typecheck", "ui:settings-authority"]},
+    {"files": ["Dev/src/workflow/pipeline/compare/matching.rs"], "stage": "iterate", "level": 1, "cases": 76, "require": ["core:pipeline::compare::"], "pending": 2},
+    {"files": ["Dev/src/workflow/pipeline/compare/matching.rs"], "stage": "handoff", "level": 2, "cases": 149, "require": ["ui:recorded-compare", "core:run::archive::"]},
+    {"files": ["Dev/typescript/core/domain/compare/runScope.ts", "Dev/typescript/core/domain/runs/logs.ts"], "stage": "handoff", "level": 2, "cases": 69, "require": ["ui:run-scope", "ui:log-parsing", "typecheck"], "exclude": ["core:run::history::"]},
+    {"files": ["Dev/src/base/fs/vfs/sftp/resume.rs"], "stage": "handoff", "level": 2, "cases": 49, "separate": ["loopback-ssh", "live-sftp"]},
+    {"files": ["Dev/src/application/run/archive/binding.rs"], "stage": "publish", "level": 3, "cases": 954, "require": ["full"]},
+    {"files": ["Dev/typescript/core/domain/runs/logs.ts"], "stage": "milestone", "level": 3, "cases": 954, "require": ["full", "typecheck"]},
+    {"files": ["Script/tests/recorded-compare.test.mts"], "stage": "handoff", "level": 1, "require": ["ui:recorded-compare"]},
+    {"files": ["Dev/src/application/run/history/relocation.rs", "Dev/src/new-area/moved.rs"], "stage": "handoff", "blocked": "unmapped", "require": ["bindings", "typecheck"]},
+    {"files": ["Dev/typescript/ui/features/compare-results/model/virtualGeometry.ts"], "stage": "handoff", "flags": ["presentation", "boundary"], "level": 2, "require": ["ui:virtual-geometry", "audit:frontend-contracts", "typecheck"], "separate": ["visual"]}
+  ],
+  "rules": {
+    "testing": {
+      "paths": ["Script/testing/", "docs/testing-matrix.json"],
+      "floor": 2, "own": ["ui:test-selection", "ui:test-changes", "ui:test-rust", "ui:test-node", "ui:test-runner"],
+      "also": ["audit:testing-policy", "typecheck"]
+    },
+    "review": {
+      "paths": ["AGENTS.md", "README.md", "Dev/ARCHITECTURE.md", "docs/", ".gitignore", ".gitattributes"],
+      "floor": 0, "own": ["review"], "also": []
+    },
+    "foundation": {
+      "paths": ["Dev/src/base/foundation/"],
+      "floor": 1, "own": ["core:foundation::"], "also": ["core:fs::local_root::", "core:run::local::"]
+    },
+    "path-safety": {
+      "paths": ["Dev/src/base/foundation/path.rs", "Dev/src/base/foundation/names.rs", "Dev/src/base/foundation/text.rs", "Dev/src/workflow/pipeline/name_safety.rs"],
+      "floor": 2, "own": ["core:foundation::path::", "core:foundation::names::", "core:foundation::text::", "core:pipeline::name_safety::"],
+      "also": ["core:pipeline::filter::", "core:pipeline::compare::tests::names::", "core:fs::local_root::", "integration:apply_ops"]
+    },
+    "jobs": {
+      "paths": ["Dev/src/application/job/", "Dev/src/shell/cli/commands/jobs/"],
+      "floor": 1, "own": ["core:job::"],
+      "also": ["core:run::tests::", "core:fs::vfs::spec::", "desktop:features::jobs::", "desktop:features::operations::target::", "ui:job-fields", "ui:job-registry"]
+    },
+    "desktop-jobs": {
+      "paths": ["Dev/src-tauri/src/features/jobs/", "Dev/src-tauri/src/ipc/commands/jobs/", "Dev/src-tauri/src/ipc/commands/job_editor.rs"],
+      "floor": 1, "own": ["desktop:features::jobs::", "desktop:features::operations::target::"],
+      "also": ["core:job::persistence::", "ui:job-fields", "ui:job-registry", "ui:root-editor", "ui:execution-safety"]
+    },
+    "routing": {
+      "paths": ["Dev/src/base/fs/vfs/spec.rs", "Dev/src/application/run/roots.rs"],
+      "floor": 2, "own": ["core:fs::vfs::spec::", "core:run::tests::"],
+      "also": ["core:run::peer::", "core:run::local::", "core:job::policy::", "ui:endpoint-readiness", "ui:root-editor"]
+    },
+    "roots": {
+      "paths": ["Dev/typescript/core/domain/paths/", "Dev/typescript/core/infrastructure/preferences/pathHistory.ts", "Dev/typescript/core/application/jobs/rootEditor.ts", "Dev/typescript/ui/features/roots/", "Dev/typescript/ui/pages/workspace/runtime/roots/"],
+      "floor": 1, "own": ["ui:root-editor", "ui:path-history", "ui:endpoint-readiness"],
+      "also": ["core:job::policy::", "core:fs::vfs::spec::", "core:run::tests::", "desktop:features::operations::target::"]
+    },
+    "job-editor": {
+      "paths": ["Dev/typescript/core/domain/jobs/", "Dev/typescript/core/application/jobs/", "Dev/typescript/ui/features/jobs/", "Dev/typescript/ui/pages/workspace/runtime/jobs/", "Dev/typescript/ui/pages/workspace/runtime/session/"],
+      "floor": 1, "own": ["ui:job-fields", "ui:config-pills", "ui:job-registry", "ui:root-editor"],
+      "also": ["desktop:features::jobs::", "core:job::policy::", "ui:compare-workspace"]
+    },
+    "settings": {
+      "paths": ["Dev/src/services/store/settings.rs", "Dev/src-tauri/src/features/settings/", "Dev/src-tauri/src/ipc/commands/settings/", "Dev/typescript/ui/features/settings/"],
+      "floor": 1, "own": ["core:store::settings::", "desktop:features::settings::", "ui:settings-authority"],
+      "also": ["ui:job-registry", "ui:autoscan", "ui:progress-preferences"]
+    },
+    "scan": {
+      "paths": ["Dev/src/workflow/pipeline/scan/", "Dev/src/shell/cli/commands/snapshots/scan.rs"],
+      "floor": 1, "own": ["core:pipeline::scan::"],
+      "also": ["core:model::table::", "core:pipeline::compare::tests::unread::", "core:run::local::", "core:run::e2e::lanes::"]
+    },
+    "scan-state": {
+      "paths": ["Dev/src/services/store/hashcache.rs", "Dev/src/services/store/localid/", "Dev/src/services/store/mtimefix.rs", "Dev/src/services/store/scan_state/"],
+      "floor": 1, "own": ["core:store::hashcache::", "core:store::localid::", "core:store::mtimefix::", "core:store::scan_state::"],
+      "also": ["core:pipeline::scan::", "core:run::local::"]
+    },
+    "filters": {
+      "paths": ["Dev/src/workflow/pipeline/filter.rs", "Dev/typescript/ui/features/compare-filters/", "Dev/typescript/core/application/compare-workspace/compareWorkspaceFilters.ts"],
+      "floor": 2, "own": ["core:pipeline::filter::", "ui:advanced-filter-transaction", "ui:run-scope"],
+      "also": ["core:pipeline::scan::", "ui:execution-safety", "ui:recorded-compare"]
+    },
+    "compare": {
+      "paths": ["Dev/src/workflow/pipeline/compare/", "Dev/src/shell/cli/commands/snapshots/compare.rs"],
+      "floor": 2, "own": ["core:pipeline::compare::"],
+      "also": ["core:run::local::", "core:run::archive::", "core:pipeline::guard::stats::", "desktop:features::compare::evidence::", "ui:recorded-compare", "ui:compare-plan-rules"]
+    },
+    "plan-contract": {
+      "paths": ["Dev/src/base/model/plan.rs", "Dev/src/workflow/pipeline/compare/evidence.rs", "Dev/src/workflow/pipeline/compare/tests/rule_vectors.rs", "Dev/typescript/core/domain/compare/plan.ts"],
+      "floor": 2, "own": ["core:model::plan::", "core:pipeline::compare::tests::evidence::", "ui:compare-plan-rules", "ui:compare-mtime-window", "bindings", "typecheck"],
+      "also": ["core:pipeline::compare::tests::recorded::", "desktop:features::operations::decisions::", "ui:recorded-compare", "ui:run-scope", "ui:apply-review-share", "core:pipeline::apply::tests::stale::"]
+    },
+    "snapshot-contract": {
+      "paths": ["Dev/src/base/model/table/", "Dev/src/base/model/digest.rs"],
+      "floor": 2, "own": ["core:model::table::", "core:model::digest::"],
+      "also": ["core:pipeline::scan::", "core:pipeline::compare::", "core:run::archive::", "core:run::e2e::archive_tier::", "desktop:features::compare::evidence::"]
+    },
+    "archive": {
+      "paths": ["Dev/src/application/run/archive/"],
+      "floor": 2, "own": ["core:run::archive::", "core:run::e2e::archive_tier::"],
+      "also": ["core:pipeline::compare::tests::sync_matrix::", "core:run::local::", "core:run::e2e::lanes::", "integration:apply_ops"]
+    },
+    "evidence": {
+      "paths": ["Dev/src-tauri/src/features/compare/", "Dev/src-tauri/src/features/operations/compare/", "Dev/src-tauri/src/ipc/commands/compare/"],
+      "floor": 2, "own": ["desktop:features::compare::evidence::", "desktop:features::compare::workspace::"],
+      "also": ["desktop:features::operations::authorization::", "ui:compare-forget", "ui:compare-workspace", "core:pipeline::compare::tests::recorded::"]
+    },
+    "export": {
+      "paths": ["Dev/src-tauri/src/features/compare/export/", "Dev/src-tauri/src/features/compare/reveal.rs", "Dev/src-tauri/src/ipc/commands/compare/export.rs", "Dev/src-tauri/src/ipc/commands/compare/reveal.rs", "Dev/typescript/ui/pages/workspace/runtime/results/useCsvExport.ts"],
+      "floor": 1, "own": ["desktop:features::compare::export::", "desktop:features::compare::reveal::"],
+      "also": ["desktop:features::compare::evidence::repository::", "ui:display-path", "ui:run-scope"]
+    },
+    "workspace": {
+      "paths": ["Dev/typescript/core/application/compare-workspace/", "Dev/typescript/core/infrastructure/preferences/compareWorkspacePreferences.ts", "Dev/typescript/ui/features/compare-workspace/", "Dev/typescript/ui/features/compare-run/", "Dev/typescript/ui/pages/workspace/runtime/compare/", "Dev/typescript/ui/pages/workspace/runtime/results/useForgetCompareResult.ts"],
+      "floor": 1, "own": ["ui:compare-workspace", "ui:compare-forget", "ui:advanced-filter-transaction"],
+      "also": ["ui:execution-safety", "ui:run-scope", "ui:operation-review", "desktop:features::compare::workspace::"]
+    },
+    "run-scope": {
+      "paths": ["Dev/typescript/core/domain/compare/runScope.ts", "Dev/typescript/ui/pages/workspace/runtime/results/", "Dev/typescript/ui/pages/workspace/view-model/", "Dev/typescript/ui/features/compare-results/components/RunScopePanel.tsx"],
+      "floor": 2, "own": ["ui:run-scope", "ui:advanced-filter-transaction", "ui:recorded-compare"],
+      "also": ["ui:compare-workspace", "ui:grouping", "ui:operation-review", "ui:execution-safety", "desktop:features::operations::decisions::"]
+    },
+    "results": {
+      "paths": ["Dev/typescript/ui/features/compare-results/", "Dev/typescript/core/domain/compare/grouping.ts", "Dev/typescript/core/domain/compare/folders.ts"],
+      "floor": 1, "own": ["ui:grouping", "ui:virtual-geometry", "ui:display-path", "ui:recorded-compare"],
+      "also": ["ui:run-scope", "ui:compare-workspace", "ui:compare-mtime-window"]
+    },
+    "apply-review": {
+      "paths": ["Dev/typescript/core/application/apply/", "Dev/typescript/core/application/safety/", "Dev/typescript/core/application/operations/operationReview.ts", "Dev/typescript/ui/features/apply-review/", "Dev/typescript/ui/features/operation-review/", "Dev/typescript/ui/pages/workspace/runtime/apply/", "Dev/typescript/ui/pages/workspace/runtime/reviews/", "Dev/src-tauri/src/features/operations/decisions.rs", "Dev/src-tauri/src/features/operations/authorization/", "Dev/src-tauri/src/features/operations/apply/"],
+      "floor": 2, "own": ["ui:apply-review-share", "ui:apply-review-deletion-share", "ui:execution-safety", "ui:operation-review", "desktop:features::operations::decisions::", "desktop:features::operations::authorization::"],
+      "also": ["desktop:features::operations::apply::", "ui:recorded-compare", "ui:operation-protocol", "core:pipeline::guard::", "ui:run-scope"]
+    },
+    "guards": {
+      "paths": ["Dev/src/workflow/pipeline/guard/"],
+      "floor": 2, "own": ["core:pipeline::guard::"],
+      "also": ["core:run::e2e::guards::", "desktop:features::operations::apply::", "ui:apply-review-deletion-share", "integration:apply_ops"]
+    },
+    "apply": {
+      "paths": ["Dev/src/workflow/pipeline/apply/", "tests/apply_ops.rs"],
+      "floor": 2, "own": ["core:pipeline::apply::", "integration:apply_ops"],
+      "also": ["core:pipeline::guard::", "core:run::local::", "core:run::e2e::guards::", "desktop:features::operations::apply::"]
+    },
+    "local-files": {
+      "paths": ["Dev/src/base/fs/local_root/", "Dev/src/base/fs/staged.rs", "Dev/src/base/fs/meta.rs", "Dev/src/base/fs/vfs/local/", "Dev/src/services/store/atomic.rs"],
+      "floor": 2, "own": ["core:fs::local_root::", "core:fs::staged::", "core:fs::vfs::local::"],
+      "also": ["core:fs::vfs::conformance::", "integration:apply_ops", "integration:version_restore", "core:job::persistence::"]
+    },
+    "leases": {
+      "paths": ["Dev/src/base/fs/lock/", "Dev/src/workflow/pipeline/apply/lease.rs"],
+      "floor": 2, "own": ["core:fs::lock::"],
+      "also": ["core:pipeline::apply::", "core:run::e2e::lanes::", "core:fs::vfs::sftp::", "integration:apply_ops"]
+    },
+    "restore": {
+      "paths": ["Dev/src/services/store/trash.rs", "Dev/src/services/store/version/", "Dev/src/shell/cli/commands/recovery/", "tests/version_restore.rs"],
+      "floor": 2, "own": ["core:store::version::", "core:store::trash::", "integration:version_restore"],
+      "also": ["core:pipeline::apply::", "integration:apply_ops", "core:fs::lock::"]
+    },
+    "vfs": {
+      "paths": ["Dev/src/base/fs/vfs/"],
+      "floor": 2, "own": ["core:fs::vfs::"],
+      "also": ["core:run::e2e::lanes::", "core:pipeline::guard::caps::", "core:pipeline::scan::", "core:pipeline::apply::"]
+    },
+    "ssh": {
+      "paths": ["Dev/src/base/fs/vfs/sftp/", "Dev/src/base/fs/ssh.rs"],
+      "floor": 2, "own": ["core:fs::vfs::sftp::", "core:fs::vfs::spec::"],
+      "also": ["core:fs::lock::pending::", "core:pipeline::apply::tests::stale::resume::", "core:run::e2e::lanes::", "core:pipeline::guard::caps::"],
+      "separate": ["loopback-ssh", "live-sftp"]
+    },
+    "ftp": {
+      "paths": ["Dev/src/base/fs/vfs/ftp/"],
+      "floor": 2, "own": ["core:fs::vfs::ftp::"], "also": ["core:run::e2e::lanes::", "core:pipeline::guard::caps::"], "separate": ["live-ftp", "live-ftps"]
+    },
+    "smb": {
+      "paths": ["Dev/src/base/fs/vfs/smb/"],
+      "floor": 2, "own": ["core:fs::vfs::smb::"], "also": ["core:fs::vfs::conformance::", "core:pipeline::guard::caps::", "integration:apply_ops"], "separate": ["live-smb"]
+    },
+    "peer": {
+      "paths": ["Dev/src/application/run/peer/", "Dev/src/workflow/transfer/peer.rs"],
+      "floor": 2, "own": ["core:run::peer::", "core:transfer::peer::"], "also": ["core:fs::chunk::", "integration:pack_roundtrip", "cli"]
+    },
+    "packages": {
+      "paths": ["Dev/src/workflow/transfer/", "Dev/src/base/fs/chunk.rs", "Dev/src/base/model/chunk.rs", "Dev/src/shell/cli/commands/packages/", "tests/pack_roundtrip.rs"],
+      "floor": 2, "own": ["integration:pack_roundtrip", "core:fs::chunk::"], "also": ["core:run::peer::", "core:transfer::peer::", "cli"]
+    },
+    "autoscan": {
+      "paths": ["Dev/src-tauri/src/features/autoscan/", "Dev/src-tauri/src/ipc/commands/autoscan.rs", "Dev/typescript/core/application/autoscan/", "Dev/typescript/ui/pages/workspace/runtime/autoscan/"],
+      "floor": 2, "own": ["desktop:features::autoscan::", "ui:autoscan"],
+      "also": ["ui:compare-forget", "ui:execution-safety", "ui:compare-workspace", "desktop:features::operations::lifecycle::", "core:run::watch::"]
+    },
+    "watch": {
+      "paths": ["Dev/src/base/fs/watch/", "Dev/src/application/run/watch/", "Dev/src/services/store/watch.rs"],
+      "floor": 1, "own": ["core:fs::watch::", "core:run::watch::", "core:store::watch::"],
+      "also": ["desktop:features::autoscan::", "ui:autoscan"], "separate": ["native-watcher"]
+    },
+    "history": {
+      "paths": ["Dev/src/application/run/history/", "Dev/src/services/obs/logging.rs", "Dev/src/shell/cli/commands/history/", "Dev/src-tauri/src/ipc/commands/logs/"],
+      "floor": 1, "own": ["core:run::history::", "core:obs::logging::"],
+      "also": ["ui:log-parsing", "integration:apply_ops#ledger_", "desktop:features::operations::events::"]
+    },
+    "logs-ui": {
+      "paths": ["Dev/typescript/ui/features/logs/", "Dev/typescript/core/domain/runs/logs.ts"],
+      "floor": 1, "own": ["ui:log-parsing"], "also": ["core:run::history::", "core:obs::logging::", "ui:request-fence"]
+    },
+    "progress": {
+      "paths": ["Dev/typescript/ui/pages/progress/", "Dev/typescript/ui/windows/progress/", "Dev/typescript/core/application/progress/", "Dev/typescript/core/domain/runs/runEvents.ts", "Dev/typescript/core/domain/compare/compareProgress.ts", "Dev/typescript/core/infrastructure/preferences/progressPreferences.ts", "Dev/typescript/styles/progress.css", "progress.html"],
+      "floor": 1, "own": ["ui:progress", "ui:progress-preferences", "ui:post-run-power-action"],
+      "also": ["ui:operation-protocol", "desktop:features::operations::events::", "core:obs::progress::"]
+    },
+    "events": {
+      "paths": ["Dev/src/base/model/event.rs", "Dev/src/services/obs/progress.rs", "Dev/src/services/obs/mod.rs", "Dev/src-tauri/src/features/operations/events/", "Dev/src/workflow/pipeline/apply/execute/ledger.rs"],
+      "floor": 2, "own": ["core:obs::progress::", "desktop:features::operations::events::", "ui:progress"],
+      "also": ["ui:operation-protocol", "core:obs::logging::", "integration:apply_ops#ledger_"]
+    },
+    "operations": {
+      "paths": ["Dev/src-tauri/src/features/operations/", "Dev/src-tauri/src/ipc/commands/operations/", "Dev/typescript/core/application/operations/"],
+      "floor": 2, "own": ["desktop:features::operations::", "ui:operation-protocol"],
+      "also": ["ui:execution-safety", "ui:operation-review", "ui:progress", "desktop:features::autoscan::"]
+    },
+    "orchestration": {
+      "paths": ["Dev/src/application/run/", "Dev/src/application/boot.rs", "Dev/src/application/run/e2e/"],
+      "floor": 2, "own": ["core:run::local::", "core:run::tests::", "core:run::e2e::"],
+      "also": ["core:run::peer::", "desktop:features::operations::", "cli"]
+    },
+    "cli": {
+      "paths": ["Dev/src/shell/", "Dev/src/main.rs"],
+      "floor": 1, "own": ["cli"], "also": ["core:run::local::", "core:run::peer::", "core:job::policy::"]
+    },
+    "ipc": {
+      "paths": ["Dev/src-tauri/src/ipc/", "Dev/src-tauri/src/contracts/", "Dev/src-tauri/build.rs", "Dev/src-tauri/permissions/", "Dev/src-tauri/capabilities/", "Dev/typescript/core/infrastructure/tauri/", "Dev/typescript/core/types/generated/", "Script/gen-types.mjs"],
+      "floor": 2, "own": ["desktop:ipc::tests::", "audit:ipc-capabilities", "typecheck"],
+      "also": ["bindings", "audit:rust-boundaries", "audit:frontend-contracts", "ui:operation-protocol", "ui:execution-safety"]
+    },
+    "desktop": {
+      "paths": ["Dev/src-tauri/src/app.rs", "Dev/src-tauri/src/main.rs", "Dev/src-tauri/src/window.rs", "Dev/src-tauri/src/features/mod.rs", "Dev/src-tauri/src/secure_random.rs", "Dev/src-tauri/tauri.conf.json"],
+      "floor": 2, "own": ["desktop:ipc::tests::", "desktop:secure_random::tests::", "audit:ipc-capabilities"],
+      "also": ["desktop:features::operations::lifecycle::", "ui:operation-protocol", "ui:execution-safety"], "separate": ["native-window"]
+    },
+    "preferences": {
+      "paths": ["Dev/typescript/core/infrastructure/preferences/", "Dev/typescript/core/application/zoom/", "Dev/typescript/ui/pages/workspace/runtime/preferences/"],
+      "floor": 1, "own": ["ui:zoom-preference", "ui:path-history", "ui:run-scope", "ui:progress-preferences"],
+      "also": ["ui:settings-authority", "ui:compare-workspace"]
+    },
+    "coordination": {
+      "paths": ["Dev/typescript/core/application/coordination/"],
+      "floor": 1, "own": ["ui:request-fence", "ui:serial-request-queue"], "also": ["ui:job-registry", "ui:compare-workspace", "ui:log-parsing"]
+    },
+    "presentation": {
+      "paths": ["Dev/typescript/core/shared/", "Dev/typescript/ui/shared/", "Dev/typescript/ui/pages/workspace/", "Dev/typescript/ui/windows/main/", "Dev/typescript/styles/", "Dev/typescript/styles.css", "index.html"],
+      "floor": 1, "own": ["ui:accessibility", "ui:interaction-layers", "ui:status-authority", "ui:byte-size-format", "ui:display-path"],
+      "also": ["ui:virtual-geometry", "ui:zoom-preference", "ui:compare-workspace", "ui:progress"]
+    },
+    "compare-fixtures": {
+      "paths": ["tests/fixtures/recorded/", "Dev/src-tauri/src/features/compare/evidence/persistence/recorded.rs", "Dev/src-tauri/src/features/compare/evidence/persistence/recorded/", "Dev/src/workflow/pipeline/compare/tests/recorded.rs"],
+      "floor": 2, "own": ["ui:recorded-privacy", "core:pipeline::compare::tests::recorded::", "desktop:features::compare::evidence::persistence::recorded::", "ui:recorded-compare"],
+      "also": ["ui:run-scope", "ui:compare-plan-rules"]
+    },
+    "history-fixtures": {
+      "paths": ["Script/fixtures/history.py", "tests/fixtures/recorded/windows-history.ndjson", "tests/fixtures/recorded/macos-legacy.ndjson", "Dev/src/application/run/history/tests/recorded.rs"],
+      "floor": 1, "own": ["ui:recorded-privacy", "core:run::history::tests::recorded::"], "also": ["core:run::history::", "ui:log-parsing"]
+    },
+    "async-test-support": {
+      "paths": ["Script/tests/asyncSettlement.mts"],
+      "floor": 1, "own": ["ui:status-authority", "ui:zoom-preference"], "also": []
+    },
+    "storage-test-support": {
+      "paths": ["Script/tests/preferenceStorageDouble.mts"],
+      "floor": 1, "own": ["ui:progress-preferences", "ui:run-scope", "ui:path-history", "ui:zoom-preference"], "also": []
+    },
+    "audits": {
+      "paths": ["Script/audits/tree.mts"],
+      "floor": 1, "own": ["audit:source-tree", "audit:rust-boundaries", "audit:ipc-capabilities", "audit:frontend-contracts"], "also": []
+    },
+    "visual": {
+      "paths": ["design/", "Script/visual/"],
+      "floor": 0, "own": ["review"], "also": [], "separate": ["visual"]
+    },
+    "performance": {
+      "paths": ["Script/performance/", "Dev/src/workflow/pipeline/compare/tests/performance.rs", "Dev/src-tauri/src/features/compare/evidence/repository/tests/durability/performance.rs"],
+      "floor": 0, "own": ["review"], "also": [], "separate": ["performance"]
+    },
+    "delivery": {
+      "paths": ["Dev/src-tauri/icons/", "tools/builder/", "builder.bat", "builder.command", ".github/workflows/", "Script/check-cross.mjs"],
+      "floor": 0, "own": ["review"], "also": [], "separate": ["delivery"]
+    },
+    "frontend-delivery": {
+      "paths": ["dist/", "vite.config.js", "tsconfig.json"],
+      "floor": 2, "own": ["typecheck", "audit:frontend-contracts"], "also": ["audit:source-tree"], "separate": ["delivery"]
+    },
+    "shared": {
+      "paths": ["Cargo.toml", "Cargo.lock", "Dev/src-tauri/Cargo.toml", "package.json", "package-lock.json", ".cargo/config.toml", "Dev/src/lib.rs", "Dev/src/base/fs/mod.rs", "Dev/src/base/model/mod.rs", "Dev/src/services/store/mod.rs", "Dev/src/workflow/pipeline/mod.rs"],
+      "floor": 2, "own": ["audit:rust-boundaries", "audit:source-tree", "audit:frontend-contracts"], "also": ["typecheck", "bindings"]
+    }
+  }
+}

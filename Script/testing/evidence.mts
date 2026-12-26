@@ -1,0 +1,58 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { hostname, release } from 'node:os';
+import { join } from 'node:path';
+import type { Changes } from './checkpoint.mts';
+import { run, type execute } from './runner.mts';
+
+export function digest(value: unknown) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+export function environment(rust: boolean) {
+  return {
+    host: process.platform + '-' + process.arch, os: release(), node: process.version,
+    npm: process.env.npm_config_user_agent?.split(' ')[0],
+    cargo: rust ? run('cargo', ['--version']).trim() : undefined,
+    rustc: rust ? run('rustc', ['--version']).trim() : undefined,
+    target: process.env.CARGO_BUILD_TARGET ?? 'native', features: 'default',
+  };
+}
+
+export function unchanged(before: Changes, after: Changes, staged: boolean) {
+  return before.head === after.head && before.base === after.base && before.digest === after.digest &&
+    digest([before.paths, before.exports]) === digest([after.paths, after.exports]) && !(staged && after.dirty);
+}
+
+// Reuse is explicit and bounded to the same task, checkout and local toolchain. Persist only a
+// fingerprint and verified totals. Paths, command output and user-supplied reasons stay in memory.
+export function receipt(task: string, inputs: unknown) {
+  const dir = join(execFileSync('git', ['rev-parse', '--absolute-git-dir'], { encoding: 'utf8' }).trim(),
+    'syncdash-tests');
+  if (!existsSync(dir)) mkdirSync(dir, { mode: 0o700 });
+  if (!lstatSync(dir).isDirectory()) throw new Error('Invalid evidence directory');
+  const path = join(dir, digest(task) + '.json');
+  const settings = Object.entries(process.env).filter(([k]) =>
+    /^(CARGO|RUST|NODE_|CC$|CXX$|PATH$|SDKROOT$|DEVELOPER_DIR$|LANG$|LC_|TZ$)/.test(k)).sort();
+  const dependencies = 'node_modules/.package-lock.json';
+  const key = digest([inputs, hostname(), process.cwd(), process.umask(), settings,
+    existsSync(dependencies) ? readFileSync(dependencies, 'utf8') : null]);
+  return {
+    read(count: number): ReturnType<typeof execute> | undefined {
+      if (!existsSync(path) || !lstatSync(path).isFile()) return;
+      const record = JSON.parse(readFileSync(path, 'utf8'));
+      const age = Date.now() - record.at;
+      if (record.key !== key || !(age >= 0 && age < 8 * 3600_000) || record.result?.passed !== count) return;
+      const { passed, bindings, ignored } = record.result;
+      if ([passed, bindings, ignored].every(v => Number.isSafeInteger(v) && v >= 0)) {
+        return { passed, bindings, ignored };
+      }
+    },
+    store(result: ReturnType<typeof execute>) {
+      const temp = join(dir, randomUUID());
+      writeFileSync(temp, JSON.stringify({ key, result, at: Date.now() }), { flag: 'wx', mode: 0o600 });
+      renameSync(temp, path);
+    },
+  };
+}

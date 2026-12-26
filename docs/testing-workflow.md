@@ -1,0 +1,190 @@
+# SyncDash test selection
+
+Use the [matrix](testing-matrix.json) to match a change to business behavior. The
+[planner and runner](../Script/testing/) use the same rules. Run from the Git checkout
+root with the dependencies in [package.json](../package.json) and the local Rust toolchain.
+The commands use local dependencies and set Cargo offline. Rust discovery can compile
+selected test targets. It never runs the selected test bodies during a preview.
+
+## Quick start
+
+```sh
+npm run test:plan
+npm run test:changed -- --stage iterate --module history
+npm run test:changed
+npm run test:plan -- --stage publish
+```
+
+Use the first command to inspect the current work. The second isolates one module during
+edits. The third verifies the affected owners and consumers at handoff. The fourth previews
+the staged commit after staging only the intended paths. Both commands accept `--help`.
+They never stage, commit, push, dispatch CI, install dependencies or start a live sync.
+
+| Option | Use |
+| --- | --- |
+| `--base REF` | Compare the merge base with HEAD and include current local changes. Defaults to HEAD. |
+| `--staged` | Compare the index to HEAD. Publish implies this option. Worktree drift blocks verification. |
+| `--stage STAGE` | Choose a checkpoint below. Handoff is the default. Classify always previews. |
+| `--module OWNER` | Use a key under `rules` in the matrix. Repeat to add owners. Restriction to just those modules is available during iteration only. |
+| `--level 0..3` | Raise the minimum for this run. A lower value cannot weaken a handoff. |
+| `--flag NAME` | Declare change intent across the selected paths. Repeat for multiple boundaries. |
+| `--reviewed` | Attest that the diff, links, policy changes and any removed tests were reviewed. |
+| `--tooling-only REASON` | Explain a shared change with no runtime impact. Otherwise name affected modules or request L3. |
+| `--allow-full` | Confirm an already authorized L3 execution. This option alone does not raise the level. |
+| `--verified LANE=REFERENCE` | Record existing separate evidence for a listed lane. Use a non-sensitive reference. |
+| `--omit LANE=REASON` | Exclude an inapplicable lane with a reason. Lanes required by explicit flags must be verified. |
+| `--task ID` | Opt into local evidence reuse for a single task. Use the same unique ID for handoff and publication. |
+| `--json` | Include per-path selectors, named cases, inputs and results. Use `npm run --silent test:plan -- --json` for machine output. |
+
+For example, after a contract change preview `npm run test:plan -- --flag wire` and
+run `npm run test:changed -- --flag wire`. For an authorized full release checkpoint,
+use `npm run test:changed -- --stage milestone --allow-full` and supply any required
+review or host evidence. With no changes, request a module or a milestone explicitly.
+
+## Data flow
+
+```text
+base + index + worktree + untracked files      change intent + target hosts
+                   |                                     |
+                   v                                     v
+         both sides of each change  -->  owners + risk checks per path
+                                                   |
+                                       checkpoint + level per owner
+                                                   |
+                                unique cases + separately required checks
+                                   |                          |
+                            local verification        host / browser / live
+                                   +------------+-------------+
+                                                v
+                                   evidence for the exact inputs
+```
+
+## Checkpoints and intensity
+
+| Checkpoint | Decision | Exit condition |
+| --- | --- | --- |
+| Classify | Preview the diff, owners, test groups, costs and required access before execution. | Each path has an owner or an explicit gap. The plan does not claim a test result. |
+| Iterate | Run the selected owner's cases during edits. A failing regression should reproduce the bug before the fix. | Report the local outcome and pending handoff requirements. |
+| Handoff | Enforce each owner's floor, risk checks and applicable extra checks. | All required evidence is current. Missing required checks block a green handoff. |
+| Publish | Reconcile the approved paths against the exact staged tree, then verify the resulting commit and remote if requested. | Reuse current evidence only. No automatic push, full suite or external action. |
+| Milestone | Require the full local suite and the targeted host and delivery evidence for this milestone. | Report platform and release readiness separately. |
+
+| Level | Selection | Example | Expected cost |
+| --- | --- | --- | --- |
+| L0 Review | Inspect diff, examples and links. | README wording | Seconds, negligible load |
+| L1 Module | Run `own` plus applicable checks. | Log parsing, four Node cases and typechecking | Seconds warm, compilation may dominate |
+| L2 Integration | Add `also` once for the affected boundary. | History migration, 28 local cases plus 10 consumers | Seconds to minutes, temporary disk and compiler memory |
+| L3 Regression | Run `npm run test:all` once and keep uncovered requirements. | Archive binding, replacement transaction, architectural refactor | 12 s in one warm Mac run, allow minutes and substantial CPU and disk on a cold build |
+
+The highest level is a reporting summary. A Run Scope change and an independent log parser edit select 65 + 4 cases. The log edit stays at L1. Promote both ends of a changed interface with `boundary`. A single L3 requirement covers the whole default suite. Extra checks such as typechecking remain independent. Authorization follows [local limits](local-development.md#limits). List any missing permission once at classification and continue the eligible work.
+
+## Reference measurements
+
+At `9c1de05`, the macOS run of [test:all](../package.json) passed 954 cases and checked 71 generated exports. The following are observations from one run with existing caches. Timings exclude some setup and do not predict proportional savings from filtering.
+
+| Group | Cases | Observed test time |
+| --- | ---: | ---: |
+| Rust core and CLI | 586 + 3 | 3.16 + 0.02 s |
+| Apply, pack and restore integration targets | 42 + 17 + 4 | 2.23 + 1.86 + 0.55 s |
+| Rust desktop | 112 | 0.35 s |
+| Frontend behavior, 35 files | 176 | 0.74 s |
+| Static audits, four files | 14 | 0.43 s |
+
+The generated check runs first and covers 24 core and 47 desktop exports. That run left 15 opt-in Rust cases ignored. It excludes TypeScript compilation, lint, rendering, live endpoints, installed-app behavior and performance measurements. The shorter `npm test` also omits generated checks, integration targets and audits.
+
+The initial mapping was evaluated against 860 tracked paths in scope at this revision. All mapped to one of 57 rules or the two direct-file patterns. Every named selector resolved and the union reached all 954 default cases. This measures selection reachability. An untested behavior can still have an owner. The case totals in the examples are pinned to this revision for design verification. Future checks should compare required and forbidden selections, with count changes reviewed against the live inventory.
+
+## Business boundaries and acceptance
+
+| Change | Additional evidence when the boundary changes | Failure to catch |
+| --- | --- | --- |
+| Job, root, setting or persistence | Job editor, target resolution, route and migration | Lost drafts, changed identity, wrong transport, invalid settings accepted |
+| Scan, path safety, VFS or snapshot | Local root, filters, Compare and unreadable subtrees | Escaping a root, treating unknown content as a deletion |
+| Compare, plan or archive | Rule vectors, recorded comparisons, retention and stale Apply | Reordered decisions, expired evidence lost, old authority reused |
+| Results, filters or Run Scope | Grouping, operation review and desktop decisions | Display order changes execution membership, a failed filter permits Apply |
+| Apply, leases, versioning or restore | Guards, isolated file transactions and recovery | Unapproved write, stale overwrite, missing rollback, lost previous version |
+| Protocol, peer or packages | Capability checks, resume, chunk and package round trips | Unsupported operation accepted, partial transfer trusted |
+| Desktop IPC, windows or events | Capabilities, wire types, lifecycle and request fencing | Wrong window authority, stale events or unapproved power action |
+| AutoScan, watch or progress | Lifecycle, execution safety, preferences and renderer | Duplicate scheduling, invalid state transition, hidden work continues |
+| History, logs and recorded data | Legacy migration, parser, ledger and privacy checks | Dropped history, incorrect totals or identifiable fixture fields |
+
+Keep synthetic failure cases, isolated filesystem tests and [recorded runs](recorded-fixtures.md) together. Replay committed sanitized fixtures offline. Export only when specifically authorized. A new incident needs a minimal reproducer, an independently reviewed expected outcome and a privacy check before inclusion. Never refresh expected values solely because current output changed. For fixture-only debugging, `npm run test:recorded` already runs 12 cases.
+
+## Selection contract
+
+1. Read NUL-delimited repository-relative paths. Include the requested base-to-HEAD diff, staged and unstaged changes and non-ignored untracked files in scope. Use the merge base for a branch comparison. For publication compare the proposed tree to its parent. Include old and new names on renames and the old path on deletions. Reject a missing base, unmerged entries, unsafe paths or incomplete input. Keep personal notes out of discovery and reports.
+2. Match direct Node test and audit files to themselves. Otherwise use the longest matching exact file or directory prefix ending in a slash. Reject ties, unknown paths and stale selectors. Keep valid requirements visible on a blocked plan. New tests run themselves. A removed test needs review of its replacement or the intentional loss of coverage.
+3. Combine all matching additive checks with the owning rule, including those for old paths. Check Rust export declarations on both sides independently. Validate every export source against the binding and typecheck requirements even if a path was omitted from the matrix. Keep generated output and generators paired.
+4. Include a short change-intent review. Use `boundary` for shared behavior, `wire` for schema changes, `platform` for OS seams, `presentation` for rendering and `resource` for measurable workload changes. Require `high-risk` for changed write authority, data-loss potential, incompatible persistence or broad architectural changes. A path alone cannot decide those semantics. For shared manifests, build files and module roots record affected owners or a reviewed tooling-only explanation. Unbounded runtime impact requires L3.
+5. Take the maximum applicable floor per path. A higher requested level may raise it. Iteration can preview only `own` and must display the pending floor. At handoff or publication union each path's selectors and additions. Deduplicate by target and exact test identity. Do not follow `also` recursively. Collapse the covered checks to one full command when L3 applies. Carry `separate` candidates forward for an explicit applicability decision.
+6. Compare the plan with actual execution. An empty filter or unexpected skip fails a required selection even if the command exits zero. A missing host is unverified. Require a reviewed alternative for any untested invariant. Replan after fixes and reuse only identical successful checks.
+
+### Execution details
+
+[Git discovery](../Script/testing/changes.mts) feeds [pure selection](../Script/testing/selection.mts).
+[Checkpoint rules](../Script/testing/checkpoint.mts) collect review and host evidence.
+[Execution](../Script/testing/runner.mts) accepts typed selectors and fixed command templates.
+The L3 path calls the package's `test:all` once and checks the reported Rust and Node names
+against the discovered inventory. The package script remains available directly.
+The matrix cannot supply arbitrary commands.
+
+| Selector | Resolution |
+| --- | --- |
+| `core:` and `desktop:` | Discover tests in the core library and desktop binary respectively. Match compiled namespace prefixes, independent of source directory names. |
+| `cli`, `integration:apply_ops#ledger_` | Resolve the CLI binary or a named integration target. A suffix narrows by anchored test-name prefix. Exactly two ledger cases matched here. |
+| `ui:` and `audit:` | Resolve file stems in [Script/tests](../Script/tests/) and [Script/audits](../Script/audits/). Run selected files in batches and verify each file contributed cases. |
+| `bindings`, `typecheck`, `review` | Run `npm run gen:types:check`, `npm run typecheck` or attach a review result respectively. Track them outside the case count. |
+
+Discover Rust cases only for the selected target and host with libtest `--list`, subtract its ignored list, then send exact names with `--exact` in bounded batches. Verify every requested prefix individually before merging names. Keep the target in the identity. Some modules have only consumer tests, including routing and package assembly. A successful command with zero matches cannot validate them. For Rust edits add format checks at handoff and target-specific lint for affected crates. For TSX and IPC include the relevant frontend and window audits. Refresh generated files deliberately after a contract change, then recheck for drift.
+
+Exit code 0 covers a successful plan, an explicit no-change result or a successful run.
+Only an execution result marked PASS clears its selected checkpoint. Iteration is
+preliminary. Exit code 1 means verification failed. Exit code 2 indicates a blocked
+or unverified checkpoint. Resolve the reason before relying on the result.
+
+[Task evidence](../Script/testing/evidence.mts) is opt-in. The runner fingerprints the
+revision, base, all in-scope worktree files, selection, toolchain, host, relevant environment
+and dependency lock data. A matching receipt can replace a repeated run for up to eight
+hours. Receipts under the Git directory contain a digest, timestamp and totals only.
+The runner rereads the inputs before accepting either fresh or reused results. Reassess
+external evidence separately. Leave off `--task` to force fresh execution, including
+after changing installed dependencies or other inputs outside the checkout.
+
+| Status | Meaning |
+| --- | --- |
+| PASS | Required checks ran on current inputs with the expected cases and outcomes. |
+| FAIL | Assertion, unexpected skip, binding drift or execution failed. |
+| BLOCKED | Missing route, unresolved impact, permission or prerequisite prevents a decision. |
+| UNVERIFIED | Required behavior lacks evidence on the relevant host or runtime. |
+| NOT REQUESTED | Optional scope was excluded with a reason. |
+
+Only PASS on all required items clears the checkpoint. Report each other status separately. An optional item cannot turn a required failure green.
+
+## Separate checks
+
+| Trigger | Procedure and acceptance | Planning cost |
+| --- | --- | --- |
+| Changed UI behavior or layout | Follow [visual checks](local-development.md#design-and-visual-checks). Check the affected page at both sizes and themes. Use existing Playwright against refreshed assets where available. | About 10 s for the existing 24 browser cases, minutes for manual states |
+| Host-specific filesystem, watcher, window or permission changes | Use the affected native host and disposable roots. Verify revision and local edits. Inspect each [cross-check](../Script/check-cross.mjs) result, including UNVERIFIED, even on exit zero. | Minutes per affected host, compiler and app resources |
+| Backend-specific live behavior | Select an individual authorized loopback, credential, volume or share case. Never use a blanket ignored-test run. Keep default sync dry-run. | Endpoint dependent, may touch local or remote state |
+| Resource-sensitive changes | Run the [relevant benchmark](performance.md) alone on a stable host before and after. Hold fixture, profile and observation window constant. | Reserve exclusive time, record actual CPU, memory and elapsed time |
+| Shipped assets or packaging | Check both frontend entry points and their generated diff. For registered builds check Builder catalog and use the selected Builder workflow. Track release work independently. | Seconds for assets, potentially minutes for builds and packaging |
+
+The [read-only Apply fixture](../tests/apply_ops.rs) sets the intended Unix mode
+explicitly. It checks that both deleted and replaced originals retain mode `0444`
+even under a restrictive creation mask.
+
+## Maintaining the rules
+
+1. Edit the smallest owning rule and add direct consumers to `also`. Pair a new
+   boundary with an acceptance example. Update the affected caller tests in the same change.
+2. Give Node files a simple stem and use top-level `test('literal title', ...)` calls.
+   Register new Cargo targets in [Rust discovery](../Script/testing/rust.mts) and the full inventory.
+3. Run `npm run test:changed -- --stage iterate --module testing`. The
+   [policy audit](../Script/audits/testing-policy.audit.mts) also runs at handoff for
+   testing changes and in the default full suite. It checks file ownership, stale
+   patterns, named tests, export coverage and example selections. Matrix changes replay
+   examples from the base revision as well. Keep examples stable as case counts evolve.
+4. If a regression escapes a focused check, reproduce it and update the selector or
+   consumer list. Use [direct commands](local-development.md#module-checks) while investigating.
+   Report missed coverage and measure selection overhead before expanding the default scope.

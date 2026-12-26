@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { checkpoint, options, type Changes } from '../testing/checkpoint.mts';
+import { parseMatrix, policyFile, readMatrix, replayExamples, select } from '../testing/selection.mts';
+
+const matrix = readMatrix();
+const logs = 'Dev/typescript/core/domain/runs/logs.ts';
+const scope = 'Dev/typescript/core/domain/compare/runScope.ts';
+const binding = 'Dev/src/application/run/archive/binding.rs';
+const changes: Changes = {
+  base: 'base', head: 'head', digest: 'digest', paths: [], files: [], tracked: [], exportSources: [],
+  dirty: false, exports: [], deleted: [], previousMatrix: null,
+};
+
+test('a mixed change preserves each independent floor and deduplicates checks', () => {
+  const plan = select(matrix, { paths: [logs, scope], stage: 'handoff' });
+  assert.deepEqual(plan.rows.map(row => row.level), [1, 2]);
+  assert.ok(plan.checks.includes('ui:log-parsing'));
+  assert.ok(plan.checks.includes('ui:execution-safety'));
+  assert.ok(!plan.checks.includes('core:run::history::'));
+  assert.equal(plan.checks.filter(c => c === 'typecheck').length, 1);
+});
+
+test('only iteration can narrow the working set and it keeps the pending floor visible', () => {
+  const input = { paths: [logs, scope, binding], modules: ['run-scope'] };
+  const preview = select(matrix, { ...input, stage: 'iterate' });
+  assert.equal(preview.level, 1);
+  assert.equal(preview.pending, 2);
+  assert.ok(!preview.checks.includes('ui:log-parsing'));
+  const result = select(matrix, { ...input, stage: 'handoff' });
+  assert.equal(result.level, 3);
+  assert.deepEqual(result.checks, ['format', 'full', 'lint:core', 'typecheck']);
+});
+
+test('unmapped paths remain blocked alongside known changes and removed exports', () => {
+  const unknown = 'unknown/new.rs';
+  const plan = select(matrix, {
+    paths: [unknown, logs], stage: 'handoff', deleted: [unknown], exports: [unknown],
+  });
+  assert.deepEqual(plan.blocked, ['unmapped ' + unknown]);
+  assert.ok(plan.checks.includes('ui:log-parsing'));
+  assert.ok(plan.checks.includes('bindings'));
+  assert.equal(plan.level, 2);
+});
+
+test('deleted tests require explicit review and cannot be selected from disk', () => {
+  const paths = ['Script/tests/deleted-case.test.mts'];
+  const plan = checkpoint(matrix, { ...changes, paths, deleted: paths }, options([]));
+  assert.deepEqual(plan.checks, ['review']);
+  assert.equal(plan.required.length, 1);
+});
+
+test('staging drift, shared impact and full-suite authorization are independent gates', () => {
+  const paths = ['package.json'];
+  const plan = checkpoint(matrix, { ...changes, paths, dirty: true }, options(['--stage', 'publish']));
+  assert.equal(plan.blocked.length, 1);
+  assert.equal(plan.required.length, 1);
+  const ok = checkpoint(matrix, { ...changes, paths }, options(['--tooling-only', 'test command']));
+  assert.deepEqual(ok.required, []);
+  const full = checkpoint(matrix, changes, options(['--stage', 'milestone']));
+  assert.deepEqual(full.checks, ['full']);
+  assert.ok(full.required[0].includes('--allow-full'));
+});
+
+test('optional and required host checks keep explicit, nonconflicting decisions', () => {
+  const input = { ...changes, paths: ['Dev/src/base/fs/vfs/sftp/resume.rs'] };
+  const result = checkpoint(matrix, input, options(['--omit', 'live-sftp=offline replay']));
+  assert.deepEqual(result.unverified, ['loopback-ssh']);
+  assert.throws(() => checkpoint(matrix, input, options(['--flag', 'platform', '--omit', 'native-host=skip'])));
+  const required = checkpoint(matrix, { ...changes, paths: [logs] },
+    options(['--flag', 'platform', '--verified', 'native-host=local smoke']));
+  assert.deepEqual(required.unverified, []);
+  assert.equal(required.lanes[0].status, 'PASS');
+});
+
+test('invalid selectors, ambiguous ownership and unrecognized input cannot weaken the plan', () => {
+  for (const args of [['--level', '4'], ['--stage', 'deploy'], ['--flag', 'typo'], ['--module', '__proto__']]) {
+    assert.throws(() => checkpoint(matrix, changes, options(args)));
+  }
+  const bad = structuredClone(matrix);
+  bad.rules.jobs.own.push('core:--ignored');
+  assert.throws(() => parseMatrix(bad));
+  const duplicate = structuredClone(matrix);
+  duplicate.rules.jobs.paths.push(logs);
+  assert.throws(() => parseMatrix(duplicate), /Ambiguous path/);
+});
+
+test('changing the matrix cannot silently remove an approved acceptance example', () => {
+  const next = structuredClone(matrix);
+  next.examples = next.examples.filter(e => !e.files.includes(binding));
+  next.additive_checks = next.additive_checks.filter(o => !o.paths.includes(binding));
+  replayExamples(next);
+  assert.throws(() => checkpoint(next, { ...changes, paths: [policyFile], previousMatrix: matrix },
+    options(['--reviewed'])), /Selection contract changed/);
+});

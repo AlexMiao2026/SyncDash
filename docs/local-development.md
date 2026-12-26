@@ -48,11 +48,18 @@ sync files or execute power actions. Keep this separate from the default Node te
 
 ## Verification levels
 
+Use [test selection](testing-workflow.md) for the executable workflow. From the repository
+root run `npm run test:plan` and inspect the owners, missing evidence and cost. Run
+`npm run test:changed` at handoff with the same change-intent flags. A plan runs no test
+bodies. Rust inventory can still compile the selected targets. Add `--stage iterate` for a
+preliminary module check. Keep visual, performance, live and native evidence separate.
+
 Select by risk. Time and resource estimates below assume available dependencies and warm caches.
 Record actual elapsed time when practical. Report the host, results and any missing evidence.
 
 | Level | Trigger | Procedure and acceptance | Estimated cost |
 | --- | --- | --- | --- |
+| 0. Review | Documentation | Review the diff, examples and links, then supply `--reviewed`. | Seconds, minimal load. |
 | 1. Module | Local logic or presentation | Run affected cases and direct consumers below. Confirm the intended behavior and failure paths. Review links and diffs for documentation. | Seconds for Node, seconds to minutes for Rust. Low load after compilation. |
 | 2. Integration | Shared UI, wire contracts, platform seams or filesystem transactions | Add relevant callers, visual checks, audits or integration tests. Confirm authorization, persisted formats and failure handling across the boundary. | Seconds to minutes. Compilers can use multiple cores and substantial memory. |
 | 3. Regression | High-risk changes, major refactors, architecture changes, milestones and release | With authorization, run `npm run test:all`. Require current generated bindings and passing Rust, frontend and audit checks. Track native and release checks separately. | Minutes or longer. High CPU, memory and disk use on a cold build. |

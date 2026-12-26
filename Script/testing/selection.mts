@@ -1,0 +1,208 @@
+import { readFileSync } from 'node:fs';
+import { parseRustSelector } from './rust.mts';
+
+export const policyFile = 'docs/testing-matrix.json';
+export const stages = ['classify', 'iterate', 'handoff', 'publish', 'milestone'];
+export const levels = ['review', 'module', 'integration', 'regression'];
+export const sideChecks = ['bindings', 'typecheck', 'review', 'format', 'lint:core', 'lint:desktop', 'full'];
+
+interface Requirement {
+  floor: number;
+  separate?: string[];
+}
+interface Rule extends Requirement {
+  paths: string[];
+  own: string[];
+  also: string[];
+}
+interface Overlay extends Requirement {
+  add?: string[];
+}
+interface Example {
+  files: string[];
+  stage: string;
+  flags?: string[];
+  level?: number;
+  pending?: number;
+  require?: string[];
+  exclude?: string[];
+  separate?: string[];
+  blocked?: string;
+}
+export interface Matrix {
+  schema: number;
+  requires_impact_review: string[];
+  rules: Record<string, Rule>;
+  additive_checks: (Overlay & { paths: string[] })[];
+  flags: Record<string, Overlay>;
+  examples: Example[];
+}
+
+export function directSelector(path: string) {
+  const ui = /^Script\/tests\/([\w-]+)\.test\.mts$/.exec(path);
+  if (ui) return 'ui:' + ui[1];
+  const audit = /^Script\/audits\/([\w-]+)\.audit\.mts$/.exec(path);
+  if (audit) return 'audit:' + audit[1];
+}
+
+function matches(path: string, pattern: string) {
+  return pattern.endsWith('/') ? path.startsWith(pattern) : path === pattern;
+}
+
+export function owner(matrix: Matrix, path: string) {
+  const self = directSelector(path);
+  if (self) return self;
+  let found = '';
+  let length = 0;
+  for (const [key, rule] of Object.entries(matrix.rules)) {
+    for (const pattern of rule.paths) {
+      if (matches(path, pattern) && pattern.length > length) {
+        length = pattern.length;
+        found = key;
+      }
+    }
+  }
+  return found;
+}
+
+function strings(values: unknown, label: string): asserts values is string[] {
+  if (!Array.isArray(values) || values.some(v => typeof v !== 'string' || !v)) {
+    throw new Error('Invalid matrix list ' + label);
+  }
+}
+
+export function parseMatrix(raw: unknown): Matrix {
+  const matrix = raw as Matrix;
+  if (matrix?.schema !== 1 || !Array.isArray(matrix.examples) || !matrix.examples.length ||
+      !Array.isArray(matrix.additive_checks)) throw new Error('Invalid testing matrix');
+  const paths = new Set<string>();
+  for (const [key, rule] of Object.entries(matrix.rules)) {
+    if (!/^[a-z][\w-]*$/.test(key)) throw new Error('Invalid owner ' + key);
+    strings(rule.own, key);
+    strings(rule.also, key);
+    if (!rule.own.length) throw new Error('Empty owner ' + key);
+    for (const pattern of rule.paths) {
+      if (paths.has(pattern)) throw new Error('Ambiguous path ' + pattern);
+      paths.add(pattern);
+    }
+  }
+  strings(matrix.requires_impact_review, 'impact');
+  if (matrix.requires_impact_review.some(k => !Object.hasOwn(matrix.rules, k))) {
+    throw new Error('Unknown impact owner');
+  }
+  for (const rule of [...Object.values(matrix.rules), ...matrix.additive_checks, ...Object.values(matrix.flags)]) {
+    if (![0, 1, 2, 3].includes(rule.floor)) throw new Error('Invalid risk floor');
+    if ('paths' in rule) {
+      strings(rule.paths, 'paths');
+      if (!rule.paths.length || rule.paths.some(p => /(^\/|\\|(^|\/)\.\.?(\/|$)|\/\/)/.test(p))) {
+        throw new Error('Invalid path pattern');
+      }
+    }
+    if (rule.separate !== undefined) strings(rule.separate, 'separate');
+    const checks = 'own' in rule ? [...rule.own, ...rule.also] : rule.add ?? [];
+    strings(checks, 'checks');
+    for (const s of checks) {
+      if (['typecheck', 'review', 'bindings'].includes(s) || /^(ui|audit):[\w-]+$/.test(s)) continue;
+      parseRustSelector(s);
+    }
+  }
+  return matrix;
+}
+
+export function readMatrix() {
+  return parseMatrix(JSON.parse(readFileSync(policyFile, 'utf8')));
+}
+
+export interface Selection {
+  paths: string[];
+  deleted?: string[];
+  exports?: string[];
+  stage: string;
+  flags?: string[];
+  modules?: string[];
+  level?: number;
+}
+
+export function select(matrix: Matrix, input: Selection) {
+  const { paths, stage, flags = [], modules = [], level = 0 } = input;
+  if (!stages.includes(stage) || !Number.isInteger(level) || level < 0 || level > 3) {
+    throw new Error('Invalid checkpoint or intensity');
+  }
+  const intent = flags.map(flag => {
+    if (!Object.hasOwn(matrix.flags, flag)) throw new Error('Unknown flag ' + flag);
+    return matrix.flags[flag];
+  });
+  const preliminary = stage === 'iterate';
+  const minimum = Math.max(level, stage === 'milestone' ? 3 : 0, ...intent.map(v => v.floor));
+  const checks = new Set<string>();
+  const blocked: string[] = [];
+  const separate = new Set<string>();
+  const impact = new Set<string>();
+  const rows: {path: string, owner: string, floor: number, level: number, checks: string[]}[] = [];
+  let highest = level;
+  let pending = minimum;
+
+  function add(path: string, key: string, rule: Rule) {
+    const overlays = [...intent, ...matrix.additive_checks.filter(v => v.paths.some(p => matches(path, p)))];
+    if (input.exports?.includes(path)) overlays.push({ floor: 2, add: ['bindings', 'typecheck'] });
+    const floor = Math.max(minimum, rule.floor, ...overlays.map(v => v.floor));
+    const selected = preliminary ? Math.max(level, Math.min(1, rule.floor)) : floor;
+    highest = Math.max(highest, selected);
+    pending = Math.max(pending, floor);
+    const local = new Set(rule.own);
+    if (selected >= 2) for (const s of rule.also) local.add(s);
+    if (!preliminary || selected >= 2) {
+      for (const v of overlays) for (const s of v.add ?? []) local.add(s);
+      if (path.endsWith('.rs')) {
+        local.add('format');
+        local.add(path.startsWith('Dev/src-tauri/') ? 'lint:desktop' : 'lint:core');
+      }
+      if (path.endsWith('.tsx')) local.add('audit:frontend-contracts');
+      if (matrix.requires_impact_review.includes(key)) impact.add(key);
+      for (const v of [rule, ...overlays]) for (const lane of v.separate ?? []) separate.add(lane);
+    }
+    for (const s of local) checks.add(s);
+    rows.push({ path, owner: key, floor, level: selected, checks: [...local] });
+  }
+
+  for (const key of new Set(modules)) {
+    if (!Object.hasOwn(matrix.rules, key)) throw new Error('Unknown module ' + key);
+    add('', key, matrix.rules[key]);
+  }
+  for (const path of paths) {
+    const key = owner(matrix, path);
+    if (preliminary && modules.length && !modules.includes(key)) continue;
+    const self = directSelector(path);
+    const removed = input.deleted?.includes(path);
+    if (!key) blocked.push('unmapped ' + path);
+    if (removed && (self || /(^|\/)tests(\/|\.rs$)/.test(path))) checks.add('review');
+    if (key && !self) add(path, key, matrix.rules[key]);
+    else add(path, key || 'unmapped', {
+      paths: [path], floor: self && !removed ? 1 : 0,
+      own: self && !removed ? [self] : ['review'], also: [],
+    });
+  }
+  if (!rows.length && (minimum || intent.length)) {
+    add('', 'requested', { paths: [], floor: minimum, own: [], also: [] });
+  }
+  if (highest === 3) {
+    for (const s of checks) if (!sideChecks.includes(s) || s === 'bindings') checks.delete(s);
+    checks.add('full');
+  }
+  return { rows, level: highest, pending, blocked, impact: [...impact],
+    separate: [...separate].sort(), checks: [...checks].sort() };
+}
+
+// The example counts describe a particular host and revision. The obligations survive new tests.
+export function replayExamples(matrix: Matrix, examples = matrix.examples) {
+  for (const e of examples) {
+    const r = select(matrix, { paths: e.files, stage: e.stage, flags: e.flags });
+    if ((e.level !== undefined && e.level !== r.level) ||
+        (e.pending !== undefined && e.pending !== r.pending) ||
+        (e.blocked ? !r.blocked.some(b => b.startsWith(e.blocked + ' ')) : r.blocked.length) ||
+        e.require?.some(s => !r.checks.includes(s)) || e.exclude?.some(s => r.checks.includes(s)) ||
+        e.separate?.some(s => !r.separate.includes(s))) {
+      throw new Error('Selection contract changed for ' + e.files.join(', '));
+    }
+  }
+}
