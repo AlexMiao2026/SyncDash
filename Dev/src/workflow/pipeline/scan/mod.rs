@@ -17,6 +17,7 @@
 pub mod digest;
 pub mod local;
 mod model;
+pub mod ssh_blocks;
 mod state;
 pub mod vfs;
 

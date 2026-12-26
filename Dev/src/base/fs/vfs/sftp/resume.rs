@@ -1,6 +1,8 @@
 //! Reopen a copy using a bounded in-flight window or a verified persistent
 //! stage. Neither can publish without Apply's complete integrity checks.
 
+mod download;
+
 use std::collections::VecDeque;
 use std::io::{self, SeekFrom};
 use std::sync::{Arc, OnceLock};
@@ -51,7 +53,7 @@ fn fingerprint(attrs: &FileAttributes) -> VfsResult<(u64, i64)> {
 pub(super) type SessionPin = Arc<OnceLock<Arc<SftpSession>>>;
 
 pub(super) enum ReadPurpose {
-    Transfer,
+    Transfer { parallel: bool },
     Evidence,
     Verify(SessionPin),
 }
@@ -62,10 +64,11 @@ pub(super) struct SftpRead {
     session: Arc<SftpSession>,
     path: String,
     file: File,
+    ranges: Option<Box<download::Window>>,
     offset: u64,
     original: Option<(u64, i64)>,
     prefix: Option<Box<blake3::Hasher>>,
-    resumed: bool,
+    resumed_at: Option<u64>,
 }
 
 impl SftpRead {
@@ -74,7 +77,7 @@ impl SftpRead {
         path: String,
         purpose: ReadPurpose,
     ) -> VfsResult<Box<dyn ReadStream>> {
-        let transfer = matches!(purpose, ReadPurpose::Transfer);
+        let transfer = matches!(purpose, ReadPurpose::Transfer { .. });
         let (session, file, original) = connection.read(|session| {
             let (file, original) = block_with_timeout(
                 connection.rt.handle(),
@@ -115,10 +118,11 @@ impl SftpRead {
             session,
             path,
             file,
+            ranges: None,
             offset: 0,
             original,
             prefix: (!transfer).then(Box::default),
-            resumed: false,
+            resumed_at: None,
         }))
     }
 
@@ -189,8 +193,9 @@ impl SftpRead {
             Ok((session.clone(), file))
         })?;
         self.file = file;
+        self.ranges = None;
         self.session = session;
-        self.resumed = true;
+        self.resumed_at = Some(self.offset);
         if self.original.is_some() {
             crate::log_info!("sftp", "Resumed SSH download at byte {}", self.offset);
         }
@@ -208,6 +213,25 @@ impl io::Read for SftpRead {
             let conn = &self.connection;
             let result =
                 block_with_timeout(conn.rt.handle(), conn.timeout, "SFTP read", None, async {
+                    if let (ReadPurpose::Transfer { parallel }, Some(original)) =
+                        (&mut self.purpose, self.original)
+                    {
+                        if *parallel && download::eligible(original.0, self.offset, buf.len()) {
+                            if self.ranges.is_none() {
+                                self.ranges = download::Window::open(
+                                    &self.session,
+                                    &conn.root_abs,
+                                    &self.path,
+                                    original,
+                                )
+                                .await?;
+                                *parallel = self.ranges.is_some();
+                            }
+                            if let Some(window) = &mut self.ranges {
+                                return window.read(&mut self.file, self.offset, buf).await;
+                            }
+                        }
+                    }
                     self.file.read(buf).await.map_err(stream_error)
                 });
             match result {
@@ -253,12 +277,40 @@ impl ReadStream for SftpRead {
             },
         )?;
         self.offset = offset;
-        self.resumed = true;
+        self.resumed_at = Some(offset);
         Ok(())
     }
 
+    fn skip_verified(&mut self, from: u64, len: u64) -> VfsResult<()> {
+        let next = from
+            .checked_add(len)
+            .ok_or_else(|| refused("block offset overflow"))?;
+        if self.offset != from || len == 0 || !self.original.is_some_and(|(size, _)| next <= size) {
+            return Err(refused("invalid block range"));
+        }
+        let conn = &self.connection;
+        block_with_timeout(
+            conn.rt.handle(),
+            conn.timeout,
+            "seek past matched block",
+            None,
+            async {
+                self.file
+                    .seek(SeekFrom::Start(next))
+                    .await
+                    .map_err(stream_error)
+            },
+        )?;
+        self.offset = next;
+        Ok(())
+    }
+
+    fn resume_offset(&self) -> Option<u64> {
+        self.resumed_at
+    }
+
     fn resumed(&self) -> bool {
-        self.resumed
+        self.resumed_at.is_some()
             || self
                 .connection
                 .session()
@@ -286,6 +338,41 @@ pub(super) async fn check_parents(session: &SftpSession, root: &str, path: &str)
     Ok(())
 }
 
+async fn open_existing_stage(
+    session: &SftpSession,
+    root: &str,
+    path: &str,
+    flags: OpenFlags,
+    expected: Option<(u64, i64)>,
+    offset: u64,
+) -> VfsResult<(File, (u64, i64))> {
+    check_parents(session, root, path).await?;
+    let attrs = session
+        .symlink_metadata(path)
+        .await
+        .map_err(|e| map_sftp_err("resume stat", e))?;
+    let identity = fingerprint(&attrs)?;
+    if expected.is_some_and(|before| before != identity) {
+        return Err(refused("stage changed after checking its contents"));
+    }
+    // No create or truncation flags. A missing stage must stay missing.
+    let mut file = session
+        .open_with_flags(path, flags)
+        .await
+        .map_err(|e| map_sftp_err("reopen stage", e))?;
+    let opened = file
+        .metadata()
+        .await
+        .map_err(|e| map_sftp_err("resume fstat", e))?;
+    if fingerprint(&opened)? != identity {
+        return Err(refused("stage changed while reopening"));
+    }
+    file.seek(SeekFrom::Start(offset))
+        .await
+        .map_err(stream_error)?;
+    Ok((file, identity))
+}
+
 // AsyncWrite can return before the server acknowledges a packet. Limit each
 // request ourselves, even when a server offers larger writes. Retain everything
 // that could still be outstanding plus an overlap with acknowledged data.
@@ -296,7 +383,7 @@ const OUTSTANDING: usize = super::handshake::IN_FLIGHT_WRITES * PACKET;
 #[derive(Default)]
 pub(super) struct Upload {
     pub enabled: bool,
-    pub resumed: bool,
+    pub resumed_at: Option<u64>,
     start: u64,
     confirmed: u64,
     pending: VecDeque<u8>,
@@ -339,6 +426,31 @@ impl Upload {
         Ok(())
     }
 
+    pub fn flush_before_copy(&mut self, conn: &Connection, file: &mut File) -> VfsResult<u64> {
+        if self.confirmed != self.start + self.pending.len() as u64 {
+            block_with_timeout(
+                conn.rt.handle(),
+                conn.timeout,
+                "flush before copy-data",
+                None,
+                async { file.flush().await.map_err(stream_error) },
+            )?;
+            self.confirm();
+        }
+        Ok(self.confirmed)
+    }
+
+    pub fn copied(&mut self, buf: &[u8]) {
+        self.pending
+            .extend(&buf[buf.len().saturating_sub(OVERLAP)..]);
+        self.start += buf.len().saturating_sub(OVERLAP) as u64;
+        self.confirm();
+    }
+
+    pub fn interrupted_copy(&mut self, buf: &[u8]) {
+        self.pending.extend(buf);
+    }
+
     pub fn reopen(
         &mut self,
         conn: &Connection,
@@ -346,7 +458,7 @@ impl Upload {
         path: &str,
         error: VfsError,
         reopens: usize,
-    ) -> VfsResult<(Arc<SftpSession>, File)> {
+    ) -> VfsResult<(Arc<SftpSession>, File, u64)> {
         if !self.enabled {
             return Err(error);
         }
@@ -365,48 +477,41 @@ impl Upload {
         }
         let mut upload = Self {
             enabled: true,
-            resumed: true,
+            resumed_at: Some(offset),
             start: offset - overlap.len() as u64,
             confirmed: offset,
             pending: overlap.iter().copied().collect(),
         };
-        let (session, file) = upload.reconcile(conn, path)?;
+        let (session, file, _) = upload.reconcile(conn, path)?;
         Ok((upload, session, file))
     }
 
-    fn reconcile(&mut self, conn: &Connection, path: &str) -> VfsResult<(Arc<SftpSession>, File)> {
+    fn reconcile(
+        &mut self,
+        conn: &Connection,
+        path: &str,
+    ) -> VfsResult<(Arc<SftpSession>, File, u64)> {
         let (session, file, offset) = conn.read(|session| {
-            let (mut file, length, received) = block_with_timeout(
+            // Windows OpenSSH accepts two write-only handles for copy-data,
+            // but a read/write handle denies the other writer. Close the
+            // verifier first, then revalidate the exact stage before appending.
+            let separate = conn.connector.spec.has_flag("blocks")
+                && conn.extensions.copy_data.yes()
+                && super::super::spec::looks_like_drive_path(conn.root_abs.trim_start_matches('/'));
+            let flags = if separate {
+                OpenFlags::READ
+            } else {
+                OpenFlags::READ | OpenFlags::WRITE
+            };
+            let (mut file, identity) = block_with_timeout(
                 conn.rt.handle(),
                 conn.timeout,
                 "reopen staged upload",
                 None,
-                async {
-                    check_parents(session, &conn.root_abs, path).await?;
-                    let attrs = session
-                        .symlink_metadata(path)
-                        .await
-                        .map_err(|e| map_sftp_err("resume stat", e))?;
-                    let (length, _) = fingerprint(&attrs)?;
-                    let received = self.received(length)?;
-                    // Never recreate a missing stage or truncate one of unknown provenance.
-                    let mut file = session
-                        .open_with_flags(path, OpenFlags::READ | OpenFlags::WRITE)
-                        .await
-                        .map_err(|e| map_sftp_err("reopen stage", e))?;
-                    let opened = file
-                        .metadata()
-                        .await
-                        .map_err(|e| map_sftp_err("resume fstat", e))?;
-                    if fingerprint(&opened)?.0 != length {
-                        return Err(refused("stage changed while reopening"));
-                    }
-                    file.seek(SeekFrom::Start(self.start))
-                        .await
-                        .map_err(stream_error)?;
-                    Ok((file, length, received))
-                },
+                open_existing_stage(session, &conn.root_abs, path, flags, None, self.start),
             )?;
+            let length = identity.0;
+            let received = self.received(length)?;
             // Apply the timeout to each request. A slow but progressing connection
             // must not time out merely because the recovery window spans many packets.
             let pending = self.pending.make_contiguous();
@@ -423,6 +528,27 @@ impl Upload {
                 if bytes != expected {
                     return Err(refused("staging bytes differ from the interrupted copy"));
                 }
+            }
+            if separate {
+                file = block_with_timeout(
+                    conn.rt.handle(),
+                    conn.timeout,
+                    "reopen SSH copy-data writer",
+                    None,
+                    async {
+                        file.shutdown().await.map_err(stream_error)?;
+                        let (writer, _) = open_existing_stage(
+                            session,
+                            &conn.root_abs,
+                            path,
+                            OpenFlags::WRITE,
+                            Some(identity),
+                            length,
+                        )
+                        .await?;
+                        Ok(writer)
+                    },
+                )?;
             }
             for missing in pending[received..].chunks(PACKET) {
                 block_with_timeout(
@@ -449,8 +575,8 @@ impl Upload {
             self.pending.len() - self.received(offset)?
         );
         self.confirm();
-        self.resumed = true;
-        Ok((session, file))
+        self.resumed_at = Some(offset);
+        Ok((session, file, offset))
     }
 }
 
@@ -485,6 +611,31 @@ mod tests {
         upload.pending.extend(b"next");
         upload.advance(OUTSTANDING);
         assert_eq!(upload.confirmed, end);
+    }
+
+    #[test]
+    fn copy_data_keeps_a_short_tail_and_reconciles_an_ambiguous_block() {
+        let mut upload = Upload::default();
+        let length = crate::model::chunk::SSH_BLOCK_SIZE as usize;
+        let block = vec![7; length];
+        upload.copied(&block);
+        upload.copied(b"end");
+        let end = length as u64 + 3;
+        assert_eq!(upload.confirmed, end);
+        assert_eq!(upload.start, end - OVERLAP as u64);
+        assert_eq!(upload.pending.len(), OVERLAP);
+        assert_eq!(&upload.pending.make_contiguous()[OVERLAP - 3..], b"end");
+        upload.interrupted_copy(&block);
+        assert!(upload.received(end - 1).is_err());
+        assert_eq!(upload.received(end).unwrap(), OVERLAP);
+        assert_eq!(upload.received(end + 1).unwrap(), OVERLAP + 1);
+        assert_eq!(
+            upload.received(end + length as u64).unwrap(),
+            OVERLAP + length
+        );
+        assert!(upload.received(end + length as u64 + 1).is_err());
+        upload.confirm();
+        assert_eq!(upload.pending.make_contiguous(), &block[..OVERLAP]);
     }
 
     #[test]

@@ -29,6 +29,9 @@ pub enum Mode {
 
 #[derive(Subcommand)]
 pub enum Cmd {
+    /// Read one bounded request on stdin and report file hashes to an SSH client.
+    #[command(hide = true)]
+    SshBlocks,
     /// Print this machine's environment info (used when probing an SSH peer)
     Probe,
     /// List job configs (the *.toml files in the jobs directory; `syncdash probe` prints its path)

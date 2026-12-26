@@ -176,6 +176,14 @@ impl LocalRoot {
         parent.open_read(name.as_os_str())
     }
 
+    pub(crate) fn same_open_file(
+        &self,
+        relative: &RootRelativePath,
+        file: &std::fs::File,
+    ) -> std::io::Result<bool> {
+        Ok(file_identity(file)? == file_identity(&self.open_read(relative)?)?)
+    }
+
     /// Whether this file's bytes are absent from the disk, awaiting a cloud fetch. See `dataless`.
     pub(crate) fn is_dataless_file(
         &self,

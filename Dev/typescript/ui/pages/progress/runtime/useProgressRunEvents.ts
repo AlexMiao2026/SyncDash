@@ -19,6 +19,7 @@ import {
   recordProgressIssue,
   startStage,
 } from '#core/application/progress/runstate.ts';
+import { applyTransferEvent, resetTransferRates } from '#core/application/progress/transfers.ts';
 import { formatStageProgress } from '../model/progressPresentation.ts';
 import type { PausePending, PowerActionFailure, StopState } from '../model/progressPresentation.ts';
 import type { PauseRequest, PendingLaunch, StopRequest } from './progressRuntimeTypes.ts';
@@ -104,6 +105,18 @@ export function useProgressRunEvents({
     }
 
     switch (event.kind) {
+      case 'transfer':
+      case 'ssh_reconnect':
+        if (applyTransferEvent(currentRunState.transfers, event)) {
+          // Restored bytes count toward progress. Start a new speed window
+          // after that jump, retaining all historical chart points.
+          currentRunState.rateSinceMs = activeElapsedMs(currentRunState, event.ts_ms);
+          requestRender();
+        } else if (event.kind === 'transfer' && (currentRunState.pausedSince
+          || event.state !== 'transferring')) {
+          requestRender();
+        }
+        break;
       case 'phase_start': {
         const phase = event.phase!;
         currentRunState.phase = phase;
@@ -220,6 +233,8 @@ export function useProgressRunEvents({
         break;
       case 'resumed':
         reconcileProgressPause(currentRunState, event);
+        resetTransferRates(currentRunState.transfers);
+        currentRunState.rateSinceMs = activeElapsedMs(currentRunState, event.ts_ms);
         requestRender();
         break;
       case 'summary': {
@@ -229,6 +244,7 @@ export function useProgressRunEvents({
         setPausePending(null);
         setStopState('finished');
         setScheduledAutoClose(null);
+        currentRunState.transfers.retries.clear();
         currentRunState.summary = event;
         currentRunState.running = false;
         reconcileProgressPause(currentRunState, event);

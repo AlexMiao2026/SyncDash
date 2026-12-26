@@ -79,6 +79,10 @@ export function deriveProgressPresentation(
   let estimatedTimeRemaining: string;
   if (runState.summary) {
     estimatedTimeRemaining = '—';
+  } else if (runPaused) {
+    estimatedTimeRemaining = 'Paused';
+  } else if (runState.transfers.retries.size) {
+    estimatedTimeRemaining = 'Reconnecting…';
   } else if (finalizing) {
     estimatedTimeRemaining = 'Finalizing…';
   } else if (oneMinuteRate && runState.totals.bytes > 0 && oneMinuteRate.bytesPerSecond > 1) {

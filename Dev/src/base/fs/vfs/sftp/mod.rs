@@ -2,9 +2,11 @@
 //! Both routes share the scanner, staging, retention and lease operations. The server must
 //! advertise hardlink@openssh.com for exclusive staged publication during Apply.
 //!
-//! Each root shares one live, multiplexed channel. The reconnect coordinator replaces
-//! a failed channel once for all callers. Apply alone can opt into resuming a staged
-//! write. The private two-thread Tokio runtime stays behind the synchronous VFS.
+//! Each root shares one primary, multiplexed channel. An opted-in SSH root can
+//! open auxiliary channels for file proofs and private copy-data operations.
+//! The reconnect coordinator replaces a failed primary channel once for all
+//! callers. Apply alone can resume staged writes. The private two-thread
+//! Tokio runtime stays behind the synchronous VFS.
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -19,11 +21,14 @@ use super::{
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, StatusCode};
 
+mod blocks;
 mod connection;
+mod copy_data;
 mod handshake;
 mod openssh;
 mod resume;
 mod staged;
+mod traffic;
 
 use connection::{Connection, Connector};
 use resume::SftpRead;
@@ -49,6 +54,12 @@ struct Conn {
     root_abs: String,
 }
 
+impl Drop for SftpBackend {
+    fn drop(&mut self) {
+        self.connector.traffic.report();
+    }
+}
+
 impl SftpBackend {
     pub fn new(spec: EndpointSpec) -> SftpBackend {
         let timeout = spec.timeout();
@@ -56,6 +67,7 @@ impl SftpBackend {
         SftpBackend {
             connector: Connector {
                 spec,
+                traffic: Arc::default(),
                 #[cfg(all(test, target_os = "macos"))]
                 config: None,
             },
@@ -252,7 +264,13 @@ impl Vfs for SftpBackend {
             exclusive_symlink_publish: Support::Unknown,
             durable_namespace: Support::Unknown,
             ranged_read: Support::Yes, // seekable file handles → real sampled evidence
-            write_at: Support::No,     // staged writes are sequential; delta is a both-local affair
+            block_proofs: self.connector.spec.has_flag("blocks"),
+            copy_blocks: self.connector.spec.has_flag("blocks")
+                && self
+                    .conn
+                    .get()
+                    .is_some_and(|c| c.extensions.copy_data.yes()),
+            write_at: Support::No,
             unix_mode: if drive { Support::No } else { Support::Yes },
             symlink: Support::Yes,
             file_id: Support::No,
@@ -310,6 +328,9 @@ impl Vfs for SftpBackend {
             .validate()
             .map_err(VfsError::unsupported)?;
         let conn = Connection::new(self.connector.clone(), self.rt.clone())?;
+        if self.connector.spec.has_flag("blocks") {
+            blocks::probe(&conn)?;
+        }
         let _ = self.conn.set(Arc::new(conn));
         Ok(())
     }
@@ -357,6 +378,16 @@ impl Vfs for SftpBackend {
         Ok(out)
     }
 
+    fn file_proof(
+        &self,
+        rel: &str,
+        size: u64,
+        index: bool,
+        progress: &mut dyn FnMut(u64) -> std::io::Result<()>,
+    ) -> VfsResult<Option<crate::model::chunk::FileProof>> {
+        blocks::proof(self.conn()?, rel, size, index, progress, None)
+    }
+
     fn open_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>> {
         self.checked_lookup(
             rel,
@@ -364,10 +395,16 @@ impl Vfs for SftpBackend {
         )
     }
 
-    fn open_transfer_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>> {
+    fn open_transfer_read(&self, rel: &str, verify_full: bool) -> VfsResult<Box<dyn ReadStream>> {
         self.checked_lookup(
             rel,
-            SftpRead::open(self.conn()?, self.abs(rel), resume::ReadPurpose::Transfer),
+            SftpRead::open(
+                self.conn()?,
+                self.abs(rel),
+                resume::ReadPurpose::Transfer {
+                    parallel: verify_full && self.caps().block_proofs,
+                },
+            ),
         )
     }
 
@@ -451,6 +488,8 @@ impl Vfs for SftpBackend {
             sftp,
             upload: resume::Upload::default(),
             verified_session: Arc::default(),
+            copier: None,
+            reused: false,
             tmp_rel,
             abandoned: self.abandoned.clone(),
             tmp_abs,
@@ -483,6 +522,8 @@ impl Vfs for SftpBackend {
             sftp,
             upload,
             verified_session: Arc::default(),
+            copier: None,
+            reused: false,
             tmp_rel,
             abandoned: self.abandoned.clone(),
             tmp_abs,
@@ -589,8 +630,9 @@ impl Vfs for SftpBackend {
     }
 }
 
-async fn open_system(spec: &EndpointSpec, command: std::process::Command) -> VfsResult<Conn> {
-    let (client, sftp, extensions, host) = openssh::open(spec, command).await?;
+async fn open_system(connector: &Connector) -> VfsResult<Conn> {
+    let spec = &connector.spec;
+    let (client, sftp, extensions, host) = openssh::open(connector).await?;
     connected(spec, client, sftp, extensions, "system OpenSSH", Some(host)).await
 }
 
@@ -608,16 +650,7 @@ pub(crate) fn isolated_ssh(
 async fn connect_and_open(connector: &Connector) -> VfsResult<Conn> {
     let spec = &connector.spec;
     if spec.scheme == "ssh" {
-        let client = openssh::client()?;
-        #[cfg(all(test, target_os = "macos"))]
-        let client = {
-            let mut client = client;
-            if let Some(config) = &connector.config {
-                client.arg("-F").arg(config);
-            }
-            client
-        };
-        return open_system(spec, client).await;
+        return open_system(connector).await;
     }
     let user = spec
         .user
@@ -666,9 +699,11 @@ async fn connected(
         format!("/{}", spec.root)
     };
     let server_line = format!(
-        "SFTP v3 via SSH, auth: {auth}, hardlink@openssh.com: {}, fsync@openssh.com: {}",
+        "SFTP v3 via SSH, auth: {auth}, hardlink@openssh.com: {}, fsync@openssh.com: {}, copy-data: {}, block proofs: {}",
         extensions.hardlink.as_str(),
-        extensions.fsync.as_str()
+        extensions.fsync.as_str(),
+        extensions.copy_data.as_str(),
+        if spec.has_flag("blocks") { "verified" } else { "off" }
     );
     Ok(Conn {
         _transport: Box::new(transport),

@@ -91,6 +91,16 @@ fn replayable(ev: &ProgressEvent) -> bool {
 
 fn compact_for(events: &mut VecDeque<RunEventDto>, next: &ProgressEvent) {
     match next {
+        // Keep the latest snapshot per active file and at most one finished
+        // file. Thousands of completed copies must not grow window replay.
+        ProgressEvent::Transfer { side, path, state, .. } => events.retain(|event| {
+            !matches!(&event.ev, ProgressEvent::Transfer {
+                side: old_side, path: old_path, state: old_state, ..
+            } if (state.terminal() && old_state.terminal()) || (old_side == side && old_path == path))
+        }),
+        ProgressEvent::SshReconnect { side, .. } => events.retain(|event| {
+            !matches!(&event.ev, ProgressEvent::SshReconnect { side: old, .. } if old == side)
+        }),
         ProgressEvent::Progress { phase, .. } => events.retain(|event| {
             !matches!(&event.ev, ProgressEvent::Progress { phase: old, .. } if old == phase)
         }),
@@ -151,6 +161,88 @@ mod tests {
         assert!(matches!(replay[1].ev, ProgressEvent::Log { ts_ms: 3, .. }));
         repository.record(2, purpose, warning(1));
         assert_eq!(repository.replay(purpose, 0).len(), 1);
+    }
+
+    #[test]
+    fn replay_bounds_transfer_history_and_restores_independent_ssh_roots() {
+        use syncdash::model::event::{TransferDirection, TransferState};
+        use syncdash::model::plan::Side;
+        let repository = RunEventRepository::default();
+        let purpose = RunEventPurposeDto::Apply;
+        let transfer = |path: &str, state| ProgressEvent::Transfer {
+            ts_ms: 23,
+            path: path.to_owned(),
+            state,
+            side: Side::Target,
+            direction: TransferDirection::Upload,
+            size: 50_000_000_000,
+            position: 10_000_000_000,
+            payload: 20,
+            reused: 19,
+            resumed_at: Some(9_999_999_961),
+        };
+        repository.record(
+            11,
+            purpose,
+            transfer("still live", TransferState::Transferring),
+        );
+        for n in 0..4_096 {
+            repository.record(
+                11,
+                purpose,
+                transfer(&n.to_string(), TransferState::Complete),
+            );
+        }
+        assert_eq!(repository.replay(purpose, 0).len(), 2);
+        let last = repository.record(11, purpose, transfer("new", TransferState::Matching));
+        for attempt in 1..=30 {
+            for side in [Side::Source, Side::Target] {
+                repository.record(
+                    11,
+                    purpose,
+                    ProgressEvent::SshReconnect {
+                        ts_ms: 30,
+                        side,
+                        attempt,
+                        delay_ms: Some(250),
+                    },
+                );
+            }
+        }
+        repository.record(
+            11,
+            purpose,
+            ProgressEvent::SshReconnect {
+                ts_ms: 31,
+                side: Side::Source,
+                attempt: 30,
+                delay_ms: None,
+            },
+        );
+        let replay = repository.replay(purpose, 0);
+        assert_eq!(replay.len(), 5);
+        assert!(matches!(&replay[0].ev, ProgressEvent::Transfer {
+            resumed_at: Some(9_999_999_961), path, .. } if path == "still live"));
+        assert!(matches!(&replay[1].ev, ProgressEvent::Transfer {
+            state: TransferState::Complete, path, .. } if path == "4095"));
+        assert_eq!(repository.replay(purpose, last.sequence).len(), 2);
+        assert!(matches!(
+            &replay[3].ev,
+            ProgressEvent::SshReconnect {
+                side: Side::Target,
+                attempt: 30,
+                delay_ms: Some(250),
+                ..
+            }
+        ));
+        assert!(matches!(
+            &replay[4].ev,
+            ProgressEvent::SshReconnect {
+                side: Side::Source,
+                delay_ms: None,
+                ..
+            }
+        ));
     }
 
     #[test]

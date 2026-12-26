@@ -99,6 +99,7 @@ pub(super) fn check_prior(
     op: &Op,
     before: &VMeta,
     resumable: bool,
+    indexed: Option<&crate::model::digest::Blake3Digest>,
     pp: &PhaseProgress<'_>,
 ) -> io::Result<Option<String>> {
     let expected = match op.prior.as_deref() {
@@ -133,7 +134,10 @@ pub(super) fn check_prior(
         None => None,
     };
     let sampled = expected.is_some_and(crate::model::digest::is_sampled_digest);
-    let hash = evidence_hash(sh, exec, &op.path, before.size, sampled, pp)?;
+    let hash = match indexed {
+        Some(hash) if !sampled => hash.as_str().to_owned(),
+        _ => evidence_hash(sh, exec, &op.path, before.size, sampled, pp)?,
+    };
     if expected.is_some_and(|expected| expected != hash) {
         return Err(changed(op));
     }

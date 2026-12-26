@@ -19,10 +19,18 @@ pub(super) fn full_hash(
     side: &str,
     rel: &str,
     size: u64,
-    mut sample: Option<&mut SampledDigestBuilder>,
+    sampled: bool,
     pp: &PhaseProgress<'_>,
-) -> io::Result<Blake3Digest> {
+) -> io::Result<(Blake3Digest, Option<Blake3Digest>)> {
     pp.checkpoint()?;
+    if let Some(proof) = vfs.file_proof(rel, size, false, &mut |n| {
+        pp.checkpoint()?;
+        pp.add_bytes(n, rel);
+        Ok(())
+    })? {
+        return Ok((proof.full, sampled.then_some(proof.sample)));
+    }
+    let mut sample = sampled.then(|| SampledDigestBuilder::new(size));
     let mut stream = vfs.open_read(rel).map_err(|error| {
         let error: io::Error = error.into();
         io::Error::new(
@@ -60,7 +68,10 @@ pub(super) fn full_hash(
             format!("{side} changed during Compare, run Compare again: {rel}"),
         ));
     }
-    Ok(Blake3Digest::from_hash(h.finalize()))
+    Ok((
+        Blake3Digest::from_hash(h.finalize()),
+        sample.map(SampledDigestBuilder::finish),
+    ))
 }
 
 /// Cached whole-file hashes can be stale too. Verify the original evidence
@@ -74,21 +85,21 @@ fn strengthen_hash(
     use_cache: bool,
     pp: &PhaseProgress<'_>,
 ) -> io::Result<bool> {
-    let mut sample = match expected.as_deref() {
+    let sampled = match expected.as_deref() {
         Some(digest) if is_blake3_hex(digest) && !use_cache => return Ok(true),
-        Some(digest) if is_sampled_digest(digest) => Some(SampledDigestBuilder::new(size)),
+        Some(digest) if is_sampled_digest(digest) => true,
         Some(digest) if !is_blake3_hex(digest) => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid Compare digest",
             ));
         }
-        _ => None,
+        _ => false,
     };
     pp.add_total_bytes(size);
-    let full = full_hash(vfs, side, path, size, sample.as_mut(), pp)?;
+    let (full, sample) = full_hash(vfs, side, path, size, sampled, pp)?;
     let matches = match (expected.as_deref(), sample) {
-        (Some(raw), Some(builder)) => raw.strip_prefix('~') == Some(builder.finish().as_str()),
+        (Some(raw), Some(digest)) => raw.strip_prefix('~') == Some(digest.as_str()),
         (Some(raw), None) => raw == full.as_str(),
         (None, _) => true,
     };

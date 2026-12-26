@@ -13,6 +13,13 @@ use super::args::Cmd;
 
 pub(super) fn dispatch(command: Cmd) -> std::io::Result<i32> {
     match command {
+        Cmd::SshBlocks => {
+            syncdash::pipeline::scan::ssh_blocks::serve(
+                std::io::stdin().lock(),
+                std::io::stdout().lock(),
+            )?;
+            Ok(0)
+        }
         command @ (Cmd::Probe | Cmd::Gui | Cmd::Caps { .. }) => system::execute(command),
         command @ (Cmd::Jobs
         | Cmd::Run { .. }

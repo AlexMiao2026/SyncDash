@@ -40,7 +40,10 @@ function render() {
   const issues = mode === 'issues';
   const finished = stopped || done || issues;
   const phase = paused || stopped ? lastActive : mode;
-  const { items, gib, percent, elapsed, remaining } = snapshots[phase];
+  const { items, gib, percent, elapsed, remaining } = snapshots[phase] || snapshots.running;
+  const reconnecting = phase === 'reconnecting' && !finished;
+  const download = phase === 'resumed' || phase === 'verifying';
+  const waiting = reconnecting || paused || phase === 'indexing' || phase === 'verifying';
   const count = items.toLocaleString('en-US');
   const bytes = gib.toFixed(1) + ' GiB';
   const finalizing = phase === 'finalizing';
@@ -55,15 +58,38 @@ function render() {
   find('.ppct').classList.toggle('paused', paused);
   find('.st-ico').textContent = done ? '✓' : issues ? '⚠' : stopped ? '□' : paused ? 'Ⅱ' : '⟳';
   find('.st-detail').textContent = `${count} / 2,400 items · ${bytes} / 12.0 GiB`;
-  plot(0, finalizing ? '0.00 MiB/s' : '82.32 MiB/s', gib / 12);
-  plot(1, finalizing ? '0 items/s' : '18 items/s', items / 2400);
+  plot(0, waiting ? '—' : finalizing ? '0.00 MiB/s' : '82.32 MiB/s', gib / 12);
+  plot(1, waiting ? '—' : finalizing ? '0 items/s' : '18 items/s', items / 2400);
   find('#items').textContent = count + ' / 2,400';
   find('#items-left').textContent = (2400 - items).toLocaleString('en-US');
   find('#bytes').textContent = bytes + ' / 12.0 GiB';
   find('#bytes-left').textContent = gib === 12 ? '0 B' : gib === 11.9 ? '102.4 MiB' : '3.8 GiB';
   find('#time').textContent = elapsed;
-  find('#eta').textContent = finished ? '—' : remaining;
-  find('.curfile').textContent = finished ? '' : '\u200eRecordings/Session 12/Studio mix/Track 04.wav';
+  const transfer = find('.transfer');
+  const path = 'Recordings/Session 12/Studio mix/Track 04.wav';
+  const progress = phase === 'indexing' ? 0 : phase === 'verifying' || finished || finalizing ? 100 : 60;
+  const resumed = download || reconnecting;
+  const showFile = !stopped && !issues;
+  find('.transfers').hidden = !showFile;
+  find('.reconnect-note').hidden = !reconnecting;
+  find('.reconnect-note').textContent = 'SSH disconnected (target) · Retry 4 in 5s';
+  transfer.classList.toggle('waiting', paused || reconnecting);
+  find('.transfer-direction').textContent = download ? '↓ Download' : '↑ Upload';
+  find('.transfer-path').textContent = '‎' + path;
+  find('.transfer-state').textContent = paused ? 'Paused' : reconnecting ? 'Reconnecting'
+    : done || finalizing ? 'Complete' : phase === 'indexing' ? 'Matching blocks'
+    : phase === 'verifying' ? 'Verifying' : 'Transferring';
+  find('.transfer progress').value = progress;
+  find('.transfer-amount').textContent = (progress / 20).toFixed(1) + ' / 5.0 GiB';
+  find('.transfer-resume').textContent = resumed ? 'Resumed at 1.0 GiB' : '';
+  find('.transfer-speed').textContent = !waiting && !finalizing && !finished ? '26 MiB/s · 0:25 left' : '';
+  find('.transfer-fullpath').textContent = path;
+  find('.transfer-payload').textContent = (download ? 'Received ' : 'Sent ') + (progress ? '1.0 GiB' : '0 B');
+  find('.transfer-reused').textContent = 'Reused ' + (progress ? progress / 20 - 1 - Number(resumed) : 0) + ' GiB';
+  find('.transfer-offset').textContent = resumed ? 'Resumed at byte 1,073,741,824' : '';
+  find('#eta').textContent = finished ? '—' : paused ? 'Paused' : reconnecting ? 'Reconnecting…'
+    : waiting ? find('.transfer-state').textContent : remaining;
+  find('.curfile').textContent = finished || showFile ? '' : '\u200eRecordings/Session 12/Studio mix/Track 04.wav';
   find('.errsec').hidden = !issues;
   pause.disabled = stop.disabled = finished;
   pause.textContent = paused ? '▷  Continue' : 'Ⅱ  Pause';
@@ -77,7 +103,9 @@ function render() {
 }
 
 state.onchange = () => {
-  lastActive = state.value === 'finalizing' ? 'finalizing' : 'running';
+  if (!['paused', 'stopped'].includes(state.value)) {
+    lastActive = ['issues', 'done'].includes(state.value) ? 'running' : state.value;
+  }
   render();
 };
 pause.onclick = () => {

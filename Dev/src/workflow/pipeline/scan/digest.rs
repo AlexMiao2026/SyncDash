@@ -199,11 +199,18 @@ pub(super) fn full_hash_vfs<P>(
     rel: &str,
     expected_size: u64,
     pp: &crate::obs::progress::PhaseProgress<'_>,
-    on_read: P,
+    mut on_read: P,
 ) -> Result<crate::model::digest::Blake3Digest, crate::fs::vfs::error::VfsError>
 where
     P: FnMut(u64),
 {
+    if let Some(proof) = vfs.file_proof(rel, expected_size, false, &mut |n| {
+        pp.checkpoint()?;
+        on_read(n);
+        Ok(())
+    })? {
+        return Ok(proof.full);
+    }
     let mut stream = vfs.open_read(rel)?;
     let block = stream.block_size().clamp(64 * 1024, 8 * 1024 * 1024);
     full_hash_stream(

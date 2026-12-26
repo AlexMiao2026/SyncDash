@@ -7,6 +7,7 @@ mod record;
 use std::io;
 
 use crate::fs::vfs::{ReadStream, VMeta, Vfs, VfsEntryKind, WriteHint, WriteStaged, OVERLAP};
+use crate::model::digest::Blake3Digest;
 use crate::model::plan::Op;
 use crate::obs::progress::PhaseProgress;
 use crate::pipeline::scan::digest::SampledDigestBuilder;
@@ -21,6 +22,11 @@ pub(super) struct Transfer {
     pub offset: u64,
     pub hasher: Option<blake3::Hasher>,
     pub sample: Option<SampledDigestBuilder>,
+}
+
+enum Prefix {
+    Read(Box<dyn ReadStream>),
+    Proof(Blake3Digest),
 }
 
 pub(super) struct Inputs<'a> {
@@ -62,7 +68,12 @@ impl Inputs<'_> {
         pp: &PhaseProgress<'_>,
     ) -> io::Result<Transfer> {
         let (exec, other) = sh.exec_other(&op.side);
-        let mut reader = other.open_transfer_read(&op.path)?;
+        let verify_full = self.hasher.is_some()
+            && op
+                .hash
+                .as_deref()
+                .is_some_and(crate::model::digest::is_blake3_hex);
+        let mut reader = other.open_transfer_read(&op.path, verify_full)?;
         let mut slot = None;
         if let Some(meta) = self.source {
             slot = Slot::for_copy(sh, op, meta, self.before, self.prior_digest)?;
@@ -140,7 +151,7 @@ impl Inputs<'_> {
         reader: &mut dyn ReadStream,
         pp: &PhaseProgress<'_>,
     ) -> io::Result<Option<(Box<dyn WriteStaged>, u64)>> {
-        let (exec, _) = sh.exec_other(&op.side);
+        let (exec, source) = sh.exec_other(&op.side);
         let local = exec.local_root().is_some();
         let path = record
             .stage
@@ -152,10 +163,20 @@ impl Inputs<'_> {
         if offset > self.source.ok_or_else(invalid)?.size || record.confirmed > offset {
             return Err(invalid());
         }
-        let mut saved = exec.open_read(path.as_str())?;
-        let overlap =
-            self.verify_prefix(record, offset, saved.as_mut(), reader, || sh.checkpoint(pp))?;
-        drop(saved);
+        // Authenticate a large upload partial on the server. Rebuild the
+        // streaming hash from local bytes and retain the normal handle check
+        // on reopen, without downloading the entire checkpoint first.
+        let proof =
+            if record.confirmed == 0 && source.local_root().is_some() && exec.caps().block_proofs {
+                exec.file_proof(path.as_str(), offset, false, &mut |_| sh.checkpoint(pp))?
+            } else {
+                None
+            };
+        let saved = match proof {
+            Some(proof) => Prefix::Proof(proof.full),
+            None => Prefix::Read(exec.open_read(path.as_str())?),
+        };
+        let overlap = self.verify_prefix(record, offset, saved, reader, || sh.checkpoint(pp))?;
         sh.check_before_mutation()?;
         let writer = exec
             .reopen_write(&op.path, self.hint, &record.stage, offset, &overlap)
@@ -173,7 +194,7 @@ impl Inputs<'_> {
         &mut self,
         record: &Record,
         offset: u64,
-        saved: &mut dyn ReadStream,
+        mut saved: Prefix,
         reader: &mut dyn ReadStream,
         check: impl Fn() -> io::Result<()>,
     ) -> io::Result<Vec<u8>> {
@@ -190,11 +211,16 @@ impl Inputs<'_> {
                 check()?;
                 let n = (end - pos).min(buf.len() as u64) as usize;
                 let chunk = &mut buf[..n];
-                saved.read_exact(chunk)?;
-                if !verify_saved_hash {
-                    reader.read_exact(&mut compared[..n])?;
-                    if chunk != &compared[..n] {
-                        return Err(invalid());
+                match &mut saved {
+                    Prefix::Proof(_) => reader.read_exact(chunk)?,
+                    Prefix::Read(stage) => {
+                        stage.read_exact(chunk)?;
+                        if !verify_saved_hash {
+                            reader.read_exact(&mut compared[..n])?;
+                            if chunk != &compared[..n] {
+                                return Err(invalid());
+                            }
+                        }
                     }
                 }
                 hash.update(chunk);
@@ -216,7 +242,11 @@ impl Inputs<'_> {
                 }
             }
         }
-        if saved.read(&mut buf[..1])? != 0 {
+        let matches = match saved {
+            Prefix::Read(mut stage) => stage.read(&mut buf[..1])? == 0,
+            Prefix::Proof(full) => Blake3Digest::from_hash(hash.finalize()) == full,
+        };
+        if !matches {
             return Err(invalid());
         }
         Ok(overlap)

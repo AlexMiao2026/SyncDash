@@ -51,3 +51,13 @@ test('job form preserves remote folder case and OpenSSH options through editing'
   assert.equal(result.job.source, base.source);
   assert.deepEqual(result.job.targets, base.targets);
 });
+
+test('SSH block updates preserve opt-in settings and a Windows drive root', () => {
+  const base = job();
+  base.targets = ['ssh://win/D:/Session 12|timeout=60|blocks'];
+  base.delta = true;
+  const result = formToJob(jobToForm(base, 'Windows edits'), base);
+  assert.ok(!('error' in result));
+  assert.equal(result.job.delta, true);
+  assert.deepEqual(result.job.targets, base.targets);
+});

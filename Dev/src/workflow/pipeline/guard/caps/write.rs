@@ -220,15 +220,30 @@ pub fn cap_report_write(
     }
 
     if q.delta && !(q.src_local && q.tgt_local) {
-        r.items.push(CapItem {
-            feature: "delta".into(),
-            side: "both".into(),
-            severity: CapSeverity::Degraded,
-            requested: "chunk-wise delta updates".into(),
-            actual: "a root uses a network/VFS backend".into(),
-            effect: "delta is disabled this run — updates rewrite files in full over the link"
-                .into(),
+        let missing = ops.iter().any(|op| {
+            if op.action != Action::Update || op.link.is_some() {
+                return false;
+            }
+            let supported = match op.side {
+                Side::Source => {
+                    (q.tgt_local && src.copy_blocks) || (q.src_local && tgt.block_proofs)
+                }
+                Side::Target => {
+                    (q.src_local && tgt.copy_blocks) || (q.tgt_local && src.block_proofs)
+                }
+            };
+            !supported
         });
+        if missing {
+            r.items.push(CapItem {
+                feature: "delta".into(),
+                side: "both".into(),
+                severity: CapSeverity::Degraded,
+                requested: "chunk-wise delta updates".into(),
+                actual: "a selected direction lacks server block support".into(),
+                effect: "those updates stream the whole file. SSH delta needs one local root, |blocks and a remote SyncDash CLI. Uploads also need copy-data".into(),
+            });
+        }
     }
 
     r

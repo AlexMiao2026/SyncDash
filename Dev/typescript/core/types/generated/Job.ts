@@ -112,8 +112,8 @@ sync_mode: boolean,
  */
 deletable: Array<string>,
 /**
- * Delta updates for local/mounted disks: one extra read of the target buys a lot fewer written bytes.
- * A net win on SMB/WAN uploads, a wash on symmetric links — hence off by default, enable it per link.
+ * Reuse matching blocks on local or mounted disks. With one local and
+ * one block-enabled SSH root, compare both in full and transfer changed blocks.
  */
 delta: boolean,
 /**

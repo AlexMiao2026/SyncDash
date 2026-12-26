@@ -50,7 +50,7 @@ jobs.forEach(([name, mode], index) => {
     unchecked.clear(); folded.clear(); clearScope();
   };
   row.lastChild.onclick = () => demo('Edit ' + name, jobs[index][3].startsWith('ssh://')
-    ? 'Use an OpenSSH alias like ssh://studio/srv/Audio or enter ssh://user@host:2222/srv/Audio. Keep passwords out of the path.'
+    ? 'Use an OpenSSH alias like ssh://studio/srv/Audio or enter ssh://user@host:2222/srv/Audio. Keep passwords out of the path. To reuse large file blocks, enable Delta updates and add |blocks to the SSH root. The server needs the matching SyncDash CLI and copy-data for uploads.'
     : undefined);
   find('.joblist').append(row);
 });

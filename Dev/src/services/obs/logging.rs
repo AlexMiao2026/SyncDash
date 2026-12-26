@@ -192,7 +192,9 @@ impl ProgressSink for FileSink {
     fn emit(&self, ev: ProgressEvent) {
         // Progress is far too dense (one per file / per 1MiB chunk); persisting it would only drown the
         // narration. "Where are we" is for the UI, "what was done" is what gets archived — the latter is in ItemResult.
-        if matches!(ev, ProgressEvent::Progress { .. }) {
+        if matches!(ev, ProgressEvent::Progress { .. })
+            || matches!(ev, ProgressEvent::Transfer { state, .. } if !state.terminal())
+        {
             return;
         }
         if let ProgressEvent::Log { level, .. } = &ev {

@@ -42,7 +42,9 @@ targets = ['\\host\share\dir']          # local or mounted paths, ssh:// sftp://
 # deletable = ['*/node_modules/']       # not synced, but may go along when a parent directory is deleted (syncthing's (?d))
 #
 # --- delta and parallelism ---
-# delta = true                          # big files on local/mounted disks written chunk-wise; pays off for SMB uploads, a wash on symmetric links
+# delta = true                          # reuse matching large-file blocks on local or mounted disks
+#                                       # SSH example with a local source and matching remote SyncDash CLI
+# targets = ['ssh://studio/srv/Audio|blocks'] # full Compare. Uploads also need SFTP copy-data
 # parallel = 4                          # Copy/Update parallel width (1 = sequential; over SMB 2-4 streams basically saturate the uplink)
 #
 # --- AutoScan ---

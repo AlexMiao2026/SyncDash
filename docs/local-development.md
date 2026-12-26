@@ -75,7 +75,7 @@ appending the relevant paths from `Script/tests/`. Check that the selected cases
 | Jobs and roots | `job-registry.test.mts`, `root-editor.test.mts` | Selection follows stable identity. Failed saves preserve drafts. |
 | Compare and review | `compare-workspace.test.mts`, `run-scope.test.mts`, `virtual-geometry.test.mts` | Each target retains its review. Filters fail closed. View order leaves execution order intact. |
 | AutoScan and Apply | `autoscan.test.mts`, `execution-safety.test.mts`, `operation-protocol.test.mts` | Stale events and unapproved writes are rejected. |
-| Progress | `progress.test.mts`, `post-run-power-action.test.mts` | Replay preserves phase boundaries. Hidden graphs stop drawing and refresh on return. Power actions need a grant for the completed run. |
+| Progress | `progress.test.mts`, `post-run-power-action.test.mts` | Replay preserves phase boundaries, active SSH transfers and retry state. Resumed bytes never inflate transfer rates. Hidden graphs stop drawing and refresh on return. Power actions need a grant for the completed run. |
 | Retained evidence | `cargo test -p syncdash-desktop compare::evidence::repository::tests` | Expiry preserves evidence. Forget affects only the exact result. |
 | [Recorded runs](recorded-fixtures.md) | `npm run test:recorded` | Compare decisions, Run Scope, history migration and privacy checks pass on sanitized local fixtures. |
 | Filesystems | `cargo test -p syncdash --lib fs::vfs::conformance` | Each new synchronous backend must pass `Dev/src/base/fs/vfs/conformance.rs` on its supported lane. |
@@ -91,6 +91,55 @@ are ignored by default and require separate authorization.
 - For TSX, CSP, IPC registration and permissions, use `npm run typecheck` and `npm run test:frontend:audit` as applicable. For related filesystem transactions, `npm run test:integration` runs all three Cargo integration targets. `npm test` combines Rust library and binary tests with frontend behavior tests.
 - Rust options include `cargo fmt --all -- --check`, `cargo check --workspace --all-targets` and `cargo clippy -p syncdash-desktop --all-targets --no-deps -- -D warnings`. For [platform seams](../Dev/ARCHITECTURE.md#platform-seams), `npm run check:cross` can identify compile gaps.
 - Regenerate changed Rust wire types and rule vectors via `npm run gen:types`. Never hand-edit `Dev/typescript/core/types/generated/`. For frontend delivery run `npm run build` once after final edits and inspect the committed `dist/` diff for both entry points. Report any pending refresh.
+
+### SSH recovery checks
+
+The opt-in Mac loopback case accepts only the fixture key. It checks SFTP, read-only
+block proofs, publication, competing edits and interruption recovery in disposable roots.
+
+```sh
+cargo test --locked -p syncdash --lib openssh_loopback -- --ignored
+```
+
+For the [many-file test](../Script/performance/ssh-files.mjs), use a trusted `win`
+OpenSSH alias, Python 3 on both hosts and a Mac CLI that matches the checkout. The script
+creates fresh folders on the Mac and under `D:/Code/0_temporary/testing/SyncDash/`.
+It creates 2,048 random files per side, including empty files and Unicode names. After
+128 copies it stops only the SFTP child of this test. It requires automatic recovery,
+identical path and SHA-256 manifests, no private stages and a clean, read-only Compare.
+It checks folder ownership before cleanup. Keep the printed folder name in case the
+host becomes unreachable before cleanup.
+
+```sh
+node Script/performance/ssh-files.mjs --cli /path/to/syncdash --apply \
+  --files-per-side 2048 --interrupt-after 128
+```
+
+Use `--interrupt-after 0` for a control run. Add `--blocks` to test the
+[matching server CLI](../README.md#changed-block-updates). An isolated test binary
+can be selected with `SYNCDASH_SSH_BLOCKS_EXE` in the **client process environment**.
+Use a trusted absolute path with forward slashes and single-word path components, ending
+in `syncdash` or `syncdash.exe`. The job cannot supply a helper path.
+Run timing comparisons alone on the same route with the same settings.
+
+To reproduce the [large-file checks](sync-audit.md#ssh-block-updates-and-transfer-management)
+in disposable folders, isolate the job, archive, trash, cache and recovery records. First
+check space on both hosts for the input, full stage and retained originals. SFTP does
+not report free space to SyncDash.
+
+1. Create a random 10,000,000,000-byte file on the Mac and a separate 50,000,000,000-byte
+   file on Windows. Use a separate pair for each. Record SHA-256 locally on the originating host.
+2. Select Sync, Standard, Delta updates, four workers, fsync and write verification.
+   Use `|blocks` on the remote folder. Review Compare before each authorized Apply.
+3. Interrupt only the test process's private SFTP connection while staging. For the
+   restart case stop only the test client. Record the actual length of the private stage
+   and confirm a fresh Compare leaves it intact. Check the adopted length on Apply.
+4. Change 4 KiB in three different 4 MiB blocks, keeping length and timestamp unchanged.
+   Run in each direction. For an aligned, uninterrupted update expect 12 MiB of file
+   payload. Count SSH protocol traffic separately from the logical file counters.
+5. Verify both final hashes, retained originals and the absence of outstanding receipts
+   and stages. A final Compare should produce no changes to either files or history.
+   Before cleanup check the resolved paths and ownership of the disposable folders.
 
 ### Performance checks
 

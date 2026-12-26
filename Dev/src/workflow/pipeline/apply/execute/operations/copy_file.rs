@@ -1,6 +1,8 @@
 //! Copy and Update through delta-aware or generic staged publication.
 //! A resumed stream must agree with the source and the staged bytes before preservation.
 
+mod progress;
+mod ssh_delta;
 mod stream;
 
 use std::io;
@@ -59,9 +61,21 @@ pub(in crate::pipeline::apply::execute) fn execute(
     let (exec, other) = sh.exec_other(&op.side);
     let predecessor = destination::predecessor(sh, exec.as_ref(), op)?;
     let resumable = exec.caps().protocol == "sftp" || other.caps().protocol == "sftp";
+    let mut progress = progress::TransferProgress::new(sh, op, resumable);
+    let delta = ssh_delta::Delta::prepare(sh, op, predecessor.as_ref(), pp, &mut progress)?;
     let predecessor_digest = predecessor
         .as_ref()
-        .map(|before| destination::check_prior(sh, exec.as_ref(), op, before, resumable, pp))
+        .map(|before| {
+            destination::check_prior(
+                sh,
+                exec.as_ref(),
+                op,
+                before,
+                resumable,
+                delta.as_ref().map(ssh_delta::Delta::prior_hash),
+                pp,
+            )
+        })
         .transpose()?
         .flatten();
     if let Some(parent) = crate::foundation::path::parent(&op.path) {
@@ -70,7 +84,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
     // symlink op: create the link itself, don't copy content (a link is metadata; atomic writes don't apply)
     if let Some(target) = &op.link {
         if let Some(before) = &predecessor {
-            destination::check_prior(sh, exec.as_ref(), op, before, false, pp)?;
+            destination::check_prior(sh, exec.as_ref(), op, before, false, None, pp)?;
             preserve(sh, op, exec, "overwritten", None, None, pp)?;
         }
         sh.check_before_mutation()?;
@@ -277,15 +291,21 @@ pub(in crate::pipeline::apply::execute) fn execute(
         writer: w,
         copied,
         copied_hash,
+        savings,
     } = stream::verify(
         transfer,
         sh,
         op,
         pp,
-        live_meta.as_ref(),
-        planned_size,
-        resumable,
+        &mut progress,
+        stream::Plan {
+            source: live_meta.as_ref(),
+            planned_size,
+            resumable,
+            delta,
+        },
     )?;
+    progress.set_state(crate::model::event::TransferState::Publishing);
     // Archive the old file at the last moment before commit, so the window is a single rename
     if let Some(before) = &predecessor {
         destination::recheck_update(
@@ -304,8 +324,21 @@ pub(in crate::pipeline::apply::execute) fn execute(
     let report = w.commit_noreplace()?;
 
     apply_commit_report(sh, op, intended, report, pp)?;
+    if let Some((offset, reused)) = savings {
+        sh.delta_saved.fetch_add(reused, Ordering::Relaxed);
+        sh.ctx.log(
+            crate::model::event::LogLevel::Info,
+            "apply",
+            format!(
+                "SSH delta: {copied} bytes total, {offset} from checkpoint, {reused} reused, {} payload: {}",
+                copied - offset - reused,
+                op.path
+            ),
+        );
+    }
     if let Some(hash) = copied_hash {
         sh.record_copy(op, copied, &hash)?;
     }
+    progress.set_state(crate::model::event::TransferState::Complete);
     Ok(())
 }

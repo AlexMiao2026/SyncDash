@@ -260,8 +260,11 @@ pub struct VfsCaps {
     /// Random-access reads (sampled evidence = 3 windows). No → preflight degrades
     /// the evidence tier, out loud.
     pub ranged_read: Support,
-    /// Random-access writes into the staged file. Listed by the caps report; the delta lane that
-    /// would use them runs only when both roots are local, through `fs::local_root`.
+    /// A trusted server process can supply whole-file and per-block evidence.
+    pub block_proofs: bool,
+    /// The server can append a range from a regular file into our existing stage.
+    pub copy_blocks: bool,
+    /// Random-access writes into the staged file.
     pub write_at: Support,
     pub unix_mode: Support,
     pub symlink: Support,
@@ -324,6 +327,14 @@ pub trait ReadStream: std::io::Read + Send {
             "seeking a partial transfer is unavailable",
         ))
     }
+    /// Advance a transfer past bytes independently verified against its block map.
+    fn skip_verified(&mut self, _from: u64, _len: u64) -> VfsResult<()> {
+        Err(VfsError::unsupported("block skipping is unavailable"))
+    }
+    /// Most recent byte position adopted after a checkpoint or reconnect.
+    fn resume_offset(&self) -> Option<u64> {
+        None
+    }
     /// Apply must reconcile a source reopened partway through the copy.
     fn resumed(&self) -> bool {
         false
@@ -349,9 +360,20 @@ pub trait WriteStaged: Send {
     fn check_publish_session(&self) -> VfsResult<()> {
         Ok(())
     }
+    /// Most recent verified length before replaying unacknowledged writes.
+    fn resume_offset(&self) -> Option<u64> {
+        None
+    }
     /// Even with optional verification off, check a recovered stage before publication.
     fn resumed(&self) -> bool {
         false
+    }
+    /// Append a proven range from the predecessor. The return value excludes
+    /// any suffix sent over the link while reconciling a lost acknowledgment.
+    fn copy_from_prior(&mut self, _from: u64, _expected: &[u8]) -> VfsResult<u64> {
+        Err(VfsError::unsupported(
+            "server-side block reuse is unavailable",
+        ))
     }
     fn write(&mut self, buf: &[u8]) -> VfsResult<()>;
     fn block_size(&self) -> usize;
@@ -364,9 +386,17 @@ pub trait WriteStaged: Send {
     fn staged_len(&self) -> VfsResult<u64>;
     /// Re-read the staged content (verify_writes). Only when `caps().read_back` says Yes.
     ///
-    /// Every backend verifies through this stream, including local roots; no ambient descendant
-    /// path is exposed to a verifier.
+    /// Read back the private stage without exposing an ambient descendant path.
     fn open_staged_read(&self) -> VfsResult<Box<dyn ReadStream>>;
+    /// A block-enabled root can hash the stage on the host that owns its bytes.
+    /// Only an unavailable capability permits falling back to streaming readback.
+    fn staged_digest(
+        &self,
+        _size: u64,
+        _checkpoint: &mut dyn FnMut() -> std::io::Result<()>,
+    ) -> VfsResult<Option<crate::model::digest::Blake3Digest>> {
+        Ok(None)
+    }
     /// Atomically move the staged file onto the destination. The engine has already
     /// cleared/preserved the old file per plan. Consumes self.
     fn commit(self: Box<Self>) -> VfsResult<CommitReport>;
@@ -379,17 +409,35 @@ pub trait WriteStaged: Send {
     }
 }
 
+type ReconnectNotice = Box<dyn Fn(u64, Option<u64>) + Send + Sync>;
+
 /// One reconnect can be in flight per root. A stop requested during ordinary
 /// I/O also prevents the next retry from starting during teardown.
-#[derive(Default, Debug)]
+#[derive(Default)]
 pub struct ReconnectStop {
+    notice: std::sync::OnceLock<ReconnectNotice>,
     wake: tokio::sync::Notify,
     monitored: std::sync::atomic::AtomicBool,
 }
 
+impl std::fmt::Debug for ReconnectStop {
+    fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fmt.debug_struct("ReconnectStop")
+            .field("monitored", &self.monitored())
+            .finish()
+    }
+}
+
 impl ReconnectStop {
+    fn report(&self, attempt: usize, delay_ms: Option<u64>) {
+        if let Some(notify) = self.notice.get() {
+            notify(attempt as u64, delay_ms);
+        }
+    }
+
     /// Only a live Apply with a cancellation watcher can wait out a long outage.
-    pub(crate) fn monitor(&self) {
+    pub(crate) fn monitor(&self, notify: impl Fn(u64, Option<u64>) + Send + Sync + 'static) {
+        self.notice.get_or_init(|| Box::new(notify));
         self.monitored
             .store(true, std::sync::atomic::Ordering::Release);
     }
@@ -467,10 +515,22 @@ pub trait Vfs: Send + Sync {
             .map(|e| (e.name, e.meta.kind))
             .collect())
     }
+    /// Evidence is always computed on a fresh handle. An unavailable capability
+    /// returns None. A failed or incomplete proof must never imply a missing file.
+    fn file_proof(
+        &self,
+        _rel: &str,
+        _size: u64,
+        _index: bool,
+        _progress: &mut dyn FnMut(u64) -> std::io::Result<()>,
+    ) -> VfsResult<Option<crate::model::chunk::FileProof>> {
+        Ok(None)
+    }
     fn open_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>>;
     /// Only the copy lane can reconcile a resumed source against complete content
     /// evidence before publishing. Metadata readers do not have this guarantee.
-    fn open_transfer_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>> {
+    /// Multiple read handles require an independent whole-file digest at publication.
+    fn open_transfer_read(&self, rel: &str, _verify_full: bool) -> VfsResult<Box<dyn ReadStream>> {
         self.open_read(rel)
     }
     /// Read `len` bytes at `off` (sampled evidence windows). Short only at EOF.

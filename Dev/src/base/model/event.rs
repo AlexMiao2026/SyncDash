@@ -69,6 +69,37 @@ pub enum PhaseStatus {
     Cancelled,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+#[serde(rename_all = "snake_case")]
+pub enum TransferState {
+    Preparing,
+    Matching,
+    Transferring,
+    Verifying,
+    Publishing,
+    Complete,
+    Failed,
+    Stopped,
+}
+
+impl TransferState {
+    pub fn terminal(self) -> bool {
+        matches!(self, Self::Complete | Self::Failed | Self::Stopped)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+#[serde(rename_all = "snake_case")]
+pub enum TransferDirection {
+    Upload,
+    Download,
+    Relay,
+}
+
 /// Not exported as a standalone binding: the desktop wire type flattens it into `RunEventDto`,
 /// so ts-rs inlines every variant there and a separate `ProgressEvent.ts` would have no importer.
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -120,6 +151,37 @@ pub enum ProgressEvent {
         #[ts(type = "number")]
         bytes_total: u64,
         current_path: String,
+    },
+    /// One complete snapshot per active large file. Logical position includes
+    /// the recovered prefix and reused blocks. Payload counts new file data.
+    Transfer {
+        #[ts(type = "number")]
+        ts_ms: u64,
+        path: String,
+        side: super::plan::Side,
+        direction: TransferDirection,
+        state: TransferState,
+        #[ts(type = "number")]
+        size: u64,
+        #[ts(type = "number")]
+        position: u64,
+        #[ts(type = "number")]
+        payload: u64,
+        #[ts(type = "number")]
+        reused: u64,
+        #[ts(type = "number | null")]
+        resumed_at: Option<u64>,
+    },
+    /// One retry stream per root, independent of its concurrent file transfers.
+    /// A null delay means the replacement passed endpoint and lease checks.
+    SshReconnect {
+        #[ts(type = "number")]
+        ts_ms: u64,
+        side: super::plan::Side,
+        #[ts(type = "number")]
+        attempt: u64,
+        #[ts(type = "number | null")]
+        delay_ms: Option<u64>,
     },
     /// Explicit phase boundary. Phases may overlap (the two scans run in parallel), so another
     /// phase starting cannot imply this one ended. Status distinguishes success, failure, and

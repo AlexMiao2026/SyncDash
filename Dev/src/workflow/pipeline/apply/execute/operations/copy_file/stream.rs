@@ -15,13 +15,22 @@ pub(super) struct Verified {
     pub writer: Box<dyn WriteStaged>,
     pub copied: u64,
     pub copied_hash: Option<String>,
+    pub savings: Option<(u64, u64)>,
 }
 
-fn recheck_resumed_source(
+pub(super) struct Plan<'a> {
+    pub source: Option<&'a VMeta>,
+    pub planned_size: u64,
+    pub resumable: bool,
+    pub delta: Option<super::ssh_delta::Delta>,
+}
+
+fn recheck_source(
     sh: &Shared<'_>,
     op: &Op,
     before: Option<&VMeta>,
     stream_hash: &str,
+    block_evidence: bool,
     pp: &PhaseProgress<'_>,
 ) -> io::Result<()> {
     let (_, source) = sh.exec_other(&op.side);
@@ -52,13 +61,16 @@ fn recheck_resumed_source(
     {
         return Err(changed());
     }
-    // A full Compare digest already authenticated the entire stream. A matching sample
-    // or length alone would allow bytes from two different versions to be spliced.
-    if op
-        .hash
-        .as_deref()
-        .and_then(crate::model::digest::verifiable_digest)
-        .is_none()
+    // Compare authenticates the assembled stream. An edit to an already-sent
+    // or reused block can leave that stream, size and mtime unchanged. Hash
+    // the current source on its own host before preserving the old file.
+    let need_digest = block_evidence
+        || op
+            .hash
+            .as_deref()
+            .and_then(crate::model::digest::verifiable_digest)
+            .is_none();
+    if need_digest
         && (evidence_hash(sh, source.as_ref(), &op.path, before.size, false, pp)? != stream_hash
             || !stable()?)
     {
@@ -72,10 +84,16 @@ pub(super) fn verify(
     sh: &Shared<'_>,
     op: &Op,
     pp: &PhaseProgress<'_>,
-    source: Option<&VMeta>,
-    planned_size: u64,
-    resumable: bool,
+    progress: &mut super::progress::TransferProgress<'_>,
+    plan: Plan<'_>,
 ) -> io::Result<Verified> {
+    let Plan {
+        source,
+        planned_size,
+        resumable,
+        mut delta,
+    } = plan;
+    let mut reused = 0;
     let Transfer {
         writer: mut w,
         reader: mut src_stream,
@@ -84,21 +102,45 @@ pub(super) fn verify(
         mut hasher,
         mut sample,
     } = transfer;
+    progress.start(offset);
     let local_stage = sh.local_root_of(&op.side).is_some();
     let result = (|| {
         let block = src_stream
             .block_size()
             .max(w.block_size())
             .clamp(64 * 1024, 8 * 1024 * 1024);
-        let mut buf = vec![0u8; block];
+        let mut buf = vec![
+            0u8;
+            if delta.is_some() {
+                crate::model::chunk::SSH_BLOCK_SIZE as usize
+            } else {
+                block
+            }
+        ];
         let mut copied = offset;
         loop {
             sh.checkpoint(pp)?;
-            let n = std::io::Read::read(&mut src_stream, &mut buf)?;
-            if n == 0 {
-                break;
-            }
-            w.write(&buf[..n])?;
+            let n = if let Some(blocks) = &mut delta {
+                let n = super::ssh_delta::block_len(copied, planned_size);
+                if n == 0 {
+                    if std::io::Read::read(&mut src_stream, &mut buf[..1])? != 0 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "SSH source grew during transfer",
+                        ));
+                    }
+                    break;
+                }
+                reused += blocks.step(copied, &mut buf[..n], src_stream.as_mut(), w.as_mut())?;
+                n
+            } else {
+                let n = std::io::Read::read(&mut src_stream, &mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                w.write(&buf[..n])?;
+                n
+            };
             if let Some(h) = hasher.as_mut() {
                 h.update(&buf[..n]);
             }
@@ -114,6 +156,11 @@ pub(super) fn verify(
                         .transpose()?;
                 }
             }
+            progress.advance(
+                copied,
+                reused,
+                w.resume_offset().or_else(|| src_stream.resume_offset()),
+            );
             pp.add_bytes(n as u64, &op.path);
         }
         if (resumable || op.size.is_some()) && copied != planned_size {
@@ -124,10 +171,15 @@ pub(super) fn verify(
         }
         pp.revise_total_bytes(planned_size, copied);
         let copied_hash = hasher.map(|hasher| hasher.finalize().to_hex().to_string());
-        let (_, origin) = sh.exec_other(&op.side);
+        let (destination, origin) = sh.exec_other(&op.side);
         check_source(origin.as_ref(), op, sample, copied_hash.as_deref())?;
         sh.checkpoint(pp)?;
         w.seal(sh.opt.fsync)?;
+        progress.advance(
+            copied,
+            reused,
+            w.resume_offset().or_else(|| src_stream.resume_offset()),
+        );
 
         // Length reconciliation (FFS's finalize check — it has caught corrupt
         // transfers in the wild): what the backend holds must equal what we sent
@@ -144,35 +196,49 @@ pub(super) fn verify(
         // Verification runs on the staged file: readback vs the copy stream — a failure never becomes the final file
         let mut resumed = offset > 0 || src_stream.resumed() || w.resumed();
         drop(src_stream);
-        if sh.opt.verify || resumed {
+        let block_evidence = delta.is_some()
+            || (resumable
+                && copied >= crate::model::chunk::DELTA_MIN_SIZE
+                && crate::pipeline::scan::ssh_blocks::uses_full_evidence(
+                    sh.opt.delta,
+                    origin.as_ref(),
+                    destination.as_ref(),
+                ));
+        if sh.opt.verify || resumed || block_evidence {
+            progress.set_state(crate::model::event::TransferState::Verifying);
             let expect = copied_hash.as_deref().ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     "missing copy stream hash for verification",
                 )
             })?;
-            let mut rs = w.open_staged_read()?;
-            let mut hh = blake3::Hasher::new();
-            loop {
-                sh.checkpoint(pp)?;
-                let n = std::io::Read::read(&mut rs, &mut buf)?;
-                if n == 0 {
-                    break;
+            let got = if let Some(hash) = w.staged_digest(copied, &mut || sh.checkpoint(pp))? {
+                resumed |= w.resumed();
+                hash.into_string()
+            } else {
+                let mut rs = w.open_staged_read()?;
+                let mut hh = blake3::Hasher::new();
+                loop {
+                    sh.checkpoint(pp)?;
+                    let n = std::io::Read::read(&mut rs, &mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hh.update(&buf[..n]);
                 }
-                hh.update(&buf[..n]);
-            }
-            // The first reconnect can also happen while opening or reading the staged file.
-            resumed |= rs.resumed() || w.resumed();
-            drop(rs);
-            let got = hh.finalize().to_hex().to_string();
+                // The first reconnect can also happen while opening or reading the staged file.
+                resumed |= rs.resumed() || w.resumed();
+                drop(rs);
+                hh.finalize().to_hex().to_string()
+            };
             if got != expect {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!("write verify failed: staged readback {got} != copy stream {expect}"),
                 ));
             }
-            if resumed {
-                recheck_resumed_source(sh, op, source, expect, pp)?;
+            if resumed || block_evidence {
+                recheck_source(sh, op, source, expect, block_evidence, pp)?;
             }
         }
 
@@ -206,5 +272,6 @@ pub(super) fn verify(
         writer: w,
         copied,
         copied_hash,
+        savings: delta.map(|_| (offset, reused)),
     })
 }

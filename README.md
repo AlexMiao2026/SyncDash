@@ -15,7 +15,7 @@ SyncDash supports local folders, mounted shares, [cloud folders over OpenSSH](#c
 - Three modes: source-authoritative `mirror`, bidirectional `sync`, and add-only `enrich`.
 - One source with multiple selectable targets; each source/target pair keeps its own Compare result and review state.
 - JSONL snapshot and plan files suitable for inspection, piping, archiving, and peer execution.
-- BLAKE3 evidence, move detection, optional FastCDC delta transfer, write verification, and a durable hash cache.
+- BLAKE3 evidence, move detection, optional FastCDC delta transfer and changed-block SSH updates, write verification, and a durable hash cache.
 - Atomic staged writes, root leases, disk-space and deletion-ratio checks, trash, optional versioning, and dry-run defaults.
 - FFS-compatible include/exclude masks, Unicode normalization, case handling, Windows-name validation, symlink policies, and Unix-mode preservation.
 - A React 19 desktop UI for jobs, Compare, Run Scope, review, Apply, AutoScan, progress, logs, and CSV export.
@@ -67,9 +67,11 @@ peer.
 
 Without a usable archive, `sync` fills missing items, reports differences and possible moves, and avoids attributing a missing file to deletion. Keep a separate local archive outside both roots for each ordered pair and case policy. After a successful Apply, SyncDash rescans both sides and advances history only for entries that agree at the selected evidence tier. This adds a target scan, including on remote jobs.
 
+**Restoring older content.** When both versions match different full digests in the same archive, Sync chooses the more recent generation. An intentional restore to an exact older version can therefore be copied over. Check the proposed direction in Compare before Apply. When both edits are new to the archive, the default policy reports a conflict.
+
 **Upgrading existing jobs.** An older archive without a pair binding cannot authorize deletes. Review the first Compare carefully because missing files can be copied back. The first successful refresh keeps an immutable backup of the unbound archive and writes paired history. A job pointing at another pair's bound archive stops. Offline `compare --archive` ignores mismatched history with a warning.
 
-Content evidence is selected by `rigor`:
+The `rigor` preset selects the usual scan and verification settings. [SSH block updates](#changed-block-updates) require full scans of both hosts and verification of large transfers.
 
 | Rigor | Evidence read during a scan | Cache | Verify writes | Typical use |
 |---|---|---|---|---|
@@ -142,7 +144,7 @@ Each target has an independent Compare/Apply scope. Editing or swapping roots pe
 
 ## Cloud folders over OpenSSH
 
-Enter `ssh://[user@]host[:port]/absolute/path` in **Source** or **Target**. The host can be an OpenSSH alias, a reachable DNS name, a Tailscale address or a bracketed IPv6 address. The folder must already exist. Only the local machine needs SyncDash.
+Enter `ssh://[user@]host[:port]/absolute/path` in **Source** or **Target**. The host can be an OpenSSH alias, a reachable DNS name, a Tailscale address or a bracketed IPv6 address. The folder must already exist. Standard SSH sync only needs SyncDash on the local machine. Optional changed-block transfers need the matching CLI on the server.
 
 1. Configure the system OpenSSH client for noninteractive access. Verify the server fingerprint independently and establish host trust first. SyncDash refuses unknown and changed keys. It uses the configured user, port, identities, agent and jump host when applicable. An explicit `|key=` names an existing local file with an absolute or `~/` path. Never paste passwords or key contents into a job.
 2. Check the directory and advertised extensions with `syncdash cred test "ssh://studio/srv/photos"`. This check does not test write permissions. Apply needs write access on both roots for leases and SFTP v3 with `hardlink@openssh.com`. With the default `fsync = true`, file uploads also require `fsync@openssh.com`. Servers without the required extensions can still participate in Compare.
@@ -151,6 +153,20 @@ Enter `ssh://[user@]host[:port]/absolute/path` in **Source** or **Target**. The 
 The SSH network timeout defaults to 20 seconds. Set `|timeout=60` for a slower link (1–86400 seconds). Use a new archive and Compare again after redirecting a host alias. Keep each root distinct even when different names or mounts reach the same storage.
 
 For Windows OpenSSH, use a drive path such as `ssh://win/C:/Data/Photos`. Use forward slashes. Either side can be the source. SyncDash uses Windows filename rules for drive paths and skips Unix permission propagation there.
+
+### Changed-block updates
+
+1. Make the matching `syncdash` CLI available on the server's noninteractive SSH PATH. The account must allow the read-only `syncdash ssh-blocks` command as well as the SFTP subsystem. Check it with `syncdash cred test "ssh://studio/srv/Audio|blocks"`, even for an empty folder. SyncDash never installs it for you.
+2. Enable **Delta updates** (`delta = true`). Use one local or mounted folder and one SSH root ending in `|blocks`, for example `ssh://win/D:/Data/Projects|blocks` or `ssh://studio/srv/Data|timeout=60|blocks`.
+3. Run a fresh **Compare**. Compare and archive refresh hash both sides in full without relying on cached size or timestamps. When changing evidence tiers, review any differences before applying. SyncDash keeps a copy of the previous archive beside its replacement. If the helper is missing or incompatible, fix the server PATH or remove `|blocks` and compare again.
+
+Updates with both files between 4 MiB and 4 TiB use a 4 MiB block index. On download, matching blocks at any offset are read from the local predecessor. On upload, the server can reuse matching blocks from any offset with the SFTP `copy-data` extension. A server without that extension receives an ordinary upload. A new file or small file needs a full transfer. Large downloads with whole-file evidence can read up to eight ranges at once on one SSH connection. Changes that shift the block boundaries can require a full transfer.
+
+The destination needs room for a full private stage plus the preserved original. With **Delta updates** and `|blocks`, SyncDash verifies the stage and hashes the current source again on its own host for files of at least 4 MiB, even with optional write verification off. This catches late edits to blocks already sent or reused. Full-file checks still take disk time on both hosts. A matching prefix at restart can be checked on the server without downloading all its bytes. The CLI reports logical payload separately from reused blocks and recovered prefixes. Verbose SSH channel totals include scans, metadata, proofs, file transfer and retries, excluding encryption and network framing.
+
+### Following and resuming a transfer
+
+The **Progress** window shows large SSH files (1 MiB or more), their direction, stage, progress and reconnect attempts. Expand a file for its full path, exact resume offset, new file data and reused bytes. The file speed measures new payload. Its time estimate accounts for reused blocks and pauses during reconnects. The cumulative charts show work completed across the phase.
 
 **While Apply is running**, keep SyncDash open. After both roots are locked, interrupted `ssh://` and `sftp://` transfers retry transient failures automatically. The delay starts at 250 ms and reaches 30 seconds between attempts. There is no attempt limit while Apply owns both leases. You can cancel while waiting. Initial connections and Compare still have bounded retries. Progress logs show the resumed byte offset.
 
@@ -163,7 +179,7 @@ For Windows OpenSSH, use a drive path such as `ssh://win/C:/Data/Photos`. Use fo
 
 **Conflict protection.** Before replacing an existing file, Compare obtains full content evidence for both versions. Apply checks the destination before staging and again before preserving the original. Reversing the direction swaps the evidence. A newly synchronized file can also carry a full digest in its sync archive. This lets a later Compare catch edits outside sampled regions before an overwrite or deletion, even if the file size and timestamp were restored. If a verification read contradicts a cached digest, Compare repeats once with fresh reads. If a copy disproves the source digest, run Compare again to read the changed file.
 
-Quick and sampled scans can still miss changes to otherwise identical-looking files. Reversing a new Copy to a deletion uses the evidence gathered for that Copy. Choose Paranoid when you need a full content comparison before reversing it.
+Outside full-evidence mode, quick and sampled scans can still miss changes to otherwise identical-looking files. Reversing a new Copy to a deletion uses the evidence gathered for that Copy. Choose Paranoid when you need a full content comparison before reversing it.
 
 When a file is edited on one side and deleted on the other, applying unrelated changes keeps that conflict visible. Resolve it by choosing the file contents to keep on both sides or removing the file from both. Compare again to verify the choice.
 

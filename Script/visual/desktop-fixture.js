@@ -90,6 +90,39 @@
         ...counts, items_done, bytes_done: size * MiB, current_path: 'Exports/Titles.mov',
       });
     }
+    if (state === 'resumed' || state === 'reconnecting') {
+      const file = {
+        path: 'Recordings/Session 12/Studio mix/Track 04.wav',
+        side: 'source', direction: 'download', state: 'transferring',
+        size: 50_000_000_000, resumed_at: 10_000_000_000,
+      };
+      add('progress', now, { ...counts, bytes_total: file.size, items_done: 18,
+        bytes_done: 12_000_000_000, current_path: file.path });
+      add('transfer', now - 1000, {
+        ...file, position: 11_800_000_000, payload: 100 * MiB, reused: 1_800_000_000 - 100 * MiB,
+      });
+      add('transfer', now, {
+        ...file, position: 12_000_000_000, payload: 126 * MiB, reused: 2_000_000_000 - 126 * MiB,
+      });
+      if (state === 'reconnecting') {
+        add('ssh_reconnect', now, { side: 'target', attempt: 4, delay_ms: 5000 });
+      }
+    }
+    if (state === 'paired' || state === 'paired-paused') {
+      const totals = { ...counts, bytes_total: 60_000_000_000, items_done: 18, bytes_done: 10_000_000_000 };
+      add('progress', now, totals);
+      add('transfer', now, {
+        side: 'target', path: 'Exports/Session 12/' + 'long-mix-'.repeat(18) + 'track.raw',
+        direction: 'upload', state: 'verifying', size: 10_000_000_000,
+        position: 10_000_000_000, payload: 4 * MiB, reused: 10_000_000_000 - 4 * MiB, resumed_at: null,
+      });
+      add('transfer', now, {
+        side: 'source', path: 'Recordings/Session 12/\u7247\u6bb5 #9.bin',
+        direction: 'download', state: 'matching', size: 50_000_000_000,
+        position: 0, payload: 0, reused: 0, resumed_at: null,
+      });
+      if (state === 'paired-paused') add('paused', now);
+    }
     const failed = state === 'failed';
     const errors = failed || params.has('errors') ? 1 : 0;
     if (errors) add('error', now, {

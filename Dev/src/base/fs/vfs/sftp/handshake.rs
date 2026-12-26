@@ -18,6 +18,7 @@ use super::Support;
 pub(super) struct Extensions {
     pub hardlink: Support,
     pub fsync: Support,
+    pub copy_data: Support,
 }
 
 struct VersionReader<R> {
@@ -82,6 +83,7 @@ fn decode_version(reply: &[u8]) -> io::Result<Extensions> {
     Ok(Extensions {
         hardlink: advertised(HARDLINK),
         fsync: advertised(FSYNC),
+        copy_data: advertised("copy-data"),
     })
 }
 
@@ -141,13 +143,21 @@ mod tests {
     fn server_must_advertise_the_exact_version_of_each_extension() {
         let mut packet = vec![2, 0, 0, 0, 3];
         assert_eq!(decode_version(&packet).unwrap().hardlink, Support::No);
-        for field in ["hardlink@openssh.com", "1", "fsync@openssh.com", "9"] {
+        for field in [
+            "hardlink@openssh.com",
+            "1",
+            "fsync@openssh.com",
+            "9",
+            "copy-data",
+            "1",
+        ] {
             packet.extend((field.len() as u32).to_be_bytes());
             packet.extend(field.as_bytes());
         }
         let features = decode_version(&packet).unwrap();
         assert_eq!(features.hardlink, Support::Yes);
         assert_eq!(features.fsync, Support::No);
+        assert_eq!(features.copy_data, Support::Yes);
         packet[4] = 4;
         assert!(decode_version(&packet).is_err());
         assert!(decode_version(&[]).is_err());

@@ -9,6 +9,8 @@ import {
   reduceCompareStages,
 } from '#core/domain/compare/compareProgress.ts';
 import type { CompareProgressEvent } from '#core/domain/compare/compareProgress.ts';
+import { applyTransferEvent, resetTransferRates, transferRate } from '#core/application/progress/transfers.ts';
+import type { FileTransfer } from '#core/application/progress/transfers.ts';
 import { mergeRunEventReplay } from '#core/domain/runs/runEvents.ts';
 import {
   activeElapsedMs,
@@ -293,4 +295,79 @@ test('reconnect merges the snapshot with events received during the request exac
   const merged = mergeRunEventReplay([one, two], [two, three]);
 
   assert.deepEqual(merged.map((item) => item.sequence), [1, 2, 3]);
+});
+
+const transfer: FileTransfer['latest'] = {
+  kind: 'transfer', state: 'transferring', direction: 'upload', side: 'target',
+  sequence: 14, run_id: 99, purpose: 'apply', ts_ms: 2000, path: 'mix/master.wav',
+  size: 50_000_000_000, position: 10_000_000_000, resumed_at: 10_000_000_000,
+  payload: 0, reused: 0,
+};
+
+test('SSH transfer rates exclude checkpoints and distinguish payload from local block reuse', () => {
+  const { transfers } = newRunState(99);
+  assert.equal(applyTransferEvent(transfers, transfer), true);
+  const second = {
+    ...transfer, ts_ms: 3000, position: 20_000_000_000,
+    payload: 100_000_000, reused: 9_900_000_000,
+  };
+  assert.equal(applyTransferEvent(transfers, second), false);
+  const active = () => [...transfers.files.values()][0];
+  assert.deepEqual(transferRate(active(), 3100), { bytesPerSecond: 100_000_000, remainingMs: 3000 });
+  assert.equal(transferRate(active(), 7100), null);
+  assert.equal(applyTransferEvent(transfers, { ...second, resumed_at: second.position, ts_ms: 3100 }), true);
+  assert.equal(transferRate(active(), 3100), null);
+  resetTransferRates(transfers);
+  assert.equal(active().samples.length, 0);
+  applyTransferEvent(transfers, { ...second, state: 'verifying' });
+  assert.equal(transferRate(active(), 3200), null);
+});
+
+test('a reconnect clears rate predictions until each root recovers and fresh bytes arrive', () => {
+  const state = newRunState(99);
+  const { transfers } = state;
+  const retry = {
+    kind: 'ssh_reconnect', sequence: 10, run_id: 99, purpose: 'apply', ts_ms: 2100,
+    side: 'source', attempt: 3, delay_ms: 2500,
+  } as const;
+  state.samples = [
+    { activeElapsedMs: 5, bytesDone: 0, itemsDone: 0 },
+    { activeElapsedMs: 2000, bytesDone: 250, itemsDone: 0 },
+  ];
+  applyTransferEvent(transfers, transfer);
+  applyTransferEvent(transfers, retry);
+  applyTransferEvent(transfers, { ...retry, side: 'target' });
+  applyTransferEvent(transfers, { ...retry, delay_ms: null });
+  assert.equal(transfers.retries.size, 1);
+  assert.equal(calculateWindowRate(state, 4000), null);
+  assert.equal(deriveProgressPresentation(state, null).estimatedTimeRemaining, 'Reconnecting…');
+  applyTransferEvent(transfers, { ...retry, side: 'target', delay_ms: null });
+  assert.equal(transfers.retries.size, 0);
+  state.rateSinceMs = 3000;
+  state.samples.push({ activeElapsedMs: 3100, bytesDone: 500, itemsDone: 0 });
+  assert.equal(calculateWindowRate(state, 4000), null);
+  state.samples.push({ activeElapsedMs: 3600, bytesDone: 1000, itemsDone: 0 });
+  assert.equal(calculateWindowRate(state, 4000)?.bytesPerSecond, 1000);
+  state.pausedSince = 3700;
+  assert.equal(calculateWindowRate(state, 4000), null);
+  assert.equal(deriveProgressPresentation(state, null).estimatedTimeRemaining, 'Paused');
+});
+
+test('concurrent transfers stay distinct and the last finished file has bounded history', () => {
+  const { transfers } = newRunState(99);
+  applyTransferEvent(transfers, transfer);
+  applyTransferEvent(transfers, { ...transfer, side: 'source', direction: 'download' });
+  for (let i = 0; i < 4096; i++) {
+    applyTransferEvent(transfers, { ...transfer, state: 'complete', path: String(i) });
+  }
+  assert.equal(transfers.files.size, 3);
+  // Another worker's next tick must leave the last result open for inspection.
+  applyTransferEvent(transfers, { ...transfer, ts_ms: 2250, position: transfer.position + 1, payload: 1 });
+  assert.equal(transfers.files.get('target/4095')?.latest.state, 'complete');
+  assert.equal(transfers.files.get('source/mix/master.wav')?.latest.direction, 'download');
+  applyTransferEvent(transfers, { ...transfer, state: 'failed' });
+  assert.equal(transfers.files.size, 2);
+  assert.equal(transfers.files.has('target/4095'), false);
+  assert.equal(transfers.files.get('target/mix/master.wav')?.latest.state, 'failed');
+  assert.equal(newRunState(100).transfers.files.size, 0);
 });

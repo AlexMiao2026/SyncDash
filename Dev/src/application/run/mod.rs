@@ -126,7 +126,14 @@ pub fn effective_scan_opts(
     tv: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
 ) -> scan::ScanOptions {
     let mut opt = scan_opts(job);
-    if opt.sampled && !(sv.caps().ranged_read.yes() && tv.caps().ranged_read.yes()) {
+    // Three sampled windows cannot attribute a mid-file edit. Block-enabled
+    // pairs measure both sides in full, including on archive refresh. Never
+    // promote a historic sample or a cached transfer receipt into authority.
+    if scan::ssh_blocks::uses_full_evidence(job.delta, sv.as_ref(), tv.as_ref()) {
+        opt.hash = true;
+        opt.sampled = false;
+        opt.use_cache = false;
+    } else if opt.sampled && !(sv.caps().ranged_read.yes() && tv.caps().ranged_read.yes()) {
         opt.sampled = false;
     }
     opt

@@ -5,7 +5,7 @@
 //! file the far side merely deleted lands as `deleted-on-target-but-changed-on-source`, the one
 //! conflict kind no `on_conflict` policy resolves. It never clears.
 //!
-//! Two independent triggers, so two tests: an asymmetric pair of backends *within* one run, and a
+//! The original triggers were an asymmetric pair of backends *within* one run, and a
 //! `rigor` change *between* runs. Deriving the tier once (`run::effective_scan_opts`) fixes the
 //! first; only stamping the tier into the archive and checking it on the way back in can catch the
 //! second.
@@ -159,4 +159,81 @@ fn an_archive_from_a_different_rigor_is_refused_not_misread() {
     );
 
     let _ = std::fs::remove_file(&arch);
+}
+
+#[test]
+fn ssh_blocks_force_fresh_full_evidence_and_keep_the_previous_tier() {
+    use crate::fs::vfs::local::LocalVfs;
+    use crate::model::plan::Side;
+    use crate::model::table::TableEvidence;
+
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(crate::foundation::token::random_token_128().unwrap());
+    let local = base.join("local");
+    std::fs::create_dir(&base).unwrap();
+    std::fs::create_dir(&local).unwrap();
+    let sv: Arc<dyn Vfs> = Arc::new(LocalVfs::open(local).unwrap());
+    let remote = Arc::new(MemVfs::new("ssh-blocks").without(|c| c.block_proofs = true));
+    let tv: Arc<dyn Vfs> = remote.clone();
+    let mut data = vec![3; BIG.size + 137];
+    for root in [&sv, &tv] {
+        corpus::write_bytes(root, BIG.path, &data, BIG.mtime_ms);
+    }
+
+    let archive = base.join("history.jsonl");
+    let mut job = archive_job("standard", &archive);
+    job.delta = false;
+    assert!(crate::run::effective_scan_opts(&job, &sv, &tv).sampled);
+    assert!(cycle(&job, &sv, &tv).ops.is_empty());
+    let previous = std::fs::read(&archive).unwrap();
+
+    job.delta = true;
+    for (a, b) in [(&sv, &tv), (&tv, &sv)] {
+        let options = crate::run::effective_scan_opts(&job, a, b);
+        assert!(options.hash && !options.sampled && !options.use_cache);
+    }
+    assert!(cycle(&job, &sv, &tv).ops.is_empty());
+    let current = crate::run::archive::load_archive(&archive)
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.header.evidence, TableEvidence::Full);
+    let backup = std::fs::read_dir(&base)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.to_str().unwrap().ends_with(".previous-tier.backup"))
+        .unwrap();
+    assert_eq!(std::fs::read(backup).unwrap(), previous);
+
+    // Same size and timestamp, well away from the three sample windows.
+    let compare = || {
+        crate::run::local::compare_resolved(&job, &sv, &tv, &watched().1)
+            .unwrap()
+            .plan
+    };
+    data[1024 * 1024] ^= 1;
+    remote.seed_bytes(BIG.path, &data, BIG.mtime_ms);
+    let change = compare();
+    assert_eq!(change.ops.len(), 1);
+    assert_eq!(change.ops[0].side, Side::Source);
+    assert_eq!(change.ops[0].action, Action::Update);
+
+    data[1024 * 1024] ^= 1;
+    remote.seed_bytes(BIG.path, &data, BIG.mtime_ms);
+    sv.remove_file(BIG.path).unwrap();
+    data[3 * 1024 * 1024] ^= 1;
+    corpus::write_bytes(&sv, BIG.path, &data, BIG.mtime_ms);
+    let change = compare();
+    assert_eq!(change.ops.len(), 1);
+    assert_eq!(change.ops[0].side, Side::Target);
+    assert_eq!(change.ops[0].action, Action::Update);
+    data[1024 * 1024] ^= 1;
+    remote.seed_bytes(BIG.path, &data, BIG.mtime_ms);
+    let both = compare();
+    assert_eq!(both.ops.len(), 1);
+    assert_eq!(both.ops[0].action, Action::Conflict);
+    drop(sv);
+    assert_eq!(base.canonicalize().unwrap(), base);
+    std::fs::remove_dir_all(base).unwrap();
 }

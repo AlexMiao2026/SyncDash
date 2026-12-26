@@ -108,6 +108,8 @@ impl Vfs for LocalVfs {
             // `local_root::sync_parent` own those mechanisms; this claim must follow them.
             durable_namespace: Support::Yes,
             ranged_read: Support::Yes,
+            block_proofs: false,
+            copy_blocks: false,
             write_at: Support::Yes,
             // Host syscalls are not the filesystem contract: FAT/exFAT synthesize permission
             // bits even when mounted on a Unix host.

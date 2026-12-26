@@ -212,6 +212,9 @@ pub(super) fn evidence_hash(
         )?;
         Ok(format!("~{digest}"))
     } else {
+        if let Some(proof) = exec.file_proof(rel, size, false, &mut |_| sh.checkpoint(pp))? {
+            return Ok(proof.full.into_string());
+        }
         let mut stream = exec.open_read(rel)?;
         let (read, hash) = stream_hash(sh, &mut *stream, pp)?;
         if read != size {

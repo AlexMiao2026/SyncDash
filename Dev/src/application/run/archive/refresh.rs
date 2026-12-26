@@ -84,22 +84,29 @@ pub(crate) fn refresh_archive_with(
         let lock = archive.acquire_lock()?;
         let previous = archive.load_or_migrate(&lock)?;
         let usable = match previous.as_ref() {
-            Some(old) if !check(&old.header, &binding)? => {
+            Some(old)
+                if !check(&old.header, &binding)?
+                    || old.header.evidence != snap.header.evidence =>
+            {
+                let reason = if old.header.root != binding {
+                    "unbound"
+                } else {
+                    "previous-tier"
+                };
                 let digest = hash_file(&archive.parent, &archive.relative)?;
-                let backup = archive.migration_path(&format!("{digest}.unbound.backup"))?;
+                let backup = archive.migration_path(&format!("{digest}.{reason}.backup"))?;
                 publish_immutable_copy(&archive.parent, &archive.relative, &backup, &digest)?;
                 ctx.log(
                     LogLevel::Warn,
                     "run",
                     format!(
-                        "unbound archive retained beside the new archive at {}",
+                        "{reason} archive retained beside the new archive at {}",
                         backup.as_str()
                     ),
                 );
                 None
             }
-            Some(old) if old.header.evidence == snap.header.evidence => Some(old),
-            _ => None,
+            other => other,
         };
         reconcile(job, plan, &mut snap, &target, usable, published);
         snap.header.root = binding;

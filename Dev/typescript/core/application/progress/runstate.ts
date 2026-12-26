@@ -1,3 +1,4 @@
+import { newTransfers, type Transfers } from './transfers.ts';
 import type { RunSummaryEvent } from '#core/domain/runs/runEvents.ts';
 import type { RunEventEnvelope } from '#core/domain/runs/runEvents.ts';
 import type { Phase } from '#core/types/generated/Phase.ts';
@@ -63,6 +64,8 @@ export interface RunState {
   totals: { items: number; bytes: number };
   completed: { items: number; bytes: number };
   samples: ProgressRateSample[];
+  rateSinceMs: number;
+  transfers: Transfers;
   currentPath: string;
   stages: ProgressStage[];
   errors: ProgressIssue[];
@@ -83,6 +86,8 @@ export function newRunState(runId = -1, startedAtMs = 0): RunState {
     totals: { items: 0, bytes: 0 },
     completed: { items: 0, bytes: 0 },
     samples: [],
+    rateSinceMs: 0,
+    transfers: newTransfers(),
     currentPath: '',
     stages: [],
     errors: [],
@@ -147,11 +152,15 @@ export interface ProgressRate {
 
 export function calculateWindowRate(state: RunState, windowMs: number): ProgressRate | null {
   const { samples } = state;
-  if (samples.length < 2) return null;
+  if (samples.length < 2 || state.pausedSince || state.transfers.retries.size) return null;
   const latest = samples[samples.length - 1];
   const windowStartMs = latest.activeElapsedMs - windowMs;
   let baseline = samples[0];
   for (let index = samples.length - 2; index >= 0; index--) {
+    if (samples[index].activeElapsedMs < state.rateSinceMs) {
+      baseline = samples[index + 1];
+      break;
+    }
     if (samples[index].activeElapsedMs <= windowStartMs) {
       baseline = samples[index];
       break;

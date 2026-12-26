@@ -1,4 +1,4 @@
-import { humanDuration, humanSize } from '#core/shared/format.ts';
+import { formatCount, humanDuration, humanSize } from '#core/shared/format.ts';
 import type { LogArtifactKind } from '#core/types/generated/LogArtifactKind.ts';
 import type { LogLevel } from '#core/types/generated/LogLevel.ts';
 import type { RunRecord } from '#core/types/generated/RunRecord.ts';
@@ -97,6 +97,16 @@ function booleanField(record: Record<string, unknown>, field: string): boolean {
   return value;
 }
 
+function nullableCount(record: Record<string, unknown>, field: string): number | null {
+  return recordField(record, field) === null ? null : numberField(record, field);
+}
+
+function transferSide(record: Record<string, unknown>): string {
+  const side = stringField(record, 'side');
+  if (side !== 'source' && side !== 'target') throw new Error('unknown transfer side');
+  return side;
+}
+
 function parseFailure(rawLine: string, error: unknown): LogRow {
   const detail = error instanceof Error ? error.message : String(error);
   const message = `Malformed JSON log record: ${detail}`;
@@ -152,6 +162,41 @@ function parseRunEvent(record: Record<string, unknown>, rawLine: string): LogRow
       const detail = stringField(record, 'message');
       const message = `${action} ${path} (${side}): ${detail}`;
       return { timestampMs, level: 'error', scope: phase, message, searchText: message };
+    }
+    case 'ssh_reconnect': {
+      const side = transferSide(record);
+      const attempt = numberField(record, 'attempt');
+      const retry = nullableCount(record, 'delay_ms');
+      if (!attempt) throw new Error('missing SSH retry number');
+      const message = retry === null
+        ? 'SSH reconnected (' + side + ') on attempt ' + attempt
+        : 'SSH disconnected (' + side + ') · Retry ' + attempt + ' after ' + formatCount(retry) + ' ms';
+      return { timestampMs, level: 'info', scope: 'ssh', message, searchText: message };
+    }
+    case 'transfer': {
+      const direction = stringField(record, 'direction');
+      const state = stringField(record, 'state');
+      const side = transferSide(record);
+      const path = stringField(record, 'path');
+      const size = numberField(record, 'size');
+      const position = numberField(record, 'position');
+      const payload = numberField(record, 'payload');
+      const reused = numberField(record, 'reused');
+      const offset = nullableCount(record, 'resumed_at');
+      if (!['upload', 'download', 'relay'].includes(direction)
+        || !['complete', 'failed', 'stopped'].includes(state)
+        || !path || position > size || (offset ?? 0) > position || payload + reused > position
+        || (state === 'complete' && position !== size)) {
+        throw new Error('invalid SSH transfer result');
+      }
+      const level = state === 'failed' ? 'error' : state === 'stopped' ? 'warn' : 'info';
+      const message = [
+        direction + ' ' + state + ' · ' + path + ' (' + side + ')',
+        humanSize(position) + ' / ' + humanSize(size),
+        humanSize(payload) + ' payload', humanSize(reused) + ' reused',
+        offset === null ? '' : 'resumed at byte ' + formatCount(offset),
+      ].filter(Boolean).join(' · ');
+      return { timestampMs, level, scope: 'ssh', message, searchText: message };
     }
     case 'item_result': {
       const outcome = stringField(record, 'outcome');

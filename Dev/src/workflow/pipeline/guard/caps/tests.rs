@@ -39,6 +39,51 @@ fn write_report_with_target_caps(target: crate::fs::vfs::VfsCaps) -> CapReport {
     )
 }
 
+#[test]
+fn ssh_delta_needs_copy_data_only_when_updating_the_remote_file() {
+    use crate::fs::vfs::{memory::MemVfs, Vfs};
+
+    let local = MemVfs::new("local").caps();
+    let mut remote = MemVfs::new("ssh").caps();
+    for remote_first in [false, true] {
+        let query = WriteCapsQuery {
+            fsync: false,
+            verify: true,
+            versioning: false,
+            delta: true,
+            src_local: !remote_first,
+            tgt_local: remote_first,
+        };
+        let mut upload = copy_to_target();
+        upload.action = Action::Update;
+        upload.size = Some(crate::model::chunk::SSH_BLOCK_SIZE * 2);
+        let mut download = upload.clone();
+        if remote_first {
+            upload.side = Side::Source;
+        } else {
+            download.side = Side::Source;
+        }
+        for (proofs, copy_data) in [(false, false), (true, false), (true, true)] {
+            remote.block_proofs = proofs;
+            remote.copy_blocks = copy_data;
+            let (source, target) = if remote_first {
+                (&remote, &local)
+            } else {
+                (&local, &remote)
+            };
+            let falls_back = |op: &Op| {
+                cap_report_write(&query, std::slice::from_ref(op), source, target)
+                    .items
+                    .iter()
+                    .any(|item| item.feature == "delta" && item.severity == CapSeverity::Degraded)
+            };
+            assert_eq!(falls_back(&upload), !copy_data);
+            assert_eq!(falls_back(&download), !proofs);
+            assert!(!falls_back(&copy_to_target()));
+        }
+    }
+}
+
 /// A plan that only adds files displaces nothing, so it has no preservation story to tell.
 /// Counting `Copy` as destructive described a trash or version-store effect for runs that
 /// never reach one — the report has to match the plan it was given.

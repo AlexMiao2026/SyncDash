@@ -132,3 +132,65 @@
   .pwin .graphs { grid-template-columns: minmax(0, 1fr); }
   .pwin .readouts :is(th, td) { padding-inline: 4px; }
 }
+
+/* Transfer details stay above the run totals. The disclosure exposes exact offsets. */
+.pwin .transfers {
+  margin: 9px 14px 0; display: grid; gap: 6px;
+  font-size: var(--text-hint); min-width: 0;
+}
+.pwin .transfer {
+  min-width: 0; background: var(--fill-list); border-radius: var(--radius-panel);
+  box-shadow: inset 0 0 0 1px var(--glass-edge); --transfer-color: var(--aqua);
+}
+.pwin .transfer.waiting { --transfer-color: var(--gold); }
+.pwin .transfer summary {
+  list-style: none; display: grid; gap: 6px; padding: 9px 12px; cursor: pointer;
+  border-radius: var(--radius-panel); grid-template-columns: minmax(0, 1fr);
+}
+.pwin .transfer summary::-webkit-details-marker { display: none; }
+.pwin .transfer summary:hover { background: var(--fill-row-hover); }
+.pwin .transfer-title, .pwin .transfer-metrics, .pwin .transfer-detail {
+  display: flex; gap: 4px 12px; align-items: center; overflow-wrap: anywhere;
+}
+.pwin .transfer-direction, .pwin .transfer-state { color: var(--transfer-color); }
+.pwin .transfer-direction { white-space: nowrap; }
+.pwin .transfer-path {
+  flex: 1; min-width: 24px; text-align: left; font-weight: 600;
+  text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+}
+.pwin .transfer-state { text-align: right; }
+.pwin .transfer-title::after {
+  content: ""; flex: 0 0 5px; height: 5px; margin-right: 3px;
+  border-bottom: 1.5px solid var(--secondary-ink); border-right: 1.5px solid var(--secondary-ink);
+  transform: rotate(45deg) translateY(-2px);
+}
+.pwin .transfer[open] .transfer-title::after { transform: rotate(225deg) translateY(-2px); }
+.pwin .transfer progress {
+  width: 100%; height: 5px; appearance: none; border: none; display: block;
+  background: var(--fill-track); border-radius: 3px; overflow: hidden;
+}
+.pwin .transfer progress::-webkit-progress-bar { background: transparent; }
+.pwin .transfer progress::-webkit-progress-value { background: var(--transfer-color); border-radius: 3px; }
+.pwin .transfer progress::-moz-progress-bar { background: var(--transfer-color); border-radius: 3px; }
+.pwin .transfer-metrics, .pwin .transfer-detail {
+  flex-wrap: wrap; color: var(--secondary-ink);
+}
+.pwin .transfer-metrics span:empty, .pwin .transfer-detail span:empty { display: none; }
+.pwin .transfer-speed { margin-left: auto; color: var(--primary-ink); }
+.pwin .transfer-detail { border-top: 1px solid var(--line); padding: 7px 12px; }
+.pwin .transfer-fullpath { flex-basis: 100%; color: var(--primary-ink); user-select: text; }
+.pwin .reconnect-note { color: var(--gold); font-weight: 600; padding-inline: 2px; }
+.pwin:has(.transfers:not([hidden])) .gwrap :is(canvas, svg) { height: 58px; }
+.pwin:has(.transfer[open]) .gwrap :is(canvas, svg) { height: 36px; }
+.pwin:has(.transfer[open]) .readouts :is(th, td) { padding-block: 3px; }
+.pwin .transfer.failed { --transfer-color: var(--danger); }
+@container (max-width: 539px) or (max-height: 470px) {
+  .pwin .transfers { margin: 6px 10px 0; font-size: var(--text-small); }
+  .pwin .transfer summary { padding: 6px 8px; gap: 4px; }
+  .pwin .transfer-metrics, .pwin .transfer-title { column-gap: 8px; }
+  .pwin:has(.transfers:not([hidden])) .gwrap { padding-block: 4px; }
+  .pwin:has(.transfers:not([hidden])) .gwrap :is(canvas, svg) { height: 22px; }
+  .pwin:has(.transfers:not([hidden])) .grate { margin: 0; }
+  .pwin:has(.transfers:not([hidden])) .readouts :is(th, td) { padding-block: 1px; }
+  .pwin:has(.reconnect-note:not([hidden]), .transfer[open]) .gwrap :is(canvas, svg) { display: none; }
+}

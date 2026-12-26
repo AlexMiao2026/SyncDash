@@ -57,7 +57,11 @@ export const JOB_FORM_FIELDS: FormFieldSpec[] = [
   { key: 'case_sensitive', label: 'Case-sensitive compare', kind: 'bool', desc: 'Off matches how NTFS and APFS behave by default.' },
 
   { key: 'versioning', label: 'Versioning', kind: 'bool', group: 'Behavior', desc: 'Keep replaced and deleted files under .version_syncDash in each root.' },
-  { key: 'delta', label: 'Local delta writes', kind: 'bool', desc: 'Rewrite only the changed blocks of a large file.' },
+  {
+    key: 'delta', label: 'Delta updates', kind: 'bool',
+    desc: 'Reuse unchanged blocks of large files on disk or over SSH.',
+    help: 'For SSH, install the matching SyncDash CLI on the server and add |blocks to one SSH root, for example ssh://studio/srv/Audio|blocks. Keep the other root local. Compare reads both sides in full. Uploads need SFTP copy-data to reuse blocks.',
+  },
   { key: 'fsync', label: 'fsync before rename', kind: 'bool', desc: 'Flush to disk before the atomic swap. Safer, slower.' },
   { key: 'sync_mode', label: 'Synchronize unix permission bits', kind: 'bool', desc: 'No effect when the target is a Windows filesystem.' },
   { key: 'parallel', label: 'Parallel width', kind: 'num', desc: 'Empty = 4.' },

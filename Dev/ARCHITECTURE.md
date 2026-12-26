@@ -40,6 +40,18 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
   staging, server capability checks and leases. System OpenSSH owns the `ssh://` connection.
   A digest of its resolved host, user and port binds the cache, Compare and archive history
   across reconnects. Direct SFTP and peers use the built-in client and OS credential store.
+- **SSH delta.** The opt-in `|blocks` root requests a bounded, read-only digest or index
+  via `syncdash ssh-blocks` on the validated host. Only the scanner touches the helper's
+  local files. Paths travel in structured stdin. `delta` with a local counterpart selects
+  fresh full evidence for both Compare and archive refresh. The Apply worker rebuilds the
+  ordinary private stage with local matches or SFTP `copy-data`. Large files require
+  a fresh source digest as well as stream and stage verification, even when no
+  blocks matched. Apply then uses the existing preservation and exclusive
+  publication path. A proof cannot grant write authority. The primary SFTP
+  connection still owns lease recovery.
+  For large downloads with whole-file evidence, up to eight read handles fill one
+  1 MiB window on that session. A failed window advances no bytes. All handles reopen
+  after the endpoint, lease and source checks. The final stream digest covers every range.
 - **Sync history.** The archive binds an ordered root pair and case policy. Refresh compares
   both post-Apply snapshots. Deferred differences and edit-versus-delete conflicts can keep
   their last common generation. Conflicts and ambiguous names cannot establish a new agreement.
@@ -94,7 +106,10 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
 - **Activity.** Rust owns AutoScan and the active run. Commands, filesystem notifications and
   verification deadlines wake the worker. Stop and ticket completion take priority. The event
   sink throttles progress by phase, coalesces replay snapshots and sends status and diagnostics
-  to the owning window. Per-item outcomes go directly to the ledger. Hidden graphs stop drawing
+  to the owning window. Large SSH transfers emit one snapshot per phase transition and
+  at most four intermediate snapshots per second per file. Replay retains active files,
+  the most recent terminal file and one reconnect state per root. Per-item outcomes go
+  directly to the ledger. Hidden graphs stop drawing
   while event processing continues. Redraw the current snapshot on return and release listeners
   and timers on unmount. Throughput uses bytes or items per second of active time. Consult the
   run's `items.jsonl` for actual operation outcomes.

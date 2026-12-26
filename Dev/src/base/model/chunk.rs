@@ -1,10 +1,36 @@
-//! Wire vocabulary for FastCDC delta transfer.
+//! Wire vocabulary for FastCDC packages and the read-only SSH block protocol.
 
 use serde::{Deserialize, Serialize};
 
 use crate::foundation::path::RootRelativePath;
 
 pub const DELTA_MIN_SIZE: u64 = 4 * 1024 * 1024;
+
+/// A bounded index costs 8 KiB per GiB. Larger files still support streaming proofs.
+pub const SSH_BLOCK_SIZE: u64 = 4 * 1024 * 1024;
+pub const SSH_INDEX_LIMIT: u64 = (1 << 20) * SSH_BLOCK_SIZE;
+pub const SSH_PROOF_MAGIC: &[u8; 8] = b"SDBLK001";
+pub const SSH_REQUEST_LIMIT: u64 = 64 * 1024;
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BlockRequest {
+    Probe {
+        root: String,
+    },
+    File {
+        root: String,
+        rel: RootRelativePath,
+        size: u64,
+        index: bool,
+    },
+}
+
+pub struct FileProof {
+    pub full: super::digest::Blake3Digest,
+    pub sample: super::digest::Blake3Digest,
+    pub blocks: Vec<blake3::Hash>,
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct ChunkInfo {

@@ -183,9 +183,9 @@
       "also": ["core:run::e2e::lanes::", "core:pipeline::guard::caps::", "core:pipeline::scan::", "core:pipeline::apply::"]
     },
     "ssh": {
-      "paths": ["Dev/src/base/fs/vfs/sftp/", "Dev/src/base/fs/ssh.rs"],
+      "paths": ["Dev/src/base/fs/vfs/sftp/", "Dev/src/base/fs/ssh.rs", "Dev/src/workflow/pipeline/scan/ssh_blocks.rs"],
       "floor": 2, "own": ["core:fs::vfs::sftp::", "core:fs::vfs::spec::"],
-      "also": ["core:fs::lock::pending::", "core:pipeline::apply::tests::stale::resume::", "core:run::e2e::lanes::", "core:pipeline::guard::caps::"],
+      "also": ["core:fs::lock::pending::", "core:pipeline::scan::ssh_blocks::", "core:run::e2e::archive_tier::", "core:pipeline::apply::tests::stale::resume::", "core:run::e2e::lanes::", "core:pipeline::guard::caps::"],
       "separate": ["loopback-ssh", "live-sftp"]
     },
     "ftp": {

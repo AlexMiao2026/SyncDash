@@ -169,7 +169,9 @@ impl Vfs for SmbBackend {
             exclusive_symlink_publish: Support::No,
             durable_namespace: Support::Unknown,
             ranged_read: Support::Yes, // positioned reads on one open handle
-            write_at: Support::No,     // staged writes are sequential; delta is a both-local affair
+            block_proofs: false,
+            copy_blocks: false,
+            write_at: Support::No,
             unix_mode: Support::No,
             symlink: Support::No, // reparse points are not the same thing, and guessing is worse
             file_id: Support::No,

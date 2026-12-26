@@ -1,6 +1,7 @@
 //! Run the system OpenSSH client against a loopback-only server with disposable keys.
-//! The fixture accepts only the freshly generated client key and only the SFTP subsystem.
+//! Only the disposable key can request SFTP or a block proof in the isolated test root.
 
+mod blocks;
 mod checkpoint;
 
 use std::fs;
@@ -19,6 +20,7 @@ use crate::fs::vfs::{conformance, sftp, Support, Vfs};
 struct Server {
     client: russh::keys::PublicKey,
     channel: Option<Channel<Msg>>,
+    proof_root: PathBuf,
 }
 
 impl server::Handler for Server {
@@ -46,6 +48,25 @@ impl server::Handler for Server {
     ) -> Result<(), Self::Error> {
         self.channel = Some(channel);
         reply.accept().await;
+        Ok(())
+    }
+
+    async fn exec_request(
+        &mut self,
+        id: ChannelId,
+        command: &[u8],
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if command != b"syncdash ssh-blocks" {
+            return session.channel_failure(id);
+        }
+        session.channel_success(id)?;
+        tokio::spawn(blocks::answer(
+            self.proof_root.clone(),
+            self.channel.take().unwrap(),
+            session.handle(),
+            id,
+        ));
         Ok(())
     }
 
@@ -132,6 +153,8 @@ fn openssh_loopback() {
     };
     let rejects = Arc::new(AtomicUsize::new(0));
     let remaining = rejects.clone();
+    let proof_root = base.join("block peer");
+    let server_root = proof_root.clone();
     runtime.spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             // Close exactly the selected handshakes before any SSH negotiation.
@@ -146,6 +169,7 @@ fn openssh_loopback() {
             let socket = tokio::net::TcpStream::from_std(socket).unwrap();
             let handler = Server {
                 client: public.clone(),
+                proof_root: server_root.clone(),
                 channel: None,
             };
             let server_config = server_config.clone();
@@ -263,6 +287,8 @@ fn openssh_loopback() {
         .iter()
         .any(|reason| reason.contains("SSH host")));
 
+    blocks::exercise(&base, &proof_root, &config);
+
     let outage = {
         let interrupt = disconnect.clone();
         let rejects = rejects.clone();
@@ -341,7 +367,7 @@ fn exercise_reconnect(
     drop(readback);
     assert_eq!(check, payload);
     upload.commit_noreplace().unwrap();
-    let mut source = remote.open_transfer_read("resume.bin").unwrap();
+    let mut source = remote.open_transfer_read("resume.bin", false).unwrap();
     let mut bytes = vec![0; 123_457];
     source.read_exact(&mut bytes).unwrap();
     disconnect();
@@ -361,7 +387,7 @@ fn exercise_reconnect(
     guard.finish().unwrap();
 
     // Reopening a changed source would mix unrelated versions.
-    let mut changed = remote.open_transfer_read("resume.bin").unwrap();
+    let mut changed = remote.open_transfer_read("resume.bin", false).unwrap();
     changed.read_exact(&mut [0; 17]).unwrap();
     disconnect();
     fs::write(root.join("resume.bin"), b"changed").unwrap();

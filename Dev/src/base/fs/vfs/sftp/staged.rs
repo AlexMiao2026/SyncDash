@@ -23,6 +23,8 @@ use super::{attrs_none, map_sftp_err};
 pub(super) struct SftpStaged {
     pub(super) connection: Arc<Connection>,
     pub(super) upload: Upload,
+    pub(super) copier: Option<super::copy_data::Copier>,
+    pub(super) reused: bool,
     pub(super) verified_session: SessionPin,
     pub(super) sftp: Arc<SftpSession>,
     pub(super) tmp_abs: String,
@@ -68,10 +70,10 @@ impl SftpStaged {
     fn publish_session(&self) -> VfsResult<Arc<SftpSession>> {
         let session = self.connection.session()?;
         let readback = self.verified_session.get();
-        if self.upload.resumed && readback.is_none() {
+        if (self.upload.resumed_at.is_some() || self.reused) && readback.is_none() {
             return Err(VfsError::new(
                 VfsErrorKind::Protocol,
-                "resumed SSH upload requires complete staged readback",
+                "resumed or incremental SSH upload requires complete staged readback",
             ));
         }
         if !Arc::ptr_eq(readback.unwrap_or(&self.sftp), &session) {
@@ -174,14 +176,15 @@ impl SftpStaged {
         Ok(report)
     }
 
-    fn resume(&mut self, error: VfsError, reopens: usize) -> VfsResult<()> {
+    fn resume(&mut self, error: VfsError, reopens: usize) -> VfsResult<u64> {
+        self.copier.take();
         self.file.take();
-        let (session, file) =
+        let (session, file, offset) =
             self.upload
                 .reopen(&self.connection, &self.sftp, &self.tmp_abs, error, reopens)?;
         self.sftp = session;
         self.file = Some(file);
-        Ok(())
+        Ok(offset)
     }
 }
 
@@ -202,8 +205,12 @@ impl WriteStaged for SftpStaged {
         self.publish_session().map(drop)
     }
 
+    fn resume_offset(&self) -> Option<u64> {
+        self.upload.resumed_at
+    }
+
     fn resumed(&self) -> bool {
-        self.upload.resumed
+        self.upload.resumed_at.is_some()
             || (self.upload.enabled
                 && self
                     .connection
@@ -211,11 +218,91 @@ impl WriteStaged for SftpStaged {
                     .is_ok_and(|session| !Arc::ptr_eq(&session, &self.sftp)))
     }
 
+    fn copy_from_prior(&mut self, from: u64, buf: &[u8]) -> VfsResult<u64> {
+        use tokio::io::AsyncSeekExt;
+
+        if !self.upload.enabled
+            || !self.connection.extensions.copy_data.yes()
+            || buf.is_empty()
+            || buf.len() as u64 > crate::model::chunk::SSH_BLOCK_SIZE
+        {
+            return Err(VfsError::unsupported("invalid SSH block copy"));
+        }
+        let mut reopens = 0;
+        let offset = loop {
+            let conn = &self.connection;
+            let result = (|| {
+                if !Arc::ptr_eq(&self.sftp, &conn.session()?) {
+                    return Err(VfsError::new(
+                        VfsErrorKind::Transient,
+                        "SSH upload channel changed",
+                    ));
+                }
+                let offset = self
+                    .upload
+                    .flush_before_copy(conn, self.file.as_mut().expect("copy after seal"))?;
+                if self.copier.is_none() {
+                    self.copier = Some(super::copy_data::Copier::open(
+                        conn,
+                        &self.dst_abs,
+                        &self.tmp_abs,
+                        offset,
+                    )?);
+                }
+                Ok(offset)
+            })();
+            match result {
+                Ok(offset) => break offset,
+                Err(error) => {
+                    self.resume(error, reopens)?;
+                    reopens += 1;
+                }
+            }
+        };
+        let conn = &self.connection;
+        let length = buf.len() as u64;
+        let next = offset
+            .checked_add(length)
+            .ok_or_else(|| VfsError::unsupported("block offset overflow"))?;
+        self.reused = true;
+        let result = block_with_timeout(
+            conn.rt.handle(),
+            conn.timeout,
+            "SFTP copy-data",
+            None,
+            async {
+                self.copier
+                    .as_ref()
+                    .expect("copy handle")
+                    .append(from, length, offset)
+                    .await?;
+                self.file
+                    .as_mut()
+                    .expect("stage handle")
+                    .seek(std::io::SeekFrom::Start(next))
+                    .await
+                    .map_err(stream_error)?;
+                Ok(())
+            },
+        );
+        match result {
+            Ok(()) => {
+                self.upload.copied(buf);
+                Ok(length)
+            }
+            Err(error) => {
+                self.upload.interrupted_copy(buf);
+                let actual = self.resume(error, reopens)?;
+                Ok(actual.saturating_sub(offset).min(length))
+            }
+        }
+    }
+
     fn write(&mut self, buf: &[u8]) -> VfsResult<()> {
         let file = self.file.as_mut().expect("write after seal");
         match self.upload.write(&self.connection, file, buf) {
             Ok(()) => Ok(()),
-            Err(error) => self.resume(error, 0),
+            Err(error) => self.resume(error, 0).map(drop),
         }
     }
 
@@ -231,6 +318,19 @@ impl WriteStaged for SftpStaged {
             ));
         }
         let mut retries = 0;
+        if let Some(copier) = self.copier.take() {
+            let conn = &self.connection;
+            if let Err(error) = block_with_timeout(
+                conn.rt.handle(),
+                conn.timeout,
+                "close copy-data",
+                None,
+                copier.close(),
+            ) {
+                self.resume(error, retries)?;
+                retries += 1;
+            }
+        }
         while let Some(mut file) = self.file.take() {
             let conn = &self.connection;
             let result = block_with_timeout(
@@ -290,6 +390,22 @@ impl WriteStaged for SftpStaged {
             ));
         }
         Ok(meta.size)
+    }
+
+    fn staged_digest(
+        &self,
+        size: u64,
+        checkpoint: &mut dyn FnMut() -> std::io::Result<()>,
+    ) -> VfsResult<Option<crate::model::digest::Blake3Digest>> {
+        let proof = super::blocks::proof(
+            &self.connection,
+            &self.tmp_rel,
+            size,
+            false,
+            &mut |_| checkpoint(),
+            Some(&self.verified_session),
+        )?;
+        Ok(proof.map(|proof| proof.full))
     }
 
     fn open_staged_read(&self) -> VfsResult<Box<dyn ReadStream>> {

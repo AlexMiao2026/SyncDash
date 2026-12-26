@@ -72,8 +72,16 @@ impl ApplyLeaseGuard {
         let watcher_announced = loss_announced.clone();
         let watcher_ctx = ctx.clone();
         let reconnect_stops = [source.reconnect_stop.clone(), target.reconnect_stop.clone()];
-        for stop in &reconnect_stops {
-            stop.monitor();
+        for (stop, side) in reconnect_stops.iter().zip([Side::Source, Side::Target]) {
+            let sink = ctx.sink.clone();
+            stop.monitor(move |attempt, delay_ms| {
+                sink.emit(crate::model::event::ProgressEvent::SshReconnect {
+                    ts_ms: crate::foundation::time::now_ms(),
+                    side: side.clone(),
+                    attempt,
+                    delay_ms,
+                });
+            });
         }
         let watcher = std::thread::spawn(move || {
             while !watcher_stop.load(Ordering::Acquire) {

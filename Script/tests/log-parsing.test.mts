@@ -53,3 +53,25 @@ test('unknown event kinds and structurally invalid numeric fields fail visibly',
   assert.equal(unsafe.level, 'error');
   assert.match(unsafe.message, /non-negative safe integer/);
 });
+
+test('run history decodes SSH retry, recovery and large file results without rounding offsets', () => {
+  const parse = (fields: Record<string, unknown>) => parseLogArtifactLine(
+    JSON.stringify({ ts_ms: 23, side: 'target', ...fields }), 'run',
+  );
+  const event = {
+    kind: 'transfer', direction: 'upload', state: 'complete', path: 'mix #4',
+    position: 50_000_000_000, size: 50_000_000_000, payload: 4_194_304,
+    reused: 38_000_000_000, resumed_at: 11_995_805_696,
+  };
+  assert.equal(parse(event).level, 'info');
+  assert.match(parse(event).message, /4.0 MiB payload.*reused.*11,995,805,696/);
+  assert.equal(parse({ ...event, state: 'failed' }).level, 'error');
+  assert.equal(parse({ ...event, state: 'stopped' }).level, 'warn');
+  assert.equal(parse({ ...event, resumed_at: -3 }).scope, 'parse');
+  assert.equal(parse({ ...event, reused: event.size }).scope, 'parse');
+  assert.equal(parse({ ...event, position: 0 }).scope, 'parse');
+  const retry = { kind: 'ssh_reconnect', attempt: 3 };
+  assert.match(parse({ ...retry, delay_ms: 2500 }).message, /Retry 3 after 2,500 ms/);
+  assert.match(parse({ ...retry, delay_ms: null }).message, /SSH reconnected/);
+  assert.equal(parse(retry).scope, 'parse');
+});

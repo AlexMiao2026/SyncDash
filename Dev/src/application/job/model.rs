@@ -96,8 +96,8 @@ pub struct Job {
     /// These paths don't take part in the sync, but may be removed along with a parent directory (syncthing's `(?d)`)
     #[serde(default)]
     pub deletable: Vec<String>,
-    /// Delta updates for local/mounted disks: one extra read of the target buys a lot fewer written bytes.
-    /// A net win on SMB/WAN uploads, a wash on symmetric links — hence off by default, enable it per link.
+    /// Reuse matching blocks on local or mounted disks. With one local and
+    /// one block-enabled SSH root, compare both in full and transfer changed blocks.
     #[serde(default)]
     pub delta: bool,
     /// Parallel width for the Copy/Update phase (1 = sequential). Defaults to 4; clamped to 1..=16

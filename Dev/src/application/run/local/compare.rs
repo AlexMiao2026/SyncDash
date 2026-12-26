@@ -76,12 +76,29 @@ fn read_capabilities_resolved(
     target: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     window_ms: i64,
 ) -> crate::pipeline::guard::caps::CapReport {
-    let query = job.read_caps_query(
+    let mut query = job.read_caps_query(
         window_ms,
         source.local_root().is_some(),
         target.local_root().is_some(),
     );
-    crate::pipeline::guard::caps::cap_report_read(&query, &source.caps(), &target.caps())
+    use crate::pipeline::guard::caps::{cap_report_read, CapItem, CapSeverity};
+    let blocks = scan::ssh_blocks::uses_full_evidence(job.delta, source.as_ref(), target.as_ref());
+    if blocks {
+        query.hash = true;
+        query.sampled = false;
+    }
+    let mut report = cap_report_read(&query, &source.caps(), &target.caps());
+    if blocks {
+        report.items.push(CapItem {
+            feature: "SSH delta".into(),
+            side: "both".into(),
+            severity: CapSeverity::Info,
+            requested: "changed blocks".into(),
+            actual: "remote block proofs enabled".into(),
+            effect: "Compare and archive refresh hash both files in full without cache. The server hashes large remote files locally".into(),
+        });
+    }
+    report
 }
 
 /// Compare two roots that are already open. Split out from `compare_job_detailed` so the phrase
@@ -185,7 +202,7 @@ fn compare_once(
     // mtimes fall outside the effective window above may not simply be ruled identical (the knob
     // can turn this off)
     let rr = job.rigor_resolved();
-    let mut plan = if rr.sampled && rr.escalate {
+    let mut plan = if opt.sampled && rr.escalate {
         escalate_sampled_disagreements(
             job,
             plan,
@@ -342,8 +359,8 @@ pub(super) fn escalate_sampled_disagreements(
                 Blake3Digest,
                 Option<Op>,
             )> {
-                let hs = super::protection::full_hash(source.as_ref(), Side::Source.as_str(), se.path.as_str(), se.size, None, pp)?;
-                let ht = super::protection::full_hash(target.as_ref(), Side::Target.as_str(), te.path.as_str(), te.size, None, pp)?;
+                let hs = super::protection::full_hash(source.as_ref(), Side::Source.as_str(), se.path.as_str(), se.size, false, pp)?.0;
+                let ht = super::protection::full_hash(target.as_ref(), Side::Target.as_str(), te.path.as_str(), te.size, false, pp)?.0;
                 let op = if hs == ht {
                     None
                 } else {

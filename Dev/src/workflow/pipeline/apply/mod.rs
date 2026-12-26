@@ -34,7 +34,7 @@ pub struct ApplyOptions {
     pub fsync: bool,
     /// Used on directory deletion to decide "may the leftovers inside be removed along with it" (syncthing's `(?d)`)
     pub filter: Option<crate::pipeline::filter::PathFilter>,
-    /// Enable bounded in-memory delta staging for local or mounted regular-file updates.
+    /// Reuse matching blocks for local and block-enabled SSH regular-file updates.
     pub delta: bool,
     /// Parallel width of the Copy/Update phase (1 = sequential). Default 4: over SMB, 2-4 streams basically
     /// saturate the uplink, and going wider only worsens queueing on the far end. Clamped to 1..=16.

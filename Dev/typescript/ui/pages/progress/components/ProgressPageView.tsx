@@ -18,6 +18,7 @@ import type {
   StopState,
 } from '../model/progressPresentation.ts';
 import { Graph } from './Graph.tsx';
+import { TransferPanel } from './TransferPanel.tsx';
 
 // Issues are append-only within a run. Keep the length in the memo key so a clock tick
 // can reuse the list, while a new issue still reaches an already expanded panel.
@@ -172,6 +173,7 @@ export function ProgressPageView(props: ProgressPageViewProps) {
           ))}
         </div>
 
+        <TransferPanel key={runState.runId} run={runState} />
         <div className="graphs">
           <Graph
             caption="Data (cumulative bytes)"
@@ -208,7 +210,8 @@ export function ProgressPageView(props: ProgressPageViewProps) {
             </tbody>
           </table>
           <div className="curfile" title={runState.currentPath}>
-            {runState.currentPath ? `‎${runState.currentPath}` : ''}
+            {runState.currentPath && !Array.from(runState.transfers.files.values())
+              .some(({ latest }) => latest.path === runState.currentPath) ? `‎${runState.currentPath}` : ''}
           </div>
         </div>
       </section>

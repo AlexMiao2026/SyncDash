@@ -80,6 +80,8 @@ fn default_caps() -> VfsCaps {
         exclusive_symlink_publish: Support::Yes,
         durable_namespace: Support::Yes,
         ranged_read: Support::Yes,
+        block_proofs: false,
+        copy_blocks: false,
         write_at: Support::Yes,
         unix_mode: Support::Yes,
         symlink: Support::Yes,
@@ -288,7 +290,7 @@ impl Vfs for MemVfs {
         self.reader(rel, false)
     }
 
-    fn open_transfer_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>> {
+    fn open_transfer_read(&self, rel: &str, _verify_full: bool) -> VfsResult<Box<dyn ReadStream>> {
         self.reader(rel, self.simulate_resume)
     }
 

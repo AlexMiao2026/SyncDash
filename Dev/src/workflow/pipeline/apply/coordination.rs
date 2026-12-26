@@ -288,7 +288,7 @@ pub(super) fn execute(
     let delta_saved = sh.delta_saved.load(Ordering::Relaxed);
     if delta_saved > 0 {
         println!(
-            "delta: {} not re-written",
+            "delta: {} reused from previous versions",
             crate::foundation::fmt::human_bytes(delta_saved)
         );
     }

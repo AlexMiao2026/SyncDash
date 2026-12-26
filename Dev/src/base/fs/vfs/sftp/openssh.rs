@@ -1,5 +1,6 @@
 //! OpenSSH owns configuration, agent access, host trust and the jump route for ssh://.
-//! Only the fixed SFTP subsystem goes on the command line. Paths travel inside SFTP.
+//! File paths travel in SFTP or in a bounded stdin request to an explicitly enabled
+//! read-only helper. No job value can select a shell command or an executable.
 
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -36,12 +37,14 @@ pub(super) fn client() -> VfsResult<Command> {
     Ok(Command::new("/usr/bin/ssh"))
 }
 
-fn configure(command: &mut Command, spec: &EndpointSpec) -> VfsResult<()> {
+fn configure(command: &mut Command, spec: &EndpointSpec, helper: Option<&str>) -> VfsResult<()> {
     spec.validate().map_err(VfsError::unsupported)?;
+    if helper.is_none() {
+        command.arg("-s");
+    }
     command
         .args([
             "-T",
-            "-s",
             "-a",
             "-x",
             "-S",
@@ -71,17 +74,89 @@ fn configure(command: &mut Command, spec: &EndpointSpec) -> VfsResult<()> {
         }
         command.arg("-oIdentitiesOnly=yes").arg("-i").arg(key);
     }
-    command.arg("--").arg(&spec.host).arg("sftp");
+    command.arg("--").arg(&spec.host);
+    if let Some(exe) = helper {
+        if spec.scheme != "ssh" || !spec.has_flag("blocks") || !trusted_executable(exe) {
+            return Err(VfsError::unsupported(
+                "invalid SSH block helper configuration",
+            ));
+        }
+        command.arg(exe).arg("ssh-blocks");
+    } else {
+        command.arg("sftp");
+    }
     Ok(())
 }
 
-pub(super) async fn open(
-    spec: &EndpointSpec,
-    mut command: Command,
-) -> VfsResult<(Process, SftpSession, handshake::Extensions, String)> {
-    configure(&mut command, spec)?;
+// SSH joins remote arguments for the login shell. Even a locally configured
+// executable must be one literal word on Unix, cmd.exe and PowerShell.
+fn trusted_executable(exe: &str) -> bool {
+    if exe == "syncdash" {
+        return true;
+    }
+    let path = if super::super::spec::looks_like_drive_path(exe) {
+        &exe[2..]
+    } else {
+        exe
+    };
+    path.starts_with('/')
+        && matches!(path.rsplit('/').next(), Some("syncdash" | "syncdash.exe"))
+        && path[1..].split('/').all(|part| {
+            !matches!(part, "" | "." | "..")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+}
+
+pub(super) struct Auxiliary {
+    pub process: tokio::process::Child,
+    pub tx: super::traffic::Meter<ChildStdin>,
+    pub rx: super::traffic::Meter<ChildStdout>,
+}
+
+pub(super) async fn auxiliary(conn: &super::Connection, hashes: bool) -> VfsResult<Auxiliary> {
+    let spec = &conn.connector.spec;
+    if spec.scheme != "ssh" || !spec.has_flag("blocks") {
+        return Err(VfsError::unsupported("SSH blocks were not enabled"));
+    }
+    let exe = match std::env::var("SYNCDASH_SSH_BLOCKS_EXE") {
+        Ok(exe) => exe,
+        Err(std::env::VarError::NotPresent) => "syncdash".to_owned(),
+        Err(_) => return Err(VfsError::unsupported("invalid SSH block helper path")),
+    };
+    let mut command = conn.connector.system_command()?;
+    configure(&mut command, spec, hashes.then_some(exe.as_str()))?;
     let endpoint = resolved_endpoint(&command).await?;
-    let (process, session, extensions) = start(command, spec.timeout()).await?;
+    if conn.resolved_host.as_ref() != Some(&endpoint) {
+        return Err(VfsError::new(
+            VfsErrorKind::Protocol,
+            "SSH endpoint changed before block transfer",
+        ));
+    }
+    let mut process = tokio::process::Command::from(command)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let tx = process.stdin.take().expect("piped stdin");
+    let rx = process.stdout.take().expect("piped stdout");
+    Ok(Auxiliary {
+        process,
+        tx: conn.connector.traffic.measure(tx),
+        rx: conn.connector.traffic.measure(rx),
+    })
+}
+
+pub(super) async fn open(
+    connector: &super::Connector,
+) -> VfsResult<(Process, SftpSession, handshake::Extensions, String)> {
+    let spec = &connector.spec;
+    let mut command = connector.system_command()?;
+    configure(&mut command, spec, None)?;
+    let endpoint = resolved_endpoint(&command).await?;
+    let (process, session, extensions) = start(command, spec.timeout(), &connector.traffic).await?;
     Ok((process, session, extensions, endpoint))
 }
 
@@ -138,6 +213,7 @@ fn endpoint_digest(config: &[u8]) -> VfsResult<String> {
 async fn start(
     mut command: Command,
     timeout: Duration,
+    traffic: &std::sync::Arc<super::traffic::Traffic>,
 ) -> VfsResult<(Process, SftpSession, handshake::Extensions)> {
     let mut child = Process(
         command
@@ -165,7 +241,7 @@ async fn start(
     // A rejected host key can close both pipes before russh-sftp wakes its
     // outstanding VERSION request. Report the rejection before the outer deadline.
     let handshake = tokio::select! {
-        result = handshake::start(tokio::io::join(output, input), timeout) => result,
+        result = handshake::start(traffic.measure(tokio::io::join(output, input)), timeout) => result,
         output = &mut diagnostics => {
             let head = output.unwrap_or_default();
             return Err(failure(&String::from_utf8_lossy(&head),
@@ -228,11 +304,40 @@ mod tests {
             panic!()
         };
         let mut command = client().unwrap();
-        configure(&mut command, &spec).unwrap();
+        configure(&mut command, &spec, None).unwrap();
         command
             .get_args()
             .map(|s| s.to_str().unwrap().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn block_helper_is_opt_in_and_never_takes_a_path_from_the_job() {
+        let RootSpec::Endpoint(mut spec) = parse("ssh://alias/folder/$HOME;foo") else {
+            panic!()
+        };
+        assert!(configure(&mut client().unwrap(), &spec, Some("syncdash")).is_err());
+        spec.options.push(("blocks".into(), String::new()));
+        let mut command = client().unwrap();
+        configure(&mut command, &spec, Some("D:/Tools/syncdash.exe")).unwrap();
+        let args = command
+            .get_args()
+            .map(|s| s.to_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(args.ends_with(&["--", "alias", "D:/Tools/syncdash.exe", "ssh-blocks"]));
+        assert!(!args.iter().any(|s| s.contains("foo") || *s == "-s"));
+        assert!(trusted_executable("/opt/bin/syncdash"));
+        for arg in [
+            "./syncdash",
+            "cmd.exe",
+            "syncdash;echo",
+            "/tmp/../syncdash",
+            "D:/%PATH%/syncdash.exe",
+            "//server/syncdash",
+            "/bin/syncdash --foo",
+        ] {
+            assert!(!trusted_executable(arg));
+        }
     }
 
     #[test]

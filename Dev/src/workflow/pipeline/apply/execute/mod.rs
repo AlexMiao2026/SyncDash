@@ -39,7 +39,7 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
             if op.prior.is_some() {
                 let before = destination::predecessor(sh, exec.as_ref(), op)?
                     .ok_or_else(|| std::io::Error::other("missing chmod predecessor"))?;
-                destination::check_prior(sh, exec.as_ref(), op, &before, false, pp)?;
+                destination::check_prior(sh, exec.as_ref(), op, &before, false, None, pp)?;
             }
             sh.check_before_mutation()?;
             Ok(exec.set_mode(&op.path, mode)?)

@@ -82,6 +82,8 @@ impl Vfs for FtpBackend {
             // a capability the backend cannot honour is the worse failure: it degrades evidence
             // quietly, on exactly the large files sampling exists for.
             ranged_read: Support::No,
+            block_proofs: false,
+            copy_blocks: false,
             write_at: Support::No,
             unix_mode: Support::No,
             symlink: Support::No, // reading them in listings works; creating them does not

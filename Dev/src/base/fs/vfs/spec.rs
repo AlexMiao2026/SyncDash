@@ -119,6 +119,7 @@ impl EndpointSpec {
                     }
                 }
                 ("sftp" | "peer" | "ssh", "key") if !value.is_empty() => {}
+                ("ssh", "blocks") if value.is_empty() => {}
                 ("peer", "exe") if !value.is_empty() => {}
                 ("peer", "mount") | ("smb", "domain") => {}
                 ("ftp" | "ftps", "active") if value.is_empty() => {}
@@ -414,6 +415,25 @@ mod tests {
             "ssh://alice@[fd7a:115c:a1e0::1]:2222/data"
         );
         assert!(!is_peer(&alias.display()));
+    }
+
+    #[test]
+    fn server_block_proofs_are_an_ssh_option_without_a_command_or_a_new_identity() {
+        let configured = endpoint("ssh://studio/srv/Mix A|timeout=45|blocks");
+        configured.validate().unwrap();
+        assert!(configured.has_flag("blocks"));
+        assert_eq!(
+            configured.identity(),
+            endpoint("ssh://studio/srv/Mix A").identity()
+        );
+        for invalid in [
+            "sftp://artist@studio/srv/Mix A|blocks",
+            "peer://studio/srv/Mix A|blocks",
+            "ssh://studio/srv/Mix A|blocks=command",
+            "ssh://studio/srv/Mix A|blocks|blocks",
+        ] {
+            assert!(endpoint(invalid).validate().is_err());
+        }
     }
 
     #[test]

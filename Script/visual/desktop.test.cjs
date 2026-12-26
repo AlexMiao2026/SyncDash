@@ -103,7 +103,61 @@ for (const theme of ['dark', 'light']) {
     });
   }
 
+  for (const state of ['paired', 'paired-paused']) {
+    test('Concurrent SSH transfers at narrow zoom in ' + theme + ' · ' + state, async t => {
+      const page = await open(t, 'progress', state, 330, 285, theme);
+      const summaries = page.locator('.transfer summary');
+      await summaries.nth(1).waitFor();
+      assert.equal(await summaries.count(), 2);
+      assert.match(await summaries.first().innerText(), /Upload/);
+      assert.match(await summaries.last().innerText(), /Download/);
+      assert.deepEqual(await page.locator('.transfer-state').allTextContents(),
+        state === 'paired' ? ['Verifying', 'Matching blocks'] : ['Paused', 'Paused']);
+      assert.equal(await page.locator('.transfer-speed').count(), 0);
+      for (const summary of await summaries.all()) {
+        await summary.focus();
+        await page.keyboard.press('Space');
+      }
+      assert.equal(await page.locator('.transfer[open]').count(), 2);
+      assert.match(await page.locator('.transfer-detail').first().innerText(), /Sent 4.0 MiB/);
+      assert.match(await page.locator('.transfer-detail').last().innerText(), /\u7247\u6bb5 #9.bin/);
+      assert.ok(await page.locator('.btn-stop').isEnabled());
+      if (state === 'paired-paused') assert.match(await page.locator('.controls').innerText(), /Continue/);
+      await checkLayout(page, '.pwin, .run-details, .controls');
+    });
+  }
+
   for (const [width, height] of [[620, 500], [440, 380]]) {
+    for (const state of ['resumed', 'reconnecting']) {
+      test('SSH ' + state + ' at ' + width + ' × ' + height + ' in ' + theme, async t => {
+        const page = await open(t, 'progress', state, width, height, theme);
+        const summary = page.locator('.transfer summary');
+        await summary.waitFor();
+        assert.match(await summary.innerText(), /Download/);
+        assert.equal(await summary.locator('progress').getAttribute('value'), '12000000000');
+        if (state === 'resumed') {
+          assert.match(await summary.locator('.transfer-speed').innerText(), /26.00 MiB\/s · 3:10 left/);
+        } else {
+          assert.equal(await summary.locator('.transfer-speed').count(), 0);
+          assert.match(await page.locator('.reconnect-note').innerText(), /Retry 4/);
+          assert.match(await summary.innerText(), /Reconnecting/);
+        }
+        // The full checkpoint was just restored. The cumulative data graph
+        // must wait for fresh progress before displaying a throughput rate.
+        assert.equal(await page.locator('.grate').first().innerText(), '—');
+        await checkLayout(page, '.pwin, .transfers, .transfer, .run-details, .controls');
+        await summary.focus();
+        await page.keyboard.press('Enter');
+        const detail = page.locator('.transfer-detail');
+        await detail.waitFor();
+        assert.match(await detail.innerText(), /Received 126.0 MiB/);
+        assert.match(await detail.innerText(), /Reused 1.7 GiB/);
+        assert.match(await detail.innerText(), /Resumed at byte 10,000,000,000/);
+        assert.ok(await page.locator('.btn-stop').isEnabled());
+        assert.ok(await page.locator('.controls .btn').first().isEnabled());
+        await checkLayout(page, '.transfer-detail, .controls');
+      });
+    }
     for (const state of ['running', 'paused', 'failed', 'done']) {
       test(`Progress ${state} at ${width} × ${height} in ${theme}`, async t => {
         const page = await open(t, 'progress', state, width, height, theme);

@@ -17,11 +17,25 @@ use super::{
 #[derive(Clone)]
 pub(super) struct Connector {
     pub spec: EndpointSpec,
+    pub traffic: Arc<super::traffic::Traffic>,
     #[cfg(all(test, target_os = "macos"))]
     pub config: Option<std::path::PathBuf>,
 }
 
 impl Connector {
+    pub fn system_command(&self) -> VfsResult<std::process::Command> {
+        let client = super::openssh::client()?;
+        #[cfg(all(test, target_os = "macos"))]
+        let client = {
+            let mut client = client;
+            if let Some(config) = &self.config {
+                client.arg("-F").arg(config);
+            }
+            client
+        };
+        Ok(client)
+    }
+
     pub fn open(&self, rt: &tokio::runtime::Handle) -> VfsResult<Conn> {
         block_with_timeout(
             rt,
@@ -50,7 +64,7 @@ pub(super) struct Connection {
     // Streams can outlive the backend. Reap the private OpenSSH process before
     // the last runtime owner waits for blocking Windows pipe readers to finish.
     state: Mutex<State>,
-    connector: Connector,
+    pub(super) connector: Connector,
     pub rt: Arc<tokio::runtime::Runtime>,
     pub timeout: Duration,
     pub extensions: handshake::Extensions,
@@ -86,6 +100,15 @@ impl Connection {
 
     pub fn set_guard(&self, guard: Option<ReconnectGuard>) {
         self.state.lock().unwrap().guard = guard;
+    }
+
+    pub fn copy_guard(&self) -> VfsResult<ReconnectGuard> {
+        self.state.lock().unwrap().guard.clone().ok_or_else(|| {
+            VfsError::new(
+                VfsErrorKind::Protocol,
+                "SSH copy-data requires an active root lease",
+            )
+        })
     }
 
     pub fn session(&self) -> VfsResult<Arc<SftpSession>> {
@@ -139,6 +162,9 @@ impl Connection {
                 );
             }
             let guard = state.guard.as_ref();
+            if let Some(guard) = guard {
+                guard.stop.report(attempt, Some(delay));
+            }
             let replacement = self.rt.block_on(async {
                 let attempt = async {
                     tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -162,6 +188,9 @@ impl Connection {
             match replacement {
                 Ok(next) => {
                     crate::log_info!("sftp", "SSH reconnected after {attempt} attempt(s)");
+                    if let Some(guard) = guard {
+                        guard.stop.report(attempt, None);
+                    }
                     let session = next.sftp.clone();
                     state.current = Ok(next);
                     return Ok(session);

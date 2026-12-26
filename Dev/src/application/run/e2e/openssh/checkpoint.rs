@@ -84,6 +84,13 @@ pub(super) fn exercise(
             })
             .expect("cancellation should retain the private stage")
             .path();
+        if !upload && matches!(change, Change::None) {
+            // The process can stop after writing bytes but before updating its receipt.
+            use std::io::Write;
+            let mut saved = fs::OpenOptions::new().append(true).open(&stage).unwrap();
+            let pos = saved.metadata().unwrap().len() as usize;
+            saved.write_all(&content[pos..pos + 113]).unwrap();
+        }
         let mut prefix = fs::read(&stage).unwrap();
         let offset = prefix.len();
         assert!(offset > 0 && offset < content.len());
@@ -110,6 +117,8 @@ pub(super) fn exercise(
         let (origin, destination) = roots();
         let events = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = events.clone();
+        let offsets = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = offsets.clone();
         let outage = outage.clone();
         let interrupt = !upload && failure.is_none();
         let interrupted = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -122,6 +131,11 @@ pub(super) fn exercise(
                     bytes_done: 1..,
                     ..
                 } if interrupt && !triggered.swap(true, Ordering::AcqRel) => outage(),
+                ProgressEvent::Transfer {
+                    resumed_at: Some(at),
+                    position,
+                    ..
+                } => captured.lock().unwrap().push((at, position)),
                 ProgressEvent::Log { message, .. } | ProgressEvent::Error { message, .. } => {
                     sink.lock().unwrap().push(message)
                 }
@@ -160,6 +174,13 @@ pub(super) fn exercise(
             assert!(
                 lines.contains(&format!("from checkpoint at byte {offset}:")),
                 "{lines}"
+            );
+            let seen = offsets.lock().unwrap();
+            assert_eq!(seen.first().copied(), Some((offset as u64, offset as u64)));
+            assert!(
+                seen.iter()
+                    .all(|&(at, pos)| at >= offset as u64 && at <= pos),
+                "{seen:?}"
             );
             assert!(!stage.exists());
         }
