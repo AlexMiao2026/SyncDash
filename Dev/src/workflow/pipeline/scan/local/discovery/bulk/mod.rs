@@ -103,7 +103,7 @@ where
                 continue;
             }
         };
-        let directory_handle = directory.try_clone_handle()?;
+        let directory_handle = directory.into_enumeration_handle()?;
 
         loop {
             checkpoint()?;

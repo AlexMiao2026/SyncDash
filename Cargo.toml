@@ -54,7 +54,8 @@ rpassword = "7"
 # libssh2/WinCNG route could not. tokio stays private to the backend: the trait is sync.
 russh = { version = "0.62.4", default-features = false, features = ["ring", "flate2", "rsa"] }
 russh-sftp = "2.3.0"
-tokio = { version = "1.53.1", default-features = false, features = ["rt", "net", "io-util", "time"] }
+bytes = "1"
+tokio = { version = "1.53.1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "process", "macros"] }
 suppaftp = { version = "10", features = ["rustls-ring"] }
 smb2 = "0.13.1"
 rustls-native-certs = "0.8.4"

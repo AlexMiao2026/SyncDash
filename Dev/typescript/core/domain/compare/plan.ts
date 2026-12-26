@@ -68,11 +68,9 @@ function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOper
   let reversedOperation: PlanOperation | null;
   switch (operation.action) {
     case 'copy':
-      // The content evidence describes a file about to be removed, not written. `size` stays: it is
-      // what the deletion tally is measured in.
+      // The delete still acts on the measured entry, including its digest or link target.
       reversedOperation = {
-        ...operation, side, action: 'delete', from: null, mtime_ms: null,
-        hash: null, link: null, reason,
+        ...operation, side, action: 'delete', from: null, mtime_ms: null, reason,
       };
       break;
     case 'update': {
@@ -95,7 +93,7 @@ function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOper
     }
     case 'delete':
       reversedOperation = {
-        ...operation, side, action: 'copy', from: null, mtime_ms: null, hash: null, reason,
+        ...operation, side, action: 'copy', from: null, mtime_ms: null, reason,
       };
       break;
     default:

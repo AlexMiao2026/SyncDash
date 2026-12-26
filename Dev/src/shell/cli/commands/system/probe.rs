@@ -8,6 +8,8 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
                 "app": "syncdash",
                 "version": env!("CARGO_PKG_VERSION"),
                 "schema": table::TABLE_SCHEMA,
+                "peer_protocol": syncdash::transfer::peer::PEER_PROTOCOL,
+                "pack_version": syncdash::transfer::pack::PACK_VERSION,
                 "os": std::env::consts::OS,
                 "arch": std::env::consts::ARCH,
                 "host": syncdash::foundation::machine::host_name(),

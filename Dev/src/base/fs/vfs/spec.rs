@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! endpoint := scheme "://" [user "@"] host [":" port] ["/" path] {"|" opt}
-//! scheme := "sftp" | "ftp" | "ftps" | "smb" | "peer"   (case-insensitive)
+//! scheme := "ssh" | "sftp" | "ftp" | "ftps" | "smb" | "peer"   (case-insensitive)
 //! host   := name | ipv4 | "[" ipv6 "]"
 //! opt    := key ["=" value]
 //! ```
@@ -22,7 +22,8 @@
 //! config validation / `open()`, not here: parsing never fails, so a half-typed phrase
 //! in an editor field stays representable.
 //!
-//! Credentials never appear in a phrase. Secrets live in the OS credential store.
+//! Root phrases may reference a local identity file. The OS credential store or
+//! system OpenSSH client owns authentication secrets.
 
 use std::path::PathBuf;
 
@@ -39,7 +40,7 @@ pub enum RootSpec {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndpointSpec {
-    /// Lower-cased: "sftp" | "ftp" | "ftps" | "smb" | "peer"
+    /// Lower-cased: "ssh" | "sftp" | "ftp" | "ftps" | "smb" | "peer"
     pub scheme: String,
     pub user: Option<String>,
     pub host: String,
@@ -47,29 +48,94 @@ pub struct EndpointSpec {
     /// Server-side root path, '/'-separated, no leading or trailing '/'. Empty = the
     /// protocol's default root (SFTP: the login home; SMB: the share root).
     pub root: String,
-    /// The `|key=value` tail. Flag options carry an empty value, and interpretation is the
-    /// backend's business. Parsing stays permissive — an option this build does not know is
-    /// carried, not refused — so the list of what is actually *read* belongs here and has to stay
-    /// honest:
-    ///
-    /// - `timeout=` — sftp, smb, ftp
-    /// - `key=` — sftp, via `cred`
-    /// - `domain=` — smb
-    /// - `active` — ftp
-    /// - `exe=`, `mount=` — `peer://`
-    ///
-    /// `agent` parses into `Credentials.use_agent` and **nothing reads it yet**: ssh-agent auth is
-    /// not implemented, so the phrase silently falls through to the key/password chain. Named here
-    /// rather than dropped because the parse would otherwise look like support.
-    ///
-    /// This list previously also advertised `insecure_tls`, `compress`, `max_conns=` and
-    /// `no_sample`, none of which any backend has ever read. `insecure_tls` was the harmful one:
-    /// `ftp::tls_connector` deliberately offers no way to skip certificate verification, so the
-    /// grammar was promising an escape hatch the design exists to refuse.
+    /// Options stay representable during editing. Validate at save and open before using them.
     pub options: Vec<(String, String)>,
 }
 
 impl EndpointSpec {
+    /// Diagnostics deliberately omit the input. A rejected phrase may contain a secret.
+    pub fn validate(&self) -> Result<(), String> {
+        self.validate_account()?;
+        if matches!(self.scheme.as_str(), "ssh" | "peer") && self.root.is_empty() {
+            return Err(format!(
+                "{}:// requires an explicit remote directory",
+                self.scheme
+            ));
+        }
+        Ok(())
+    }
+
+    /// Stored credentials belong to an account even when no directory is specified.
+    pub fn validate_account(&self) -> Result<(), String> {
+        if self.host.is_empty() {
+            return Err("endpoint host cannot be empty".into());
+        }
+        if self.port == Some(0)
+            || self.host.starts_with('-')
+            || !(self.host.parse::<std::net::Ipv6Addr>().is_ok()
+                || self
+                    .host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+        {
+            return Err("invalid host or port, use host[:port] or [IPv6][:port]".into());
+        }
+        if self.user.as_ref().is_some_and(|u| {
+            u.is_empty()
+                || u.contains([':', '/', '\\'])
+                || u.chars().any(char::is_control)
+                || (self.scheme == "ssh"
+                    && (u.starts_with('-')
+                        || !u
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-@+".contains(&b))))
+        }) {
+            return Err(
+                "invalid username or inline password. Keep secrets out of root phrases".into(),
+            );
+        }
+        if self.root.split('/').any(|segment| segment == "..") {
+            return Err("endpoint root cannot contain a '..' segment".into());
+        }
+        if self.root.chars().any(char::is_control) {
+            return Err("endpoint path contains a control character".into());
+        }
+        if self.scheme == "sftp" && self.user.is_none() {
+            return Err(
+                "use sftp://user@host/path or ssh://alias/path for OpenSSH configuration".into(),
+            );
+        }
+        for (index, (key, value)) in self.options.iter().enumerate() {
+            if self.options[..index].iter().any(|(prior, _)| prior == key) {
+                return Err("duplicate endpoint option".into());
+            }
+            if value.chars().any(char::is_control) {
+                return Err("endpoint option contains a control character".into());
+            }
+            match (self.scheme.as_str(), key.as_str()) {
+                (_, "timeout") => {
+                    if !matches!(value.parse::<u64>(), Ok(1..=86_400)) {
+                        return Err("timeout must be 1 to 86400 seconds".into());
+                    }
+                }
+                ("sftp" | "peer" | "ssh", "key") if !value.is_empty() => {}
+                ("peer", "exe") if !value.is_empty() => {}
+                ("peer", "mount") | ("smb", "domain") => {}
+                ("ftp" | "ftps", "active") if value.is_empty() => {}
+                ("sftp" | "peer", "agent") => {
+                    return Err("use ssh:// for OpenSSH agent authentication".into())
+                }
+                _ => {
+                    return Err(format!(
+                        "unsupported or malformed {}:// option. Keep secrets out of root phrases",
+                        self.scheme
+                    ))
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Display form: credentials-free by construction, options dropped.
     /// Goes into table headers, plan headers, logs and the UI.
     pub fn display(&self) -> String {
@@ -91,8 +157,8 @@ impl EndpointSpec {
 
     /// Canonical identity: cache keys, the mtime-correction table and lock ownership
     /// hang off this. Host is folded to lowercase (DNS is case-insensitive), the user
-    /// is kept as-is (usernames are not), the port is always explicit so a default
-    /// and a spelled-out default land on the same key.
+    /// is kept as-is. For OpenSSH an omitted port belongs to the host configuration and
+    /// may differ from 22. Other transports can normalize their fixed default ports.
     pub fn identity(&self) -> String {
         let mut s = format!("{}://", self.scheme);
         if let Some(u) = &self.user {
@@ -100,10 +166,12 @@ impl EndpointSpec {
             s.push('@');
         }
         push_host(&mut s, &self.host.to_lowercase());
-        s.push_str(&format!(
-            ":{}",
-            self.port.unwrap_or(default_port(&self.scheme))
-        ));
+        if self.scheme != "ssh" || self.port.is_some() {
+            s.push_str(&format!(
+                ":{}",
+                self.port.unwrap_or(default_port(&self.scheme))
+            ));
+        }
         s.push('/');
         s.push_str(&self.root);
         s
@@ -144,14 +212,14 @@ fn push_host(s: &mut String, host: &str) {
 
 pub fn default_port(scheme: &str) -> u16 {
     match scheme {
-        "sftp" | "peer" => 22,
+        "ssh" | "sftp" | "peer" => 22,
         "ftp" | "ftps" => 21,
         "smb" => 445,
         _ => 0,
     }
 }
 
-pub const KNOWN_SCHEMES: &[&str] = &["sftp", "ftp", "ftps", "smb", "peer"];
+pub const KNOWN_SCHEMES: &[&str] = &["ssh", "sftp", "ftp", "ftps", "smb", "peer"];
 
 /// Whether this scheme names a root a **peer syncdash** owns rather than one this process reaches.
 ///
@@ -185,7 +253,11 @@ pub fn parse(raw: &str) -> RootSpec {
     if let Some(idx) = s.find("://") {
         let scheme_raw = &s[..idx];
         let scheme = scheme_raw.to_ascii_lowercase();
-        if !scheme.is_empty() && scheme.chars().all(|c| c.is_ascii_alphanumeric()) {
+        if !scheme.is_empty()
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+        {
             if KNOWN_SCHEMES.contains(&scheme.as_str()) {
                 return RootSpec::Endpoint(parse_endpoint(&scheme, &s[idx + 3..]));
             }
@@ -255,14 +327,19 @@ fn decode_user(u: &str) -> String {
 
 fn parse_hostport(s: &str) -> (String, Option<u16>) {
     if let Some(rest) = s.strip_prefix('[') {
-        // [ipv6]:port or [ipv6]
-        if let Some(end) = rest.find(']') {
-            let host = rest[..end].to_string();
-            let after = &rest[end + 1..];
-            let port = after.strip_prefix(':').and_then(|p| p.parse().ok());
-            return (host, port);
+        // Keep malformed brackets or ports intact for validate() to reject. Never fall
+        // back to the default port after someone explicitly supplied another one.
+        if let Some((host, after)) = rest.split_once(']') {
+            if host.parse::<std::net::Ipv6Addr>().is_ok() {
+                if after.is_empty() {
+                    return (host.to_owned(), None);
+                }
+                if let Some(port) = after.strip_prefix(':').and_then(|p| p.parse().ok()) {
+                    return (host.to_owned(), Some(port));
+                }
+            }
         }
-        return (rest.to_string(), None); // unclosed bracket: keep what we can
+        return (s.to_owned(), None);
     }
     // A bare IPv6 (multiple ':') has no port syntax; a single ':' splits host:port
     if s.matches(':').count() == 1 {
@@ -318,6 +395,58 @@ mod tests {
         assert_eq!(r.opt("key"), Some("~/.ssh/id_ed25519"));
         assert_eq!(r.opt("timeout"), Some("30"));
         assert!(!r.has_flag("agent"));
+    }
+
+    #[test]
+    fn openssh_uses_config_defaults_and_supports_ipv6_and_explicit_ports() {
+        let alias = endpoint("SSH://my-cloud/srv/Project A|timeout=90");
+        alias.validate().unwrap();
+        assert_eq!(alias.identity(), "ssh://my-cloud/srv/Project A");
+        assert_ne!(
+            alias.identity(),
+            endpoint("ssh://my-cloud:22/srv/Project A").identity()
+        );
+        assert_eq!(alias.timeout().as_secs(), 90);
+        let remote = endpoint("ssh://alice@[fd7a:115c:a1e0::1]:2222/data");
+        remote.validate().unwrap();
+        assert_eq!(
+            remote.display(),
+            "ssh://alice@[fd7a:115c:a1e0::1]:2222/data"
+        );
+        assert!(!is_peer(&alias.display()));
+    }
+
+    #[test]
+    fn malformed_endpoints_do_not_open_or_echo_credentials() {
+        for raw in [
+            "ssh:///dir",
+            "ssh://box",
+            "ssh://box/../dir",
+            "ssh://-V/path",
+            "ssh://user:SENSITIVE_CANARY@host/path",
+            "sftp://u%3ASENSITIVE_CANARY@host/path",
+            "ssh://box:0/dir",
+            "ssh://box:99999/dir",
+            "ssh://[::1]:xx/data",
+            "ssh://[::1]extra/data",
+            "ssh://[::1/data",
+            "ssh://box;evil/data",
+            "ssh://bad user@box/path",
+            "ssh://box/dir|timeout=0",
+            "ssh://box/dir|timeout=10|timeout=30",
+            "ssh://box/dir|password=SENSITIVE_CANARY",
+            "ssh://box/dir|key=",
+            "ssh://box/dir|proxy=SENSITIVE_CANARY",
+            "ftp://u:SENSITIVE_CANARY@host/dir",
+            "peer://box/dir|timeout=oops",
+        ] {
+            let error = endpoint(raw).validate().unwrap_err();
+            assert!(!error.contains("SENSITIVE_CANARY"));
+            let Err(error) = super::super::open(raw) else {
+                panic!("accepted {raw}")
+            };
+            assert!(!error.to_string().contains("SENSITIVE_CANARY"));
+        }
     }
 
     #[test]

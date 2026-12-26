@@ -1,9 +1,12 @@
 //! Interop with CodeSync `.ffs-sync` territory markers.
 //!
-//! Discovery returns marker directories relative to the root. Generation seeds one sync-mode job
-//! per territory and never overwrites an existing job unless `force` is explicit.
+//! Discovery returns marker directories relative to a local root. Generation validates each
+//! complete job before seeding it and keeps existing jobs unless `force` is explicit.
 
+use crate::fs::vfs::spec::{is_peer_scheme, EndpointSpec};
 use crate::job::Job;
+use crate::model::plan::Side;
+use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
 const MARKER: &str = ".ffs-sync";
@@ -122,6 +125,40 @@ pub struct PeerJobGeneration {
     pub exe: Option<String>,
 }
 
+fn local_child(root: &str, rel: &str) -> String {
+    if root.contains('/') && !root.contains('\\') {
+        format!("{}/{}", root.trim_end_matches('/'), rel)
+    } else {
+        Path::new(root)
+            .join(crate::foundation::path::to_native(rel))
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+/// Insert the territory before the options. Appending it to the whole phrase would change
+/// the last option (such as a key path) and point every generated job at the same directory.
+fn endpoint_child(raw: &str, endpoint: &EndpointSpec, rel: &str) -> String {
+    let head = raw
+        .trim()
+        .split_once('|')
+        .map_or(raw.trim(), |(head, _)| head);
+    let mut target = format!("{}/{}", head.trim_end_matches('/'), rel);
+    for (key, value) in &endpoint.options {
+        target.push('|');
+        target.push_str(key);
+        if !value.is_empty() {
+            target.push('=');
+            if is_peer_scheme(&endpoint.scheme) && key == "mount" {
+                target.push_str(&local_child(value, rel));
+            } else {
+                target.push_str(value);
+            }
+        }
+    }
+    target
+}
+
 /// Generate one `cs-<slug>.toml` job per territory. Target-side path = target_root + the same relative path.
 /// Existing jobs are reported and left alone unless `opts.force`.
 pub fn gen_jobs(
@@ -130,6 +167,22 @@ pub fn gen_jobs(
     opts: &GenOpts,
     peer: Option<&PeerJobGeneration>,
 ) -> std::io::Result<Vec<GenOutcome>> {
+    let invalid = |message: String| Error::new(ErrorKind::InvalidInput, message);
+    if Job::validated_endpoint(Side::Source, &source_root.to_string_lossy())
+        .map_err(invalid)?
+        .is_some()
+    {
+        return Err(invalid(
+            "territory discovery requires a local or mounted source".into(),
+        ));
+    }
+    let target_root = target_root.to_string_lossy();
+    let endpoint = Job::validated_endpoint(Side::Target, &target_root).map_err(invalid)?;
+    if peer.is_some() && endpoint.is_some() {
+        return Err(invalid(
+            "a peer pull mount must be a local or mounted directory".into(),
+        ));
+    }
     let terrs = find_territories(source_root);
     std::fs::create_dir_all(&opts.dest)?;
     std::fs::create_dir_all(&opts.archives)?;
@@ -138,17 +191,16 @@ pub fn gen_jobs(
     for rel in terrs {
         let name = format!("cs-{}", slug(&rel));
         let native = crate::foundation::path::to_native(&rel);
-        // target_root may be UNC or posix — join each side with its own separator
-        let mount = if target_root.to_string_lossy().contains('/')
-            && !target_root.to_string_lossy().contains('\\')
+        if rel.chars().any(char::is_control)
+            || ((peer.is_some() || endpoint.is_some()) && rel.contains('|'))
         {
-            format!(
-                "{}/{}",
-                target_root.to_string_lossy().trim_end_matches('/'),
-                rel
-            )
-        } else {
-            target_root.join(&native).to_string_lossy().into_owned()
+            return Err(invalid(
+                "territory name cannot be represented in the job".into(),
+            ));
+        }
+        let mount = match &endpoint {
+            Some(endpoint) => endpoint_child(&target_root, endpoint, &rel),
+            None => local_child(&target_root, &rel),
         };
         // With a peer, the mount is no longer the target — it is the path the *pull* direction
         // writes through, and it rides on the phrase where the rest of the link already lives.
@@ -188,6 +240,7 @@ pub fn gen_jobs(
             versioning: false,
             ..Default::default()
         };
+        job.validate().map_err(invalid)?;
         let toml_text = toml::to_string_pretty(&job).map_err(|e| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -256,6 +309,48 @@ mod tests {
         std::fs::create_dir_all(src.join("proj")).unwrap();
         std::fs::write(src.join("proj").join(MARKER), "").unwrap();
         src
+    }
+
+    #[test]
+    fn remote_territories_extend_the_directory_before_options() {
+        let root = tmp("remote-path");
+        let src = territory_tree(&root);
+        let options = opts(&root, &[], false);
+        let target = Path::new("ssh://cloud/data|timeout=45|key=~/.ssh/id_ed25519");
+        let generated = gen_jobs(&src, target, &options, None).unwrap();
+        let (_, job) = crate::job::load(&generated[0].path.to_string_lossy()).unwrap();
+        assert_eq!(
+            job.targets,
+            ["ssh://cloud/data/proj|timeout=45|key=~/.ssh/id_ed25519"]
+        );
+        let peer = "peer://cloud/data|mount=/mnt/backup|exe=~/syncdash";
+        let endpoint = Job::validated_endpoint(Side::Target, peer)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            endpoint_child(peer, &endpoint, "nested/project"),
+            "peer://cloud/data/nested/project|mount=/mnt/backup/nested/project|exe=~/syncdash"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn invalid_endpoint_never_seeds_a_job() {
+        let root = tmp("bad-endpoint");
+        let src = territory_tree(&root);
+        let options = opts(&root, &[], false);
+        let target = Path::new("ssh://alice:private@cloud/data");
+        let error = gen_jobs(&src, target, &options, None).err().unwrap();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(!error.to_string().contains("private"));
+        let peer = PeerJobGeneration {
+            host: "alice:private@cloud".into(),
+            root_base: "/data".into(),
+            exe: None,
+        };
+        assert!(gen_jobs(&src, Path::new("/mnt/backup"), &options, Some(&peer)).is_err());
+        assert!(!options.dest.join("cs-proj.toml").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The seed is written out as ordinary exclude lines, not implied by a flag: everything the

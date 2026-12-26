@@ -1,12 +1,13 @@
 //! The sync-mode archive: the record of what the two sides last agreed on.
 //!
-//! Refreshed after a successful apply, and never over paths that ended in conflict — an archive
-//! that claims agreement where there was none turns the next run's conflict into a silent
-//! overwrite.
+//! Refresh records only agreement observed on both roots. Deferred work and edit-versus-delete
+//! conflicts retain the previous common generation for the same pair of roots.
 //!
 //! Reading is separate from replacement because the read path is used by Compare and by the CLI's
 //! snapshot commands, which must never take the write lock.
 
+mod agreement;
+mod binding;
 mod paths;
 mod publish;
 mod refresh;
@@ -15,7 +16,9 @@ mod target;
 #[cfg(test)]
 mod tests;
 
-pub use refresh::refresh_archive_with;
+pub use binding::matches_snapshots;
+pub(super) use binding::{check as check_binding, job_binding};
+pub(crate) use refresh::refresh_archive_with;
 
 use self::target::ArchiveTarget;
 

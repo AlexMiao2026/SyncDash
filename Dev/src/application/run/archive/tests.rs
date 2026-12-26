@@ -1,8 +1,4 @@
-//! The sync-mode archive: the record of what the two sides last agreed on.
-//!
-//! Refreshed after a successful apply, and never over paths that ended in conflict — an archive
-//! that claims agreement where there was none turns the next run's conflict into a silent
-//! overwrite.
+//! Archive publication, migration and retention of the last common version across partial Apply.
 
 use super::publish::*;
 use super::target::ArchiveTarget;
@@ -15,6 +11,8 @@ use crate::model::event::ProgressEvent;
 use crate::obs::progress::{RunCtl, RunCtx};
 use std::io::{self};
 use std::sync::{Arc, Mutex};
+
+mod refresh_cases;
 
 fn legacy_archive_bytes() -> Vec<u8> {
     let digest = Blake3Digest::hash_bytes(b"legacy payload");
@@ -255,7 +253,13 @@ fn archive_write_failure_is_reported_to_the_run() {
         &plan,
         &source,
         &crate::run::scan_opts(&job),
-        &ctx
+        &ctx,
+        |options| crate::pipeline::scan::scan_root(
+            &target,
+            options,
+            &ctx,
+            crate::model::event::Phase::Refresh
+        ),
     ));
     assert!(events
         .lock()
@@ -289,7 +293,13 @@ fn cancelled_refresh_is_not_reported_as_an_archive_error() {
         &plan,
         &source,
         &crate::run::scan_opts(&job),
-        &ctx
+        &ctx,
+        |options| crate::pipeline::scan::scan_root(
+            &target,
+            options,
+            &ctx,
+            crate::model::event::Phase::Refresh
+        ),
     ));
     let events = events.lock().unwrap();
     assert!(!events
@@ -344,7 +354,13 @@ fn cancellation_at_the_archive_boundary_reaches_the_run_outcome() {
         &plan,
         &source,
         &crate::run::scan_opts(&job),
-        &ctx
+        &ctx,
+        |options| crate::pipeline::scan::scan_root(
+            &target,
+            options,
+            &ctx,
+            crate::model::event::Phase::Refresh
+        ),
     ));
     assert!(
         archive.is_file(),

@@ -1,4 +1,4 @@
-//! One ssh session, shared by everything that rides ssh.
+//! In-process SSH authentication for sftp:// and peer:// roots.
 //!
 //! This module connects, verifies the host key against `~/.ssh/known_hosts`, and performs
 //! authentication. SFTP requests a subsystem; the peer lane executes commands.
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use russh::keys::{known_hosts, load_secret_key, HashAlg, PrivateKeyWithHashAlg};
+use russh::keys::{decode_secret_key, known_hosts, HashAlg, PrivateKey, PrivateKeyWithHashAlg};
 
 use crate::fs::vfs::error::{VfsError, VfsErrorKind, VfsResult};
 use crate::fs::vfs::Credentials;
@@ -69,13 +69,13 @@ pub fn map_connect_err(e: HostCheckError, host: &str, display: &str) -> VfsError
         HostCheckError::Changed { fingerprint } => VfsError::new(
             VfsErrorKind::Auth,
             format!(
-                "!!! the host key for {host} DOES NOT MATCH ~/.ssh/known_hosts (now {fingerprint}) — possible man-in-the-middle; refusing. If the server was really reinstalled, remove the old line with ssh-keygen -R {host}"
+                "host key for {host} does not match known_hosts (now {fingerprint}). Verify the new fingerprint independently before changing the trusted key"
             ),
         ),
         HostCheckError::Unknown { fingerprint } => VfsError::new(
             VfsErrorKind::Auth,
             format!(
-                "{host} is not in ~/.ssh/known_hosts (its key is {fingerprint}) — connect once with `ssh {host}` to record it, then retry '{display}'"
+                "{host} is not in ~/.ssh/known_hosts (its key is {fingerprint}) — verify the fingerprint independently and record the trusted key for the configured port, then retry '{display}'"
             ),
         ),
         HostCheckError::Ssh(e) => {
@@ -111,13 +111,17 @@ pub async fn connect(
     timeout: Duration,
     display: &str,
 ) -> VfsResult<Session> {
-    let config = Arc::new(russh::client::Config::default());
+    let config = Arc::new(russh::client::Config {
+        keepalive_interval: Some(Duration::from_secs(15)),
+        keepalive_max: 3,
+        ..Default::default()
+    });
     let handler = HostCheck {
         host: host.to_string(),
         port,
     };
 
-    let mut session = match tokio::time::timeout(
+    let session = match tokio::time::timeout(
         timeout,
         russh::client::connect(config, (host, port), handler),
     )
@@ -133,6 +137,50 @@ pub async fn connect(
         }
     };
 
+    tokio::time::timeout(timeout, authenticate(session, user, host, creds))
+        .await
+        .map_err(|_| {
+            VfsError::new(
+                VfsErrorKind::Transient,
+                format!("SSH authentication to {host}:{port} timed out after {timeout:?}"),
+            )
+        })?
+}
+
+fn read_identity(path: &std::path::Path, passphrase: Option<&str>) -> Result<PrivateKey, String> {
+    use std::io::Read;
+    const MAX_KEY_BYTES: u64 = 1024 * 1024;
+    // A FIFO can stall authentication indefinitely. Bound the read itself too, since
+    // the regular file may change after the metadata check.
+    let meta = path.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > MAX_KEY_BYTES {
+        return Err("expected a regular SSH identity file of at most 1 MiB".into());
+    }
+    let mut contents = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_KEY_BYTES + 1).read_to_string(&mut contents))
+        .map_err(|e| e.to_string())?;
+    if contents.len() as u64 > MAX_KEY_BYTES {
+        return Err("SSH identity exceeds 1 MiB".into());
+    }
+    decode_secret_key(&contents, passphrase).map_err(|e| {
+        let head = contents.lines().next().unwrap_or_default();
+        if head.contains("PuTTY") {
+            "export this PuTTY .ppk as an OpenSSH-format key with puttygen".into()
+        } else if head.starts_with("ssh-") || head.starts_with("ecdsa-") {
+            "this is a public key. Select the private key instead".into()
+        } else {
+            e.to_string()
+        }
+    })
+}
+
+async fn authenticate(
+    mut session: russh::client::Handle<HostCheck>,
+    user: &str,
+    host: &str,
+    creds: &Credentials,
+) -> VfsResult<Session> {
     let mut tried: Vec<String> = Vec::new();
     let mut authed = false;
 
@@ -150,7 +198,7 @@ pub async fn connect(
         }
     }
     for (path, explicit) in key_candidates {
-        match load_secret_key(&path, creds.passphrase.as_deref()) {
+        match read_identity(&path, creds.passphrase.as_deref()) {
             Ok(key) => {
                 let hash = session
                     .best_supported_rsa_hash()
@@ -170,18 +218,7 @@ pub async fn connect(
                 }
             }
             Err(e) => {
-                let head = std::fs::read_to_string(&path)
-                    .ok()
-                    .and_then(|s| s.lines().next().map(|l| l.to_string()))
-                    .unwrap_or_default();
-                let hint = if head.contains("PuTTY") {
-                    " — this is a PuTTY .ppk; export an OpenSSH-format key with puttygen"
-                } else if head.starts_with("ssh-") || head.starts_with("ecdsa-") {
-                    " — this is a PUBLIC key; point at the private one"
-                } else {
-                    ""
-                };
-                let line = format!("key {} unreadable: {e}{hint}", path.display());
+                let line = format!("key {} unreadable: {e}", path.display());
                 // A key the user named explicitly failing is a configuration error, not a rung to
                 // step past — falling through to password auth would obscure what they got wrong.
                 if explicit {

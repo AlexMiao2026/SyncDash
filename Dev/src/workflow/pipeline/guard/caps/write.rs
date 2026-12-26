@@ -52,7 +52,7 @@ pub fn cap_report_write(
                 severity: CapSeverity::Unavailable,
                 requested: "safe concurrent-write exclusion".into(),
                 actual: actual.into(),
-                effect: "the lease is still claimed when apply starts; a backend that cannot claim it exclusively fails the run there, before anything is written".into(),
+                effect: "Apply requires exclusive root locks on both sides. Missing support blocks writes".into(),
             });
         }
 
@@ -139,7 +139,7 @@ pub fn cap_report_write(
                     severity: CapSeverity::Degraded,
                     requested: "fsync before rename".into(),
                     actual: "backend has no fsync".into(),
-                    effect: "renamed files may not be durable across a crash on this side — continuing means accepting the server's own caching".into(),
+                    effect: "the server cannot confirm durable writes. SFTP rejects files requiring fsync before publication".into(),
                 }),
                 Support::Unknown => r.items.push(CapItem {
                     feature: "fsync=true".into(),

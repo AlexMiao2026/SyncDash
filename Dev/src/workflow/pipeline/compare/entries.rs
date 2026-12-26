@@ -3,15 +3,32 @@
 use crate::model::plan::{Action, Op, Side};
 use crate::model::table::{ObservedEntry, ObservedFile, ObservedSymlink};
 
-pub(super) fn push_copy(operations: &mut Vec<Op>, side: Side, entry: &ObservedEntry, reason: &str) {
+/// Copy and Delete each have one observed file. Preserve its digest for Apply to recheck,
+/// and keep a failed content read distinct from a deliberately metadata-only comparison.
+pub(super) fn push_unpaired_file(
+    operations: &mut Vec<Op>,
+    action: Action,
+    side: Side,
+    entry: &ObservedEntry,
+    reason: &str,
+) {
     let file = observed_file(entry);
+    let mtime_ms = (action == Action::Copy).then_some(file.mtime_ms);
+    let (action, reason) = if file.identity.is_unreadable() {
+        (
+            Action::Conflict,
+            "evidence-unavailable (content unreadable on one side)",
+        )
+    } else {
+        (action, reason)
+    };
     operations.push(Op {
         side,
-        action: Action::Copy,
+        action,
         path: file.path.as_str().to_owned(),
         from: None,
         size: Some(file.size),
-        mtime_ms: Some(file.mtime_ms),
+        mtime_ms,
         hash: file.identity.plan_hash(),
         link: None,
         mode: None,

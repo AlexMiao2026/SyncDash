@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import type { Dispatch, MutableRefObject } from 'react';
+import { firstLocalPath } from '#core/domain/paths/pathSuggestions.ts';
 import * as dialogs from '#core/infrastructure/tauri/dialogs.ts';
 import type {
   RootEditorAction,
@@ -49,7 +50,7 @@ export function useRootDraftActions({
     try {
       const selectedPath = await dialogs.pickDirectory({
         title: `Select the ${field} directory`,
-        defaultPath: workspace.draft[field].trim() || workspace.committed[field],
+        defaultPath: firstLocalPath(workspace.draft[field].trim() || workspace.committed[field]),
       });
       if (!selectedPath) return;
       const currentWorkspace = liveRootEditorRef.current;

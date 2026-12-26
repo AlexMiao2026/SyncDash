@@ -68,6 +68,9 @@ pub enum Cmd {
     /// Scan a directory and produce a snapshot table (JSONL, stdout by default — friendly to ssh pipes)
     Scan {
         root: PathBuf,
+        /// Require a valid .syncdash-root marker on the scanned directory
+        #[arg(long)]
+        require_marker: bool,
         #[arg(long)]
         out: Option<PathBuf>,
         /// Skip content hashing (fast, but comparison degrades to size+mtime and move detection becomes impossible)
@@ -157,7 +160,12 @@ pub enum Cmd {
         force: bool,
     },
     /// Receive a peer package from stdin and write it to path.
-    Recv { path: PathBuf },
+    Recv {
+        path: PathBuf,
+        /// Reject interrupted or overlong transfers before publishing the package
+        #[arg(long)]
+        expected_bytes: Option<u64>,
+    },
     /// Emit the FastCDC chunk table for the given files (used for delta transfer; one JSON line per file)
     Chunks {
         #[arg(long)]
@@ -181,6 +189,9 @@ pub enum Cmd {
         /// Override the target root in the plan header
         #[arg(long)]
         target_root: Option<PathBuf>,
+        /// Require a valid .syncdash-root marker on the explicit target root
+        #[arg(long, requires = "target_root")]
+        require_marker: bool,
         #[arg(long)]
         apply: bool,
         /// Delete the package file on success (the peer pipeline's shell-independent cleanup step)
@@ -245,7 +256,7 @@ pub enum Cmd {
     },
     /// Connect to a root and print its full capability sheet (what preflight will reason from)
     Caps {
-        /// A root phrase: a local path, smb://…, sftp://…, ftp://…, ftps://… (not peer://, which this process never opens)
+        /// A root phrase: a local path, ssh://…, smb://…, sftp://…, ftp://…, ftps://… (not peer://, which this process never opens)
         phrase: String,
     },
     /// Execute a plan. dry-run by default; only --apply touches anything
@@ -290,7 +301,7 @@ pub enum CredCmd {
     Rm { phrase: String },
     /// List stored credential accounts (names only — secrets stay in the OS store)
     Ls,
-    /// Connect once and report what happened, step by step
+    /// Connect and check that a root directory exists, including ssh://alias/path
     Test { phrase: String },
 }
 

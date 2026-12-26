@@ -217,3 +217,35 @@ fn synthetic_file_record(name: &[u8]) -> Vec<u8> {
     record[0..4].copy_from_slice(&length.to_ne_bytes());
     record
 }
+
+#[test]
+fn repeated_walks_of_one_retained_root_start_at_the_beginning() {
+    let path = test_root(&crate::fs::vfs::random_name_token().unwrap());
+    std::fs::create_dir(&path).unwrap();
+    let root = LocalRoot::open(path.clone()).unwrap();
+    let scan = || {
+        let mut entries = Vec::new();
+        walk(
+            &root,
+            &PathFilter::build(&[], &[]),
+            || Ok(()),
+            |entry| {
+                entries.push(entry.relative.as_str().to_owned());
+            },
+        )
+        .unwrap();
+        entries.sort();
+        entries
+    };
+    std::fs::write(path.join("first"), b"first").unwrap();
+    let first = scan();
+    std::fs::write(path.join("second"), b"second").unwrap();
+    let second = scan();
+    let third = scan();
+    std::fs::remove_file(path.join("first")).unwrap();
+    std::fs::remove_file(path.join("second")).unwrap();
+    std::fs::remove_dir(path).unwrap();
+    assert_eq!(first, ["first"]);
+    assert_eq!(second, ["first", "second"]);
+    assert_eq!(third, second);
+}

@@ -144,6 +144,8 @@ pub fn evidence_label(opt: &scan::ScanOptions) -> &'static str {
 fn load_comparison_archive(
     job: &Job,
     options: &scan::ScanOptions,
+    source: &crate::model::table::TableHeader,
+    target: &crate::model::table::TableHeader,
     ctx: &crate::obs::progress::RunCtx,
 ) -> std::io::Result<Option<TableArtifact>> {
     if job.mode != "sync" {
@@ -155,6 +157,14 @@ fn load_comparison_archive(
     let Some(archive) = archive::load_archive(path)? else {
         return Ok(None);
     };
+    if !archive::check_binding(&archive.header, &archive::job_binding(job, source, target)?)? {
+        ctx.log(
+            crate::model::event::LogLevel::Warn,
+            "compare",
+            "archive has no root-pair identity. Using safe mode without deletion attribution. A successful Apply will back up the old archive and record this pair.",
+        );
+        return Ok(None);
+    }
 
     let expected = evidence_label(options);
     let actual = archive.header.evidence.as_str();

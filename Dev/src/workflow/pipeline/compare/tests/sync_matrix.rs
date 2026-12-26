@@ -6,7 +6,7 @@
 use super::super::*;
 use super::fixtures::*;
 use crate::model::plan::{Action, Op, Plan, Side};
-use crate::model::table::{ObservedEntry, TableArtifact};
+use crate::model::table::{FileIdentityObservation, ObservedEntry, TableArtifact, TableEvidence};
 
 fn plan_sync(s: Vec<ObservedEntry>, t: Vec<ObservedEntry>, a: Option<Vec<ObservedEntry>>) -> Plan {
     let s = snap("windows", s);
@@ -96,6 +96,70 @@ fn matrix_delete_vs_edit_conflict() {
     // target deleted it but source changed it → delete-vs-edit conflict; never delete silently
     let p = plan_sync(vec![file("a", "h2")], vec![], Some(vec![file("a", "h1")]));
     assert_eq!(one(&p).action, Action::Conflict);
+}
+
+fn sampled_snapshot(label: &str, modified: i64) -> TableArtifact {
+    let mut entry = file_with_metadata("large", label, 8 * 1024 * 1024, modified);
+    entry.as_file_mut().unwrap().identity = FileIdentityObservation::SampledBlake3 {
+        digest: digest(label),
+    };
+    let mut table = snap("macos", vec![entry]);
+    table.header.evidence = TableEvidence::Sampled;
+    table
+}
+
+#[test]
+fn sampled_archive_needs_timestamp_agreement_in_the_effective_window() {
+    let deleted = snap("windows", vec![]);
+    let archive = sampled_snapshot("sample", 120_000);
+    let opts = CompareOptions {
+        mtime_window_ms: 60_000,
+        ..Default::default()
+    };
+    for (modified, expected) in [
+        (59_999, Action::Conflict),
+        (60_000, Action::Delete),
+        (180_000, Action::Delete),
+        (180_001, Action::Conflict),
+    ] {
+        let survivor = sampled_snapshot("sample", modified);
+        let plan = compare(&deleted, &survivor, "sync", Some(&archive), false, &opts);
+        assert_eq!(one(&plan).action, expected);
+    }
+}
+
+#[test]
+fn a_sample_from_an_older_generation_cannot_authorize_an_overwrite() {
+    let mut archive = sampled_snapshot("current", 10_000);
+    let old = sampled_snapshot("old", 10_000);
+    archive.entries[0]
+        .as_file_mut()
+        .unwrap()
+        .previous_identities
+        .push(old.entries[0].as_file().unwrap().identity.clone());
+    for (label, modified) in [("changed", 15_000), ("current", 10_000)] {
+        let other = sampled_snapshot(label, modified);
+        let plan = compare(
+            &other,
+            &old,
+            "sync",
+            Some(&archive),
+            false,
+            &CompareOptions::default(),
+        );
+        assert_eq!(one(&plan).action, Action::Conflict);
+    }
+}
+
+#[test]
+fn a_full_hash_still_supports_move_replay_after_a_clock_correction() {
+    let plan = plan_sync(
+        vec![file_at("new", "content", 90_000)],
+        vec![file_at("old", "content", 60_000)],
+        Some(vec![file_at("old", "content", 10_000)]),
+    );
+    assert_eq!(one(&plan).action, Action::Move);
+    assert_eq!(one(&plan).side, Side::Target);
 }
 
 #[test]

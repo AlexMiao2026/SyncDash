@@ -1,15 +1,16 @@
 //! What the job editor needs while a job is being edited: whether the roots it is being edited
 //! against actually look usable.
 //!
-//! This is desktop policy, not delivery: it probes the filesystem, classifies each endpoint, and
-//! decides which combinations are worth warning about — including the nested- and identical-root
-//! cases that would otherwise only surface once Compare had already run.
+//! The editor uses the same root rules as job saves. Probe local directories and markers here.
+//! Defer network connections until Compare so typing a draft cannot trigger a login.
 //!
 //! The one promise it must never make is that a missing target will be created. A mistyped path
 //! that reads as "will be made for you" is how a mirror ends up writing a full tree into the wrong
 //! place.
 
 use crate::contracts::paths::{EndpointReadiness, PathInfo, PathVerdict};
+use syncdash::job::Job;
+use syncdash::model::plan::Side;
 
 pub(crate) fn inspect_paths(source: String, target: String) -> PathVerdict {
     fn local_info(raw: &str) -> (PathInfo, Option<String>) {
@@ -70,14 +71,14 @@ pub(crate) fn inspect_paths(source: String, target: String) -> PathVerdict {
         }
     }
 
-    fn info(label: &str, raw: &str) -> (PathInfo, Option<String>, Option<String>) {
-        use syncdash::fs::vfs::spec::{parse, RootSpec};
+    fn info(side: Side, raw: &str) -> (PathInfo, Option<String>, Option<String>) {
+        let label = side.as_str();
         let raw = raw.trim();
         if raw.is_empty() {
             return (PathInfo::default(), None, None);
         }
-        match parse(raw) {
-            RootSpec::Local(_) => {
+        match Job::validated_endpoint(side, raw) {
+            Ok(None) => {
                 let (info, warning) = local_info(raw);
                 let warning = match info.readiness {
                     EndpointReadiness::Missing => Some(format!(
@@ -90,17 +91,17 @@ pub(crate) fn inspect_paths(source: String, target: String) -> PathVerdict {
                 };
                 (info, warning, None)
             }
-            RootSpec::Endpoint(endpoint) if endpoint.host.trim().is_empty() => (
+            Err(reason) => (
                 PathInfo {
                     readiness: EndpointReadiness::Invalid,
                     exists: None,
                     is_dir: None,
                     has_marker: None,
                 },
-                Some(format!("{label}: {}:// root has no host", endpoint.scheme)),
+                Some(reason),
                 None,
             ),
-            RootSpec::Endpoint(endpoint) => (
+            Ok(Some(endpoint)) => (
                 PathInfo {
                     readiness: EndpointReadiness::Deferred,
                     exists: None,
@@ -109,27 +110,15 @@ pub(crate) fn inspect_paths(source: String, target: String) -> PathVerdict {
                 },
                 None,
                 Some(format!(
-                    "{label}: {}:// readiness is not probed in the editor; Compare connects with the configured credentials and validates it",
+                    "{label}: {}:// is not probed while editing. Compare checks the connection and directory.",
                     endpoint.scheme
                 )),
-            ),
-            RootSpec::UnknownScheme { scheme, .. } => (
-                PathInfo {
-                    readiness: EndpointReadiness::Invalid,
-                    exists: None,
-                    is_dir: None,
-                    has_marker: None,
-                },
-                Some(format!(
-                    "{label}: unknown scheme '{scheme}://' — this will be refused, never treated as a local path"
-                )),
-                None,
             ),
         }
     }
 
-    let (source_info, source_warning, source_note) = info("source", &source);
-    let (target_info, target_warning, target_note) = info("target", &target);
+    let (source_info, source_warning, source_note) = info(Side::Source, &source);
+    let (target_info, target_warning, target_note) = info(Side::Target, &target);
     let mut v = PathVerdict {
         source: source_info,
         target: target_info,
@@ -177,6 +166,42 @@ mod tests {
         assert_eq!(verdict.source.has_marker, None);
         assert_eq!(verdict.notes.len(), 2);
         assert!(verdict.notes.iter().all(|note| note.contains("not probed")));
+    }
+
+    #[test]
+    fn ssh_drafts_validate_offline_before_deferring_connection() {
+        let verdict = inspect_paths(
+            "ssh://backup/data".into(),
+            "ssh://alice@cloud:2222/archives".into(),
+        );
+        assert_eq!(verdict.source.readiness, EndpointReadiness::Deferred);
+        assert_eq!(verdict.target.readiness, EndpointReadiness::Deferred);
+        assert_eq!(verdict.notes.len(), 2);
+        assert!(verdict.warnings.is_empty());
+
+        for target in [
+            "ssh://alice:private@cloud/archive",
+            "ssh://cloud:70000/archive",
+            "ssh://cloud/archive/../work",
+            "ssh://cloud",
+            "sftp://cloud/archive",
+        ] {
+            let verdict = inspect_paths(String::new(), target.into());
+            assert_eq!(verdict.target.readiness, EndpointReadiness::Invalid);
+            assert_eq!(verdict.target.exists, None);
+            assert!(verdict.notes.is_empty());
+            assert_eq!(verdict.warnings.len(), 1);
+            assert!(!verdict.warnings[0].contains("private"));
+        }
+    }
+
+    #[test]
+    fn peer_draft_diagnostics_use_job_policy() {
+        let verdict = inspect_paths("peer://cloud/archive".into(), String::new());
+        assert_eq!(verdict.source.readiness, EndpointReadiness::Invalid);
+        assert!(verdict.warnings[0].contains("only be the target"));
+        let verdict = inspect_paths("ssh://cloud/data".into(), "peer://other/data".into());
+        assert!(verdict.warnings[0].contains("local or mounted source"));
     }
 
     #[test]

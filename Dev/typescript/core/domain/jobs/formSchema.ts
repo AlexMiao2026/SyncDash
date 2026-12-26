@@ -31,13 +31,16 @@ export interface FormFieldSpec {
 export const JOB_FORM_FIELDS: FormFieldSpec[] = [
   { key: '__name', label: 'Job name', kind: 'text', group: 'Basics', desc: 'Also the name of the TOML file on disk.' },
   { key: 'mode', label: 'Mode', kind: 'select', opts: ['mirror', 'sync', 'enrich'], desc: 'mirror = source wins · sync = two-way · enrich = add only, never delete' },
-  { key: 'source', label: 'Source root', kind: 'dir' },
+  {
+    key: 'source', label: 'Source root', kind: 'dir',
+    help: 'Choose a local folder or type an SSH path such as ssh://studio/srv/Audio. SyncDash uses OpenSSH and requires SFTP on the server. Keep passwords out of the path.',
+  },
   {
     key: 'targets', label: 'Target roots', kind: 'lines',
     desc: 'One root per line. At least one is required.',
-    help: '1:N — one source mirrored or enriched into several targets in turn, each with its own plan and its own logs. Not supported in sync mode; use paired jobs there.',
+    help: 'For SSH, enter an OpenSSH alias like ssh://studio/srv/Audio or a server address like ssh://user@host:2222/srv/Audio. Mirror and enrich handle separate targets in turn. Use one target per sync job.',
   },
-  { key: 'archive', label: 'Archive file', kind: 'file', desc: 'Sync mode only. Empty = none.', help: 'Suggested location: the archive/ directory beside your jobs/ one, as <name>.jsonl. syncdash gen-jobs fills this in for you.' },
+  { key: 'archive', label: 'Archive file', kind: 'file', desc: 'Sync mode only. Choose a local file or leave blank.', help: 'Keep the archive on a local or mounted drive even when syncing over SSH. Use a separate .jsonl file per job. syncdash gen-jobs fills this in for you.' },
   {
     key: 'rigor', label: 'Rigor', kind: 'select', opts: ['quick', 'fast', 'balanced', 'standard', 'paranoid', 'custom'],
     desc: 'A preset for the four knobs below. Changing one by hand switches this to custom.',

@@ -20,12 +20,23 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
             let t = table::TableArtifact::load_snapshot(&target)?;
             let a = match &archive {
                 Some(path) => {
-                    Some(syncdash::run::archive::load_archive(path)?.ok_or_else(|| {
+                    let archive = syncdash::run::archive::load_archive(path)?.ok_or_else(|| {
                         std::io::Error::new(
                             std::io::ErrorKind::NotFound,
                             format!("archive does not exist: {}", path.display()),
                         )
-                    })?)
+                    })?;
+                    if syncdash::run::archive::matches_snapshots(
+                        &archive.header,
+                        &s.header,
+                        &t.header,
+                        case_sensitive,
+                    )? {
+                        Some(archive)
+                    } else {
+                        eprintln!("warning: the archive does not establish agreement for these snapshots and evidence tier. Comparing without deletion attribution.");
+                        None
+                    }
                 }
                 None => None,
             };

@@ -49,7 +49,9 @@ jobs.forEach(([name, mode], index) => {
     identical = false;
     unchecked.clear(); folded.clear(); clearScope();
   };
-  row.lastChild.onclick = () => demo('Edit ' + name);
+  row.lastChild.onclick = () => demo('Edit ' + name, jobs[index][3].startsWith('ssh://')
+    ? 'Use an OpenSSH alias like ssh://studio/srv/Audio or enter ssh://user@host:2222/srv/Audio. Keep passwords out of the path.'
+    : undefined);
   find('.joblist').append(row);
 });
 for (const [type,label] of Object.entries(labels)) {
@@ -78,6 +80,8 @@ function render() {
   find('.tb-job').textContent = name;
   find('#source').value = source;
   find('#target').value = target;
+  find('.pwarn').hidden = !target.startsWith('ssh://');
+  find('.pwarn .vnote span').textContent = workspaceSample.sshTargetNote;
   const picker = find('.target-sel');
   picker.hidden = targets.length < 2;
   picker.replaceChildren(...targets.map((root, index) => new Option(`Target ${index + 1}/${targets.length} · ${root}`, index)));

@@ -1,23 +1,10 @@
-//! The SFTP backend — pure-Rust russh + russh-sftp behind the sync `Vfs` trait.
+//! SFTP v3 over in-process russh (`sftp://`) or the system OpenSSH client (`ssh://`).
+//! Both routes share the scanner, staging, retention and lease operations. The server must
+//! advertise hardlink@openssh.com for exclusive staged publication during Apply.
 //!
-//! Why russh and not libssh2 bindings: this machine's users hold OpenSSH-format keys
-//! (the only format ssh-keygen has emitted since 7.8), which libssh2's WinCNG backend
-//! cannot read, and building its OpenSSL alternative needs a perl toolchain Windows
-//! boxes don't have. russh reads those keys natively and pulls zero C dependencies
-//! (ring backend). The FFS survey's *protocol*-level lessons still apply — SFTP v3
-//! rename refuses existing targets, setstat-by-path after close, no statvfs — they
-//! were never libssh2-specific.
-//! Root-lock claims require the stronger cross-session guarantee supplied by
-//! `hardlink@openssh.com`; a connected backend that cannot establish that capability remains
-//! readable but is blocked from apply before the first mutation.
-//!
-//! Concurrency model: one SSH session, one SFTP channel, requests multiplexed by the
-//! protocol's own ids (russh-sftp is fully concurrent). The tokio runtime is private
-//! to this backend — two worker threads, entered only through `block_on` from engine
-//! threads; the trait stays sync and the engine never sees an async type.
-//!
-//! The handshake is not here: connect, host-key check and the auth chain live in `fs::ssh`,
-//! shared with the peer lane, which reaches the same hosts with the same keys.
+//! Each root shares one live, multiplexed channel. The reconnect coordinator replaces
+//! a failed channel once for all callers. Apply alone can opt into resuming a staged
+//! write. The private two-thread Tokio runtime stays behind the synchronous VFS.
 
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -26,33 +13,37 @@ use super::error::{VfsError, VfsErrorKind, VfsResult};
 use super::spec::EndpointSpec;
 use super::VfsEntryKind;
 use super::{
-    CaseSense, Credentials, ReadStream, Support, VDirEntry, VMeta, Vfs, VfsCaps, WriteHint,
-    WriteStaged,
+    CaseSense, ReadStream, Support, VDirEntry, VMeta, Vfs, VfsCaps, WriteHint, WriteStaged,
 };
-use crate::foundation::names::TEMP_PREFIX;
 
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{FileAttributes, StatusCode};
 
-use crate::fs::ssh::HostCheck;
-
+mod connection;
+mod handshake;
+mod openssh;
+mod resume;
 mod staged;
 
-use staged::{SftpRead, SftpStaged};
+use connection::{Connection, Connector};
+use resume::SftpRead;
+use staged::SftpStaged;
 
 pub struct SftpBackend {
-    spec: EndpointSpec,
-    rt: tokio::runtime::Runtime,
+    connector: Connector,
+    conn: OnceLock<Arc<Connection>>,
+    abandoned: Arc<Mutex<Vec<String>>>,
+    rt: Arc<tokio::runtime::Runtime>,
     timeout: Duration,
-    conn: OnceLock<Conn>,
     connect_gate: Mutex<()>,
-    server_line: Mutex<Option<String>>,
-    exclusive_staged_file_publish: Mutex<Support>,
 }
 
 struct Conn {
-    /// Kept alive for the session's sake; the sftp channel is what we talk to.
-    _session: russh::client::Handle<HostCheck>,
+    /// Own the SSH handle or private client process until all operations on this root finish.
+    _transport: Box<dyn Send + Sync>,
+    extensions: handshake::Extensions,
+    server_line: String,
+    resolved_host: Option<String>,
     sftp: Arc<SftpSession>,
     /// Absolute server-side root ('/'-separated, no trailing '/').
     root_abs: String,
@@ -63,23 +54,26 @@ impl SftpBackend {
         let timeout = spec.timeout();
         let rt = super::backend_runtime("syncdash-sftp");
         SftpBackend {
-            spec,
-            rt,
+            connector: Connector {
+                spec,
+                #[cfg(all(test, target_os = "macos"))]
+                config: None,
+            },
+            rt: Arc::new(rt),
             timeout,
             conn: OnceLock::new(),
+            abandoned: Arc::default(),
             connect_gate: Mutex::new(()),
-            server_line: Mutex::new(None),
-            exclusive_staged_file_publish: Mutex::new(Support::Unknown),
         }
     }
 
-    fn conn(&self) -> VfsResult<&Conn> {
+    fn conn(&self) -> VfsResult<&Arc<Connection>> {
         self.conn.get().ok_or_else(|| {
             VfsError::new(
                 VfsErrorKind::Transient,
                 format!(
                     "'{}' is not connected — connect() must run first",
-                    self.spec.display()
+                    self.connector.spec.display()
                 ),
             )
         })
@@ -90,7 +84,7 @@ impl SftpBackend {
         if rel.is_empty() {
             root.clone()
         } else {
-            format!("{root}/{rel}")
+            format!("{}/{rel}", root.trim_end_matches('/'))
         }
     }
 
@@ -104,9 +98,16 @@ impl SftpBackend {
             self.rt.handle(),
             self.timeout,
             what,
-            Some(&self.spec.display()),
+            Some(&self.connector.spec.display()),
             async move { fut.await.map_err(|e| map_sftp_err(what, e)) },
         )
+    }
+
+    fn checked_lookup<T>(&self, rel: &str, result: VfsResult<T>) -> VfsResult<T> {
+        if !rel.is_empty() && matches!(&result, Err(e) if e.kind == VfsErrorKind::NotFound) {
+            self.confirm_absent(rel)?;
+        }
+        result
     }
 
     /// Absence is confirmed by [`super::absence::confirm_absent`]; this backend supplies only
@@ -114,17 +115,14 @@ impl SftpBackend {
     /// a listing that times out must reach the shared rule as an error, not as an empty directory.
     fn confirm_absent(&self, rel: &str) -> VfsResult<()> {
         super::absence::confirm_absent(rel, |parent| {
-            let sftp = self.conn()?.sftp.clone();
             let p = self.abs(parent);
-            self.block(
-                "read_dir (absence check)",
-                async move { sftp.read_dir(p).await },
-            )
-            .map(|dir| {
-                dir.into_iter()
-                    .map(|entry| entry.file_name().to_owned())
-                    .collect()
-            })
+            self.conn()?
+                .read(|sftp| self.block("read_dir (absence check)", sftp.read_dir(&p)))
+                .map(|dir| {
+                    dir.into_iter()
+                        .map(|entry| entry.file_name().to_owned())
+                        .collect()
+                })
         })
     }
 }
@@ -147,23 +145,46 @@ pub(super) fn attrs_none() -> FileAttributes {
     }
 }
 
-fn meta_of(a: &FileAttributes) -> VMeta {
-    let kind = if a.is_dir() {
-        VfsEntryKind::Directory
-    } else if a.is_symlink() {
-        VfsEntryKind::Symlink
-    } else {
-        VfsEntryKind::File
+fn meta_of(a: &FileAttributes) -> VfsResult<VMeta> {
+    use russh_sftp::protocol::FileType;
+    let kind = match a.file_type() {
+        FileType::Dir => VfsEntryKind::Directory,
+        FileType::Symlink => VfsEntryKind::Symlink,
+        FileType::File => VfsEntryKind::File,
+        FileType::Other => {
+            return Err(VfsError::unsupported(
+                "missing or unsupported SFTP file type",
+            ))
+        }
     };
-    VMeta {
+    let size = match (kind, a.size) {
+        (VfsEntryKind::File, None) => {
+            return Err(VfsError::new(
+                VfsErrorKind::Protocol,
+                "SFTP file has no size",
+            ))
+        }
+        (_, size) => size.unwrap_or_default(),
+    };
+    let seconds = a.mtime.ok_or_else(|| {
+        VfsError::new(
+            VfsErrorKind::Protocol,
+            "SFTP entry has no modification time",
+        )
+    })?;
+    Ok(VMeta {
         kind,
-        size: a.size.unwrap_or(0),
-        // SFTP v3 carries 32-bit whole seconds — precision 1000 ms, declared in caps
-        mtime_ms: a.mtime.map(|s| s as i64 * 1000).unwrap_or(0),
+        size,
+        mtime_ms: i64::from(seconds) * 1000,
         mode: a.permissions.map(|p| p & 0o7777),
         file_id: None,
         link: None,
-    }
+    })
+}
+
+fn seconds(ms: i64) -> VfsResult<u32> {
+    u32::try_from(ms.div_euclid(1000))
+        .map_err(|_| VfsError::unsupported("timestamp outside the SFTP v3 range"))
 }
 
 pub(super) fn map_sftp_err(what: &str, e: russh_sftp::client::error::Error) -> VfsError {
@@ -187,7 +208,20 @@ pub(super) fn map_sftp_err(what: &str, e: russh_sftp::client::error::Error) -> V
             VfsErrorKind::Transient,
             format!("{what}: sftp request timed out"),
         ),
-        other => VfsError::new(VfsErrorKind::Transient, format!("{what}: {other}")),
+        other => {
+            let transport = match &other {
+                E::IO(message) | E::UnexpectedBehavior(message) => {
+                    resume::transport_message(message)
+                }
+                _ => false,
+            };
+            let kind = if transport {
+                VfsErrorKind::Transient
+            } else {
+                VfsErrorKind::Protocol
+            };
+            VfsError::new(kind, format!("{what}: {other}"))
+        }
     }
 }
 
@@ -197,11 +231,15 @@ impl Vfs for SftpBackend {
             protocol: "sftp",
             mtime_precision_ms: 1000, // v3 attributes carry whole seconds
             set_mtime: Support::Yes,  // setstat-by-path (write lane)
-            // fsync@openssh.com is never probed: `seal(true)` asks for it and the server either
-            // honours it or fails that file, which is the only moment the answer matters.
-            fsync: Support::Unknown,
+            fsync: self
+                .conn
+                .get()
+                .map_or(Support::Unknown, |c| c.extensions.fsync),
             rename_overwrite: Support::No, // v3 rename refuses an existing target (relied upon)
-            exclusive_staged_file_publish: *self.exclusive_staged_file_publish.lock().unwrap(),
+            exclusive_staged_file_publish: self
+                .conn
+                .get()
+                .map_or(Support::Unknown, |c| c.extensions.hardlink),
             exclusive_entry_rename: Support::Unknown,
             exclusive_symlink_publish: Support::Unknown,
             durable_namespace: Support::Unknown,
@@ -222,56 +260,54 @@ impl Vfs for SftpBackend {
     }
 
     fn display(&self) -> String {
-        self.spec.display()
+        self.connector.spec.display()
     }
 
     fn identity(&self) -> String {
-        self.spec.identity()
+        let identity = self.connector.spec.identity();
+        match self.resolved_host() {
+            Some(host) => format!("{identity}|{host}"),
+            None => identity,
+        }
+    }
+
+    fn resolved_host(&self) -> Option<&str> {
+        self.conn.get()?.resolved_host.as_deref()
+    }
+
+    fn set_reconnect_guard(&self, guard: Option<super::ReconnectGuard>) {
+        if let Some(conn) = self.conn.get() {
+            conn.set_guard(guard);
+        }
+    }
+
+    fn abandoned_stages(&self) -> Vec<String> {
+        self.abandoned.lock().unwrap().clone()
     }
 
     fn server_info(&self) -> Option<String> {
-        self.server_line.lock().unwrap().clone()
+        self.conn.get().map(|conn| conn.server_line.clone())
     }
 
     fn connect(&self) -> VfsResult<()> {
         let _g = self.connect_gate.lock().unwrap();
-        if self.conn.get().is_some() {
-            return Ok(());
+        if let Some(conn) = self.conn.get() {
+            return conn.session().map(drop);
         }
-        let host = self.spec.host.clone();
-        let port = self.spec.port.unwrap_or(22);
-        let user = self.spec.user.clone().ok_or_else(|| {
-            VfsError::new(
-                VfsErrorKind::Auth,
-                format!(
-                    "'{}' names no user — spell it sftp://user@host/…",
-                    self.spec.display()
-                ),
-            )
-        })?;
-        let creds = super::cred::credentials_for(&self.spec)?;
-        let timeout = self.timeout;
-        let root_spec = self.spec.root.clone();
-        let display = self.spec.display();
-
-        let built = self.rt.block_on(async {
-            connect_and_open(&host, port, &user, &creds, timeout, &root_spec, &display).await
-        })?;
-        *self.server_line.lock().unwrap() = Some(built.3);
-        *self.exclusive_staged_file_publish.lock().unwrap() = built.4;
-        let _ = self.conn.set(Conn {
-            _session: built.0,
-            sftp: Arc::new(built.1),
-            root_abs: built.2,
-        });
+        self.connector
+            .spec
+            .validate()
+            .map_err(VfsError::unsupported)?;
+        let conn = Connection::new(self.connector.clone(), self.rt.clone())?;
+        let _ = self.conn.set(Arc::new(conn));
         Ok(())
     }
 
     fn stat(&self, rel: &str) -> VfsResult<Option<VMeta>> {
-        let sftp = self.conn()?.sftp.clone();
+        let conn = self.conn()?;
         let p = self.abs(rel);
-        match self.block("stat", async move { sftp.symlink_metadata(p).await }) {
-            Ok(a) => Ok(Some(meta_of(&a))),
+        match conn.read(|sftp| self.block("stat", sftp.symlink_metadata(&p))) {
+            Ok(a) => meta_of(&a).map(Some),
             Err(e) if e.kind == VfsErrorKind::NotFound => {
                 if rel.is_empty() {
                     return Ok(None); // the root itself missing needs no parent check
@@ -284,9 +320,12 @@ impl Vfs for SftpBackend {
     }
 
     fn read_dir(&self, rel: &str) -> VfsResult<Vec<VDirEntry>> {
-        let sftp = self.conn()?.sftp.clone();
+        let conn = self.conn()?;
         let p = self.abs(rel);
-        let dir = self.block("read_dir", async move { sftp.read_dir(p).await })?;
+        let dir = self.checked_lookup(
+            rel,
+            conn.read(|sftp| self.block("read_dir", sftp.read_dir(&p))),
+        )?;
         let mut out = Vec::new();
         for e in dir {
             let name = e.file_name();
@@ -301,71 +340,54 @@ impl Vfs for SftpBackend {
             })?;
             out.push(VDirEntry {
                 name,
-                meta: meta_of(&e.metadata()),
+                meta: meta_of(&e.metadata())?,
             });
         }
         Ok(out)
     }
 
     fn open_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>> {
-        let sftp = self.conn()?.sftp.clone();
-        let p = self.abs(rel);
-        let file = self.block("open", async move { sftp.open(p).await })?;
-        Ok(Box::new(SftpRead {
-            rt: self.rt.handle().clone(),
-            timeout: self.timeout,
-            file,
-        }))
+        self.checked_lookup(
+            rel,
+            SftpRead::open(self.conn()?, self.abs(rel), resume::ReadPurpose::Evidence),
+        )
+    }
+
+    fn open_transfer_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>> {
+        self.checked_lookup(
+            rel,
+            SftpRead::open(self.conn()?, self.abs(rel), resume::ReadPurpose::Transfer),
+        )
     }
 
     fn read_range(&self, rel: &str, off: u64, len: u32) -> VfsResult<Vec<u8>> {
         use tokio::io::{AsyncReadExt, AsyncSeekExt};
-        let sftp = self.conn()?.sftp.clone();
+        let conn = self.conn()?;
         let p = self.abs(rel);
-        let timeout = self.timeout;
-        let res = self.rt.block_on(async move {
-            tokio::time::timeout(timeout, async move {
-                let mut f = sftp.open(p).await?;
-                f.seek(std::io::SeekFrom::Start(off))
-                    .await
-                    .map_err(russh_sftp::client::error::Error::from)?;
-                let mut buf = vec![0u8; len as usize];
-                let mut got = 0usize;
-                while got < buf.len() {
-                    let n = f
-                        .read(&mut buf[got..])
-                        .await
-                        .map_err(russh_sftp::client::error::Error::from)?;
-                    if n == 0 {
-                        break; // short only at EOF, per contract
-                    }
-                    got += n;
-                }
-                buf.truncate(got);
-                Ok::<_, russh_sftp::client::error::Error>(buf)
-            })
-            .await
-        });
-        match res {
-            Ok(Ok(v)) => Ok(v),
-            Ok(Err(e)) => Err(map_sftp_err("read_range", e)),
-            Err(_) => Err(VfsError::new(
-                VfsErrorKind::Transient,
-                "read_range timed out",
-            )),
-        }
+        self.checked_lookup(
+            rel,
+            conn.read(|sftp| {
+                self.block("read_range", async {
+                    let mut f = sftp.open(&p).await?;
+                    f.seek(std::io::SeekFrom::Start(off)).await?;
+                    let mut bytes = Vec::with_capacity(len as usize);
+                    f.take(u64::from(len)).read_to_end(&mut bytes).await?;
+                    Ok(bytes)
+                })
+            }),
+        )
     }
 
     fn read_link(&self, rel: &str) -> VfsResult<String> {
-        let sftp = self.conn()?.sftp.clone();
+        let conn = self.conn()?;
         let p = self.abs(rel);
-        self.block("read_link", async move { sftp.read_link(p).await })
+        conn.read(|sftp| self.block("read_link", sftp.read_link(&p)))
     }
 
     // ---- write side ----
 
     fn mkdir_all(&self, rel: &str) -> VfsResult<()> {
-        let sftp = self.conn()?.sftp.clone();
+        let sftp = self.conn()?.session()?;
         let mut prefix = String::new();
         for seg in rel.split('/').filter(|s| !s.is_empty()) {
             if !prefix.is_empty() {
@@ -391,34 +413,46 @@ impl Vfs for SftpBackend {
     fn open_write(&self, rel: &str, hint: &WriteHint) -> VfsResult<Box<dyn WriteStaged>> {
         use russh_sftp::protocol::OpenFlags;
         let conn = self.conn()?;
+        if let Some(ms) = hint.mtime_ms {
+            seconds(ms)?;
+        }
         let tmp_rel = super::staged_temp_rel(rel)?;
         let tmp_abs = self.abs(&tmp_rel);
         let dst_abs = self.abs(rel);
-        let sftp = conn.sftp.clone();
+        let sftp = conn.session()?;
         let s2 = sftp.clone();
         let t2 = tmp_abs.clone();
-        // CREATE|EXCL: the server's own O_EXCL refuses to overwrite (the FFS reliance)
+        // A restrictive requested mode must never be preceded by a world-readable temp.
+        let attrs = FileAttributes {
+            permissions: hint.mode.map(|_| 0o600),
+            ..attrs_none()
+        };
         let file = self.block("open staged", async move {
-            s2.open_with_flags(
+            s2.open_with_flags_and_attributes(
                 t2,
                 OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::EXCLUDE,
+                attrs,
             )
             .await
         })?;
         Ok(Box::new(SftpStaged {
-            rt: self.rt.handle().clone(),
-            timeout: self.timeout,
+            connection: conn.clone(),
             sftp,
+            upload: resume::Upload::default(),
+            verified_session: Arc::default(),
+            tmp_rel,
+            abandoned: self.abandoned.clone(),
             tmp_abs,
             dst_abs,
             file: Some(file),
+            fsync_supported: conn.extensions.fsync.yes(),
             hint: hint.clone(),
             committed: false,
         }))
     }
 
     fn rename(&self, from_rel: &str, to_rel: &str) -> VfsResult<()> {
-        let sftp = self.conn()?.sftp.clone();
+        let sftp = self.conn()?.session()?;
         let (f, t) = (self.abs(from_rel), self.abs(to_rel));
         // v3 semantics: refuses an existing target (declared in caps as rename_overwrite: No, and
         // relied upon). It signals that refusal with the same generic Failure it uses for
@@ -440,13 +474,13 @@ impl Vfs for SftpBackend {
     }
 
     fn remove_file(&self, rel: &str) -> VfsResult<()> {
-        let sftp = self.conn()?.sftp.clone();
+        let sftp = self.conn()?.session()?;
         let p = self.abs(rel);
         self.block("remove_file", async move { sftp.remove_file(p).await })
     }
 
     fn remove_dir(&self, rel: &str) -> VfsResult<()> {
-        let sftp = self.conn()?.sftp.clone();
+        let sftp = self.conn()?.session()?;
         let p = self.abs(rel);
         match self.block("remove_dir", async move { sftp.remove_dir(p).await }) {
             Ok(()) => Ok(()),
@@ -466,9 +500,9 @@ impl Vfs for SftpBackend {
     }
 
     fn set_mtime(&self, rel: &str, mtime_ms: i64) -> VfsResult<()> {
-        let sftp = self.conn()?.sftp.clone();
+        let sftp = self.conn()?.session()?;
         let p = self.abs(rel);
-        let secs = (mtime_ms / 1000) as u32;
+        let secs = seconds(mtime_ms)?;
         // setstat by PATH, after any handle is closed — fsetstat corrupts on some
         // servers (Synology; the FFS finding)
         let attrs = FileAttributes {
@@ -483,7 +517,7 @@ impl Vfs for SftpBackend {
     }
 
     fn set_mode(&self, rel: &str, mode: u32) -> VfsResult<()> {
-        let sftp = self.conn()?.sftp.clone();
+        let sftp = self.conn()?.session()?;
         let p = self.abs(rel);
         let attrs = FileAttributes {
             permissions: Some(mode),
@@ -493,7 +527,7 @@ impl Vfs for SftpBackend {
     }
 
     fn make_symlink(&self, rel: &str, target: &str) -> VfsResult<()> {
-        let sftp = self.conn()?.sftp.clone();
+        let sftp = self.conn()?.session()?;
         let link = self.abs(rel);
         let t = target.to_string();
         self.block("symlink", async move { sftp.symlink(t, link).await })
@@ -506,100 +540,95 @@ impl Vfs for SftpBackend {
     }
 }
 
-/// The whole connect sequence, async side. Returns the session, SFTP client, root, server line,
-/// and negotiated exclusive staged-file publication support.
-///
-/// The handshake itself — connect, host-key check, auth chain — is `fs::ssh`, shared with the peer
-/// lane. What is left here is the part that is actually sftp: requesting the subsystem and
-/// resolving the login home when the phrase named no path.
-async fn connect_and_open(
-    host: &str,
-    port: u16,
-    user: &str,
-    creds: &Credentials,
-    timeout: Duration,
-    root_spec: &str,
-    display: &str,
-) -> VfsResult<(
-    russh::client::Handle<HostCheck>,
-    SftpSession,
-    String,
-    String,
-    Support,
-)> {
-    let session = crate::fs::ssh::connect(host, port, user, creds, timeout, display).await?;
-    let auth = session.auth_summary();
-    let session = session.handle;
+async fn open_system(spec: &EndpointSpec, command: std::process::Command) -> VfsResult<Conn> {
+    let (client, sftp, extensions, host) = openssh::open(spec, command).await?;
+    connected(spec, client, sftp, extensions, "system OpenSSH", Some(host)).await
+}
 
-    let channel = session.channel_open_session().await.map_err(|e| {
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn isolated_ssh(
+    spec: EndpointSpec,
+    config: &std::path::Path,
+) -> VfsResult<Arc<dyn Vfs>> {
+    let mut backend = SftpBackend::new(spec);
+    backend.connector.config = Some(config.to_owned());
+    backend.connect()?;
+    Ok(Arc::new(backend))
+}
+
+async fn connect_and_open(connector: &Connector) -> VfsResult<Conn> {
+    let spec = &connector.spec;
+    if spec.scheme == "ssh" {
+        let client = openssh::client()?;
+        #[cfg(all(test, target_os = "macos"))]
+        let client = {
+            let mut client = client;
+            if let Some(config) = &connector.config {
+                client.arg("-F").arg(config);
+            }
+            client
+        };
+        return open_system(spec, client).await;
+    }
+    let user = spec
+        .user
+        .as_deref()
+        .ok_or_else(|| VfsError::new(VfsErrorKind::Auth, "missing SFTP username"))?;
+    let creds = super::cred::credentials_for(spec)?;
+    let session = crate::fs::ssh::connect(
+        &spec.host,
+        spec.port.unwrap_or(22),
+        user,
+        &creds,
+        spec.timeout(),
+        &spec.display(),
+    )
+    .await?;
+    let auth = session.auth_summary();
+    let channel = session.handle.channel_open_session().await.map_err(|e| {
         VfsError::new(
             VfsErrorKind::Transient,
-            format!("cannot open a channel: {e}"),
+            format!("cannot open an SSH channel: {e}"),
         )
     })?;
     channel.request_subsystem(true, "sftp").await.map_err(|e| {
         VfsError::new(
             VfsErrorKind::Protocol,
-            format!("the server refused the sftp subsystem: {e}"),
+            format!("the server refused the SFTP subsystem: {e}"),
         )
     })?;
-    let sftp = SftpSession::new(channel.into_stream()).await.map_err(|e| {
-        VfsError::new(
-            VfsErrorKind::Protocol,
-            format!("sftp handshake failed: {e}"),
-        )
-    })?;
+    let (sftp, extensions) = handshake::start(channel.into_stream(), spec.timeout()).await?;
+    connected(spec, session.handle, sftp, extensions, &auth, None).await
+}
 
-    let root_abs = if root_spec.is_empty() {
+async fn connected(
+    spec: &EndpointSpec,
+    transport: impl Send + Sync + 'static,
+    sftp: SftpSession,
+    extensions: handshake::Extensions,
+    auth: &str,
+    resolved_host: Option<String>,
+) -> VfsResult<Conn> {
+    let root_abs = if spec.root.is_empty() {
         sftp.canonicalize(".")
             .await
             .map_err(|e| map_sftp_err("canonicalize home", e))?
     } else {
-        format!("/{root_spec}")
+        format!("/{}", spec.root)
     };
-
-    let root_abs = root_abs.trim_end_matches('/').to_string();
-    let exclusive_staged_file_publish = probe_hardlink_support(&sftp, &root_abs).await?;
     let server_line = format!(
-        "sftp v3 via ssh, auth: {auth}, hardlink@openssh.com: {}",
-        exclusive_staged_file_publish.as_str()
+        "SFTP v3 via SSH, auth: {auth}, hardlink@openssh.com: {}, fsync@openssh.com: {}",
+        extensions.hardlink.as_str(),
+        extensions.fsync.as_str()
     );
-    Ok((
-        session,
-        sftp,
-        root_abs,
+    Ok(Conn {
+        _transport: Box::new(transport),
+        extensions,
         server_line,
-        exclusive_staged_file_publish,
-    ))
-}
-
-async fn probe_hardlink_support(sftp: &SftpSession, root_abs: &str) -> VfsResult<Support> {
-    let token = super::random_name_token()?;
-    let missing_parent = if root_abs.is_empty() {
-        format!("/{TEMP_PREFIX}hardlink-probe.{token}")
-    } else {
-        format!("{root_abs}/{TEMP_PREFIX}hardlink-probe.{token}")
-    };
-    let source = format!("{missing_parent}/source");
-    let destination = format!("{missing_parent}/destination");
-    match sftp.hardlink(source, destination.clone()).await {
-        Ok(false) => Ok(Support::No),
-        Ok(true) => {
-            let _ = sftp.remove_file(destination).await;
-            Ok(Support::Yes)
-        }
-        Err(russh_sftp::client::error::Error::Status(status))
-            if status.status_code == StatusCode::NoSuchFile =>
-        {
-            Ok(Support::Yes)
-        }
-        Err(russh_sftp::client::error::Error::Status(status))
-            if status.status_code == StatusCode::OpUnsupported =>
-        {
-            Ok(Support::No)
-        }
-        Err(_) => Ok(Support::Unknown),
-    }
+        resolved_host,
+        root_abs,
+        sftp: Arc::new(sftp),
+    })
 }
 
 #[cfg(test)]
@@ -612,6 +641,22 @@ mod tests {
             panic!()
         };
         SftpBackend::new(r)
+    }
+
+    #[test]
+    fn reject_incomplete_file_metadata_and_out_of_range_timestamps() {
+        let mut file = attrs_none();
+        assert!(meta_of(&file).is_err());
+        file.permissions = Some(0o100644);
+        file.mtime = Some(1);
+        assert!(meta_of(&file).is_err());
+        file.size = Some(0);
+        assert_eq!(meta_of(&file).unwrap().size, 0);
+        file.mtime = None;
+        assert!(meta_of(&file).is_err());
+        assert!(seconds(-1).is_err());
+        assert_eq!(seconds(1_999).unwrap(), 1);
+        assert!(seconds((i64::from(u32::MAX) + 1) * 1000).is_err());
     }
 
     #[test]

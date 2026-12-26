@@ -1,10 +1,10 @@
 //! What a single op does, dispatched by action.
 //!
-//! Copy and Update share a lane — the difference between "the target has nothing" and "the target
-//! has the wrong thing" matters to the plan, not to the write. Both stage, verify if asked, and
-//! land by rename.
+//! Copy requires an empty destination. Update preserves a checked predecessor or recreates a
+//! name after the corresponding Move succeeds. Both publish exclusively.
 
 mod delta;
+mod destination;
 mod directory;
 mod file_transaction;
 mod ledger;
@@ -38,10 +38,21 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
             sh.check_before_mutation()?;
             Ok(exec.set_mode(&op.path, mode)?)
         }
-        Action::Move => operations::move_file::execute(sh, op, pp),
+        Action::Move => {
+            operations::move_file::execute(sh, op, pp)?;
+            if let Some(from) = op.from.as_deref() {
+                if let Some(completed) = sh
+                    .recreations
+                    .get(&(op.side == crate::model::plan::Side::Source, from))
+                {
+                    completed.store(true, std::sync::atomic::Ordering::Release);
+                }
+            }
+            Ok(())
+        }
         Action::Delete => {
-            if exec.stat(&op.path)?.is_some() {
-                preserve(sh, op, exec, "deleted", None, pp)?;
+            if destination::check_delete(sh, exec.as_ref(), op, pp)? {
+                preserve(sh, op, exec, "deleted", None, None, pp)?;
             }
             Ok(())
         }

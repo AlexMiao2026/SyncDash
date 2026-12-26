@@ -70,12 +70,14 @@ test('every result type is independently represented', () => {
   assert.equal(describeRowAction(operation('note.txt', 'note')).resultType, 'note');
 
   const deleted = operation('delete.txt', 'delete');
-  deleted.hash = 'stale-delete-evidence';
+  deleted.hash = 'b'.repeat(64);
   const reversible = plan([operation('copy.txt'), deleted]);
   assert.equal(resultTypeOf(effectiveOperation(reversible, [true, false], 0)), 'delete');
   const restored = effectiveOperation(reversible, [false, true], 1);
   assert.equal(resultTypeOf(restored), 'copy');
-  assert.equal(restored.hash, null);
+  // The measured entry that would have been deleted supplies the reversed copy.
+  assert.equal(restored.hash, deleted.hash);
+  assert.equal(restored.mtime_ms, null);
 });
 
 test('root folder scope is distinct from no scope and from a folder literally named root', () => {

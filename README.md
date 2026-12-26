@@ -8,7 +8,7 @@ scan roots -> compare snapshot tables -> review a plan -> apply selected operati
 
 Snapshots, plans, progress events, and run records are inspectable JSONL artifacts. The same Rust library powers the CLI and the Tauri v2 desktop app, so both shells use the same comparison, safety, transport, and apply logic.
 
-SyncDash supports local folders, mounted shares, SFTP, FTP/FTPS, native SMB, and SSH peers. It detects content-identical moves, maintains sync archives, verifies transfers, preserves replaced data, and treats conflicts or incomplete evidence as review items rather than making destructive guesses.
+SyncDash supports local folders, mounted shares, [cloud folders over OpenSSH](#cloud-folders-over-openssh), direct SFTP, FTP/FTPS, native SMB, and SSH peers. It detects content-identical moves, maintains sync archives, verifies transfers, and preserves replaced data. See the [sync audit](docs/sync-audit.md) for tested paths and remaining limitations.
 
 ## What it provides
 
@@ -53,7 +53,7 @@ The full placement and dependency rules are in [`Dev/ARCHITECTURE.md`](Dev/ARCHI
 Rust dependencies point downward through the layers; `Dev/src/lib.rs` is the authoritative Rust
 contract. Multi-responsibility branches recursively separate models, policy/state, persistence,
 coordination, execution, and delivery; architecture audits reject upward dependencies and generic
-catch-all directories. `run` selects the transport once. A VFS root such as `sftp://host/path` is
+catch-all directories. `run` selects the transport once. A VFS root such as `ssh://studio/srv/audio` is
 operated by this process, while `peer://host/path` delegates scanning and apply to SyncDash on the
 peer.
 
@@ -65,7 +65,9 @@ peer.
 | `sync` | Fill either side | Use the last-sync archive; concurrent edits conflict | Propagate only with archive evidence | Replay on the other side |
 | `enrich` | Copy source to target | Update only when source is newer | Keep it | No move pairing |
 
-Without a usable archive, `sync` enters a safe mode: it fills missing items, reports differences and possible moves, and avoids attributing a missing file to deletion. A successful sync refreshes its archive atomically. Archive evidence tiers must match the comparison tier.
+Without a usable archive, `sync` fills missing items, reports differences and possible moves, and avoids attributing a missing file to deletion. Keep a separate local archive outside both roots for each ordered pair and case policy. After a successful Apply, SyncDash rescans both sides and advances history only for entries that agree at the selected evidence tier. This adds a target scan, including on remote jobs.
+
+**Upgrading existing jobs.** An older archive without a pair binding cannot authorize deletes. Review the first Compare carefully because missing files can be copied back. The first successful refresh keeps an immutable backup of the unbound archive and writes paired history. A job pointing at another pair's bound archive stops. Offline `compare --archive` ignores mismatched history with a warning.
 
 Content evidence is selected by `rigor`:
 
@@ -119,7 +121,7 @@ schema = 4
 job_id = "0123456789abcdef0123456789abcdef"
 mode = "sync"
 source = 'D:\Data\Photos'
-targets = ['\\server\backup\Photos', 'sftp://mac/Users/me/Photos']
+targets = ['ssh://studio/srv/photos']
 archive = 'D:\SyncDash\archives\photos.jsonl'
 
 # rigor = "standard"                    # quick | fast | balanced | standard | paranoid
@@ -136,13 +138,38 @@ archive = 'D:\SyncDash\archives\photos.jsonl'
 
 `targets` is the only current target authority and contains at least one root. The registry assigns `job_id`; identity survives rename but changes after delete/recreate. Schema v1-v3 jobs migrate on load to canonical targets, AutoScan names, evidence policy, and current filters. Saving writes schema 4, while newer unknown schemas are refused rather than rewritten without fields this build cannot understand.
 
-Each target has an independent Compare/Apply scope. Editing or swapping roots persists the exact selected target and invalidates evidence whose configuration revision no longer matches.
+Each target has an independent Compare/Apply scope. Editing or swapping roots persists the exact selected target and invalidates evidence whose configuration revision no longer matches. Use one target per `sync` job or peer job.
+
+## Cloud folders over OpenSSH
+
+Enter `ssh://[user@]host[:port]/absolute/path` in **Source** or **Target**. The host can be an OpenSSH alias, a reachable DNS name, a Tailscale address or a bracketed IPv6 address. The folder must already exist. Only the local machine needs SyncDash.
+
+1. Configure the system OpenSSH client for noninteractive access. Verify the server fingerprint independently and establish host trust first. SyncDash refuses unknown and changed keys. It uses the configured user, port, identities, agent and jump host when applicable. An explicit `|key=` names an existing local file with an absolute or `~/` path. Never paste passwords or key contents into a job.
+2. Check the directory and advertised extensions with `syncdash cred test "ssh://studio/srv/photos"`. This check does not test write permissions. Apply needs write access on both roots for leases and SFTP v3 with `hardlink@openssh.com`. With the default `fsync = true`, file uploads also require `fsync@openssh.com`. Servers without the required extensions can still participate in Compare.
+3. Select **Compare** or run `syncdash run photos`. Review directions, conflicts, removals and available space before authorizing Apply. SFTP cannot report free space here, so a warning can prevent unattended AutoApply. Keep the archive on a local or mounted filesystem.
+
+The SSH network timeout defaults to 20 seconds. Set `|timeout=60` for a slower link (1–86400 seconds). Use a new archive and Compare again after redirecting a host alias. Keep each root distinct even when different names or mounts reach the same storage.
+
+For Windows OpenSSH, use the drive letter exposed by SFTP, for example `ssh://win/C:/Data/Photos`. Use forward slashes. The same folder can be the source or target.
+
+**Automatic resume.** During Apply, `ssh://` and `sftp://` file copies and updates can recover in the same run. Keep SyncDash open. Each lost connection gets up to four reconnect attempts with increasing delays. The log shows each attempt and the byte offset where the transfer continued. Downloads seek to the next unread byte. Uploads check the private staging file and continue at the verified remote length. Any resumed copy requires full staged verification, even with `verify_writes = false`.
+
+SyncDash stops if the endpoint, lease or required file evidence changes. It never automatically repeats a rename, deletion or publication with an uncertain outcome. Check both versions and run Compare again if a file changed during the outage.
+
+**If Apply stops or the app closes**, restore connectivity from the same machine and account, run Compare again and review the remaining changes before Apply. Offsets are held in memory. A new Apply starts an unfinished file from byte zero. If the failed session could not release its SFTP lock, the next authorized Apply checks the local pending release against the remote ledger and finishes that exact owner's cleanup. Compare alone leaves the ledger and staging files untouched. Keep the local SyncDash data directory intact. A missing receipt or mismatched owner cannot unlock a folder.
+
+When a file is edited on one side and deleted on the other, applying unrelated changes keeps that conflict visible. Resolve it by choosing the file contents to keep on both sides or removing the file from both. Compare again to verify the choice.
+
+Tailscale can provide the network route to an ordinary SSH server. [Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh) also has its own access policy. A connected network alone does not establish SFTP access or extension support. Check the actual destination with `cred test`. See [OpenSSH client configuration](https://man.openbsd.org/ssh_config) for host aliases and jump hosts.
 
 ## Roots and peer execution
 
 A root is either a local path/UNC mount or a credential-free phrase:
 
 ```text
+ssh://studio/srv/photos
+ssh://alice@100.101.102.103:2222/srv/photos|timeout=60
+ssh://alice@[2001:db8::10]/srv/photos|key=~/.ssh/id_ed25519
 sftp://user@host/path
 ftp://host/path
 ftps://host/path
@@ -150,9 +177,9 @@ smb://user@host/share/path
 peer://host/path|exe=~/bin/syncdash|mount=\\host\share\path
 ```
 
-Credentials live in the OS credential store and are managed with `syncdash cred`; they do not appear in job phrases, plans, logs, or cache identities. Unknown schemes fail as configuration errors instead of becoming accidental local directories.
+OpenSSH manages authentication for `ssh://`. Direct `sftp://user@host/path` and `peer://` use the built-in SSH client and support `|key=` or passwords managed through the OS credential store with `syncdash cred`. Use `ssh://` for agent support. Unknown schemes, unsupported options, duplicate options and inline passwords are rejected.
 
-For ordinary VFS roots, this process scans and writes through the backend. A peer job probes the far-side build, asks it to scan its local disk, compares locally, sends a verified package for far-side apply, handles any source-side operations through `mount=`, and then refreshes the archive. Both ends use the same build because command and artifact schemas are intentionally strict.
+For ordinary VFS roots, this process scans and writes through the backend. A peer job probes the far-side build, asks it to scan its local disk, compares locally, sends a verified package for far-side Apply, handles any source-side operations through `mount=`, and then refreshes the archive. Upgrade both peers together. The current protocol checks peer identity, package length and required root markers. A push-only plan can run without a mount. Plans with source-side actions require a separate mount exposing the peer tree. Quiet peer commands allow 300 seconds by default. An explicit timeout overrides both peer deadlines.
 
 Packages are tar containers with one plan, payload entries, and a versioned manifest. Before extraction or target mutation, `apply-pack` validates structure, schema, operation counts, the exact plan/manifest/payload set, and per-file, plan, and combined BLAKE3 digests. Duplicate, missing, extra, malformed, or digest-incoherent members reject the package.
 
@@ -164,7 +191,7 @@ The supported multi-endpoint topology is hub-and-spoke: create one job and archi
 - Absolute, drive-prefixed, traversal-shaped, and SyncDash-internal operation paths are rejected before a backend opens.
 - Writes stage beside the destination, verify as configured, and publish atomically. Moves claim and verify the exact source before no-replace publication.
 - `.syncdash.lock` anchors an immutable generational lease ledger. Ownership is explicit; a missed heartbeat never guesses that another writer is dead.
-- Preflight blocks a run before any write when a root is missing, a mount marker is absent, or the volume cannot hold the planned bytes. Delete ratios, the free-space reserve, plan health checks, and a root whose measured filesystem is case-insensitive while the job declares `case_sensitive = true` are reported for an operator to weigh rather than enforced, and capability reports record what the run will do without deciding anything. An unattended AutoScan auto-apply refuses on any of them, blockers and warnings alike.
+- Preflight blocks a run when a root or required marker is missing, space is insufficient, an SSH alias has changed its resolved host, user or port, or the backend cannot meet the lease or SFTP durability requirements. Delete ratios, free-space reserve, incomplete scans and case mismatches appear in review. Unattended AutoApply stops on warnings or blockers.
 - Replaced or deleted content goes to local trash or, when enabled, the root's `.version_syncDash/` history. Restore is dry-run by default, validates the complete index/manifest and selected payloads, holds the root lease, and retains displaced current content under `.syncdash/restore/<session>/`.
 - Comparison keys normalize Unicode to NFC and fold case by default while I/O preserves each side's original spelling. Windows-illegal names and same-side normalization collisions become explicit plan issues.
 - A subtree no scan could read is excluded from the comparison on both sides rather than treated as empty, so a permission problem on one root can never delete the other root's copies. Entries that vanished mid-walk are the separate, genuinely-absent case and are reported as such.
@@ -198,7 +225,7 @@ Opening the repository at startup reads every retained result in full. A result 
 
 Apply is available only for checked executable rows in a current authenticated Differences result. The backend binds authorization to the job identity, revision, target, plan, capabilities, health report, and exact row decisions, then rechecks them before reserving execution.
 
-Long operations run off the UI thread and use a phase-aware progress window with pause, cooperative stop, rates, ETA, errors, and optional post-run actions. AutoScan belongs to the backend and tracks an exact job identity, revision, target, generation, and ticket. Every trigger still performs Compare; AutoApply requires fresh health, explicit session permission, and a one-use authorization.
+Long operations run off the UI thread and use a phase-aware progress window with pause, cooperative stop, rates, ETA, errors, and optional post-run actions. AutoScan belongs to the backend and tracks an exact job identity, revision, target, generation, and ticket. Every trigger performs Compare. AutoApply requires `autoscan_auto_apply = true` in the job, fresh health checks and a one-use authorization.
 
 Progress shows cumulative bytes and item counts side by side. **Active** tracks time since the
 first event, excluding pauses. The final elapsed time includes preparation and pauses. Paused
@@ -245,6 +272,7 @@ Backend behavior is checked by `Dev/src/base/fs/vfs/conformance.rs`; end-to-end 
 in `Dev/src/application/run/e2e/`. Live SFTP, SMB, FTP, FTPS, and exFAT lanes require their
 documented `SYNCDASH_E2E_*` environment variables and an explicit
 `cargo test -- --ignored` invocation; the SMB conformance lanes read `SYNCDASH_SMB_ROOT` and
-`SYNCDASH_SMB_URL` instead. `--ignored` also reaches two lanes that take no environment variable:
-the macOS FSEvents delivery acceptance test and the OS-credential-store round trip, which touches
-the real credential store and is meant to be run explicitly once per machine.
+`SYNCDASH_SMB_URL` instead. On macOS, run only the isolated SSH fixture with
+`cargo test -p syncdash --lib openssh_loopback -- --ignored`. It uses temporary keys, a private
+configuration, a loopback listener, the system OpenSSH client and `/usr/libexec/sftp-server`.
+Running every ignored test also reaches macOS FSEvents and a real OS-credential-store round trip.

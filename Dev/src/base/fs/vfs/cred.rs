@@ -136,7 +136,7 @@ fn index_remove(account: &str) {
 
 /// The credentials for an endpoint, read from the OS store and never prompted for.
 ///
-/// A phrase's own options (keyfile, agent) pass through and the password comes from the store
+/// The key file option passes through and the password comes from the store
 /// when present. This never prompts and never invents: a backend that still lacks a required
 /// secret raises `Auth` naming `syncdash cred set "<phrase>"` as the remedy, which is what a
 /// headless or watch run needs. Backends call it lazily at connect time, so a root that is never
@@ -155,12 +155,11 @@ pub fn credentials_for(spec: &EndpointSpec) -> VfsResult<Credentials> {
         password,
         keyfile,
         passphrase,
-        use_agent: spec.has_flag("agent"),
     })
 }
 
 /// `~/x` in a phrase option means the *local* home (keyfiles live on this machine).
-fn expand_tilde(s: &str) -> std::path::PathBuf {
+pub(super) fn expand_tilde(s: &str) -> std::path::PathBuf {
     if let Some(rest) = s.strip_prefix("~/").or_else(|| s.strip_prefix("~\\")) {
         if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
             return std::path::PathBuf::from(home).join(rest);

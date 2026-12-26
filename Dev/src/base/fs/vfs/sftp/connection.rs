@@ -1,0 +1,223 @@
+//! One live SFTP channel per root. A lease reader and several copies can observe
+//! the same outage. Only the first caller reconnects, the others reuse its result.
+//! Retry reads and explicitly reconciled streams only, never namespace mutations.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use russh_sftp::client::SftpSession;
+use tokio::io::AsyncReadExt;
+
+use super::super::{block_with_timeout, ReconnectGuard};
+use super::{
+    handshake, map_sftp_err, meta_of, Conn, EndpointSpec, VfsEntryKind, VfsError, VfsErrorKind,
+    VfsResult,
+};
+
+#[derive(Clone)]
+pub(super) struct Connector {
+    pub spec: EndpointSpec,
+    #[cfg(all(test, target_os = "macos"))]
+    pub config: Option<std::path::PathBuf>,
+}
+
+impl Connector {
+    pub fn open(&self, rt: &tokio::runtime::Handle) -> VfsResult<Conn> {
+        block_with_timeout(
+            rt,
+            self.spec.timeout(),
+            "SSH and SFTP setup",
+            Some(&self.spec.display()),
+            super::connect_and_open(self),
+        )
+    }
+}
+
+struct State {
+    current: Result<Conn, (VfsErrorKind, String)>,
+    guard: Option<ReconnectGuard>,
+}
+
+impl State {
+    fn live(&self) -> VfsResult<&Conn> {
+        self.current
+            .as_ref()
+            .map_err(|(kind, detail)| VfsError::new(*kind, detail))
+    }
+}
+
+pub(super) struct Connection {
+    // Streams can outlive the backend. Reap the private OpenSSH process before
+    // the last runtime owner waits for blocking Windows pipe readers to finish.
+    state: Mutex<State>,
+    connector: Connector,
+    pub rt: Arc<tokio::runtime::Runtime>,
+    pub timeout: Duration,
+    pub extensions: handshake::Extensions,
+    pub server_line: String,
+    pub resolved_host: Option<String>,
+    pub root_abs: String,
+}
+
+const BACKOFF_MS: [u64; 4] = [250, 1000, 2500, 5000];
+pub(super) const MAX_REOPENS: usize = 4;
+
+impl Connection {
+    pub fn new(connector: Connector, rt: Arc<tokio::runtime::Runtime>) -> VfsResult<Self> {
+        let initial = connector.open(rt.handle())?;
+        Ok(Self {
+            timeout: connector.spec.timeout(),
+            connector,
+            rt,
+            extensions: initial.extensions,
+            server_line: initial.server_line.clone(),
+            resolved_host: initial.resolved_host.clone(),
+            root_abs: initial.root_abs.clone(),
+            state: Mutex::new(State {
+                current: Ok(initial),
+                guard: None,
+            }),
+        })
+    }
+
+    pub fn set_guard(&self, guard: Option<ReconnectGuard>) {
+        self.state.lock().unwrap().guard = guard;
+    }
+
+    pub fn session(&self) -> VfsResult<Arc<SftpSession>> {
+        Ok(self.state.lock().unwrap().live()?.sftp.clone())
+    }
+
+    pub fn read<T>(
+        &self,
+        mut request: impl FnMut(&Arc<SftpSession>) -> VfsResult<T>,
+    ) -> VfsResult<T> {
+        let mut session = self.session()?;
+        for _ in 0..MAX_REOPENS {
+            match request(&session) {
+                Ok(out) => return Ok(out),
+                Err(error) => session = self.recover(&session, error)?,
+            }
+        }
+        request(&session)
+    }
+
+    pub fn recover(
+        &self,
+        failed: &Arc<SftpSession>,
+        error: VfsError,
+    ) -> VfsResult<Arc<SftpSession>> {
+        if error.kind != VfsErrorKind::Transient {
+            return Err(error);
+        }
+        let mut state = self.state.lock().unwrap();
+        let current = state.live()?;
+        if !Arc::ptr_eq(&current.sftp, failed) {
+            return Ok(current.sftp.clone());
+        }
+        // Reap the previous private SSH child before opening any existing temp by name.
+        // On exhaustion this terminal error also prevents another worker starting a retry storm.
+        state.current = Err((error.kind, error.detail));
+        for (index, delay) in BACKOFF_MS.iter().enumerate() {
+            crate::log_warn!(
+                "sftp",
+                "SSH connection interrupted. Reconnecting (attempt {}/{})",
+                index + 1,
+                BACKOFF_MS.len()
+            );
+            let guard = state.guard.as_ref();
+            let replacement = self.rt.block_on(async {
+                let attempt = async {
+                    tokio::time::sleep(Duration::from_millis(*delay)).await;
+                    tokio::time::timeout(self.timeout, self.replacement(guard))
+                        .await
+                        .map_err(|_| {
+                            VfsError::new(VfsErrorKind::Transient, "SSH reconnect timed out")
+                        })?
+                };
+                if let Some(guard) = guard {
+                    tokio::select! {
+                        biased;
+                        _ = guard.stop.0.notified() => Err(VfsError::new(VfsErrorKind::Io,
+                            "Apply stopped during SSH reconnect")),
+                        result = attempt => result,
+                    }
+                } else {
+                    attempt.await
+                }
+            });
+            match replacement {
+                Ok(next) => {
+                    let session = next.sftp.clone();
+                    state.current = Ok(next);
+                    return Ok(session);
+                }
+                Err(error) => {
+                    // A missing lease record must never turn into "file absent" on an unrelated lookup.
+                    let kind = if error.kind == VfsErrorKind::NotFound {
+                        VfsErrorKind::Protocol
+                    } else {
+                        error.kind
+                    };
+                    state.current = Err((kind, format!("SSH reconnect failed: {}", error.detail)));
+                    if error.kind != VfsErrorKind::Transient {
+                        break;
+                    }
+                }
+            }
+        }
+        Err(state.live().err().expect("all reconnect attempts failed"))
+    }
+
+    async fn replacement(&self, guard: Option<&ReconnectGuard>) -> VfsResult<Conn> {
+        let next = super::connect_and_open(&self.connector).await?;
+        if next.resolved_host != self.resolved_host
+            || next.root_abs != self.root_abs
+            || next.extensions != self.extensions
+        {
+            return Err(VfsError::new(
+                VfsErrorKind::Protocol,
+                "SSH endpoint, root or capabilities changed during reconnect",
+            ));
+        }
+        if let Some(guard) = guard {
+            verify_lease(&next, guard).await?;
+        }
+        Ok(next)
+    }
+}
+
+async fn verify_lease(conn: &Conn, guard: &ReconnectGuard) -> VfsResult<()> {
+    let root = conn.root_abs.trim_end_matches('/');
+    let lost = || {
+        VfsError::new(
+            VfsErrorKind::Protocol,
+            "root lease changed during SSH reconnect",
+        )
+    };
+    let lookup = |e| map_sftp_err("reconnect lease check", e);
+    for (rel, expected) in &guard.records {
+        let path = format!("{root}/{rel}");
+        let meta = meta_of(&conn.sftp.symlink_metadata(&path).await.map_err(lookup)?)?;
+        if meta.kind != VfsEntryKind::File || meta.size != expected.len() as u64 {
+            return Err(lost());
+        }
+        let file = conn.sftp.open(path).await.map_err(lookup)?;
+        let mut bytes = Vec::new();
+        file.take(meta.size + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(super::resume::stream_error)?;
+        if &bytes != expected {
+            return Err(lost());
+        }
+    }
+    let entries = conn.sftp.read_dir(&conn.root_abs).await.map_err(lookup)?;
+    if entries
+        .into_iter()
+        .any(|entry| entry.file_name() == guard.release)
+    {
+        return Err(lost());
+    }
+    Ok(())
+}

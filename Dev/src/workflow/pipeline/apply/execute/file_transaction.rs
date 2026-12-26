@@ -14,7 +14,6 @@ use super::schedule::Shared;
 /// Read granularity for the local re-read in the delta lane, and therefore how often
 /// cancel/pause is honoured mid-file. Same 8 MiB the scan lane reads in.
 pub(in crate::pipeline::apply::execute) const READ_CHUNK: u64 = 8 * 1024 * 1024;
-const SAMPLE_CHUNK: u64 = 256 * 1024;
 static NEXT_MOVE_HOLD_ID: AtomicU64 = AtomicU64::new(1);
 
 fn next_move_hold(from: &str) -> String {
@@ -195,7 +194,7 @@ fn stream_hash(
     Ok((total, hasher.finalize().to_hex().to_string()))
 }
 
-fn move_evidence_hash(
+pub(super) fn evidence_hash(
     sh: &Shared<'_>,
     exec: &dyn Vfs,
     rel: &str,
@@ -204,31 +203,21 @@ fn move_evidence_hash(
     pp: &PhaseProgress<'_>,
 ) -> std::io::Result<String> {
     if sampled {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(&size.to_le_bytes());
-        for off in [0u64, size / 2, size.saturating_sub(SAMPLE_CHUNK)] {
-            sh.checkpoint(pp)?;
-            let bytes = exec.read_range(rel, off, SAMPLE_CHUNK as u32)?;
-            let expected = size.saturating_sub(off).min(SAMPLE_CHUNK) as usize;
-            if bytes.len() != expected {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    format!(
-                        "move source '{rel}' changed while sampling: expected {expected} bytes at offset {off}, read {}",
-                        bytes.len()
-                    ),
-                ));
-            }
-            hasher.update(&bytes);
-        }
-        Ok(format!("~{}", hasher.finalize().to_hex()))
+        let digest = crate::pipeline::scan::digest::sampled_digest_vfs(
+            exec,
+            rel,
+            size,
+            || sh.checkpoint(pp),
+            |_| {},
+        )?;
+        Ok(format!("~{digest}"))
     } else {
         let mut stream = exec.open_read(rel)?;
         let (read, hash) = stream_hash(sh, &mut *stream, pp)?;
         if read != size {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("move source '{rel}' changed size: expected {size}, read {read}"),
+                format!("file '{rel}' changed size: expected {size}, read {read}"),
             ));
         }
         Ok(hash)
@@ -305,7 +294,7 @@ pub(in crate::pipeline::apply::execute) fn verify_move_evidence(
             ));
         }
     } else if let Some(expected_hash) = &op.hash {
-        let got = move_evidence_hash(
+        let got = evidence_hash(
             sh,
             exec,
             hold,

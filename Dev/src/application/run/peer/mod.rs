@@ -19,3 +19,11 @@ mod tests;
 pub use apply::{apply_capabilities, apply_peer_job_with_classified, preflight_peer_job};
 pub use compare::compare_peer_job_detailed;
 pub use controller::run_peer_job;
+
+/// A remote scan and its later package application are separate processes. Each
+/// validates the marker on the machine that actually owns the root.
+pub fn require_marker(root: &std::path::Path) -> std::io::Result<()> {
+    let mut verdict = crate::pipeline::guard::Verdict::default();
+    crate::pipeline::guard::roots::check_root("peer", root, true, &mut verdict);
+    crate::run::fail_on_root_blockers(&verdict, &crate::obs::progress::RunCtx::null(), None)
+}

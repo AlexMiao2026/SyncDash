@@ -5,8 +5,8 @@ schema = 4                              # job-file schema; older scalar-target f
 # job_id is assigned by the registry on first load/save; do not copy it to another job
 mode = "mirror"                         # mirror | sync | enrich
 source = 'D:\some\dir'                  # a Windows path; on mac/Linux e.g. '/Users/me/Code'
-targets = ['\\host\share\dir']          # one or more roots: local paths, smb:// sftp:// ftp:// ftps:// peer://
-# archive = '…/syncdash/archive/<name>.jsonl'   # sync mode only; sits beside this jobs/ directory.
+targets = ['\\host\share\dir']          # local or mounted paths, ssh:// sftp:// smb:// ftp:// ftps:// peer://
+# archive = '…/syncdash/archive/<name>.jsonl'   # sync mode only. Keep this local file beside jobs/.
 #                                       # Without it deletes and moves are not attributed — `syncdash gen-jobs` writes the path for you
 # include = ['*']                       # FFS filter-syntax allowlist (empty = everything)
 # exclude = ['*/big_temp/', '*/*.log']  # FFS syntax. The ONLY exclude policy besides this tool's own metadata —
@@ -49,12 +49,18 @@ targets = ['\\host\share\dir']          # one or more roots: local paths, smb://
 # autoscan_interval_secs = 30           # maximum full verification interval; local macOS roots also react to FSEvents
 # autoscan_auto_apply = false           # run an authorized result automatically; notify/review by default
 #
+# --- SSH file transfer (optional) ---
+# Replace the targets line above with one of these. The remote directory must already exist.
+# targets = ['ssh://backup/srv/photos']                     # OpenSSH host alias with SFTP
+# targets = ['ssh://alice@cloud:2222/srv/photos|timeout=45']
+# targets = ['sftp://alice@cloud/srv/photos|key=~/.ssh/id_ed25519']
+# Keep passwords out of root phrases. Use separate directories for each target.
+#
 # --- peer targets (optional) ---
 # A `peer://` target means the far side runs its own syncdash: it scans its own disk (no hashing
 # over a share) and applies a package this side builds. The whole link is in the phrase.
 # targets = ['peer://mac/Users/xxx/Code/some/dir|exe=~/Code/SyncDash/target/release/syncdash|mount=\\mac\share\some\dir']
-#   exe=    path to syncdash on the far side; omit if it is on PATH
-#   mount=  a local path serving the SAME tree. The peer lane only pushes, so the pull (source-side)
-#           direction writes through this instead. Omit it and a job that only pushes is unaffected;
-#           pull ops are then skipped with a message saying no mount was declared.
+#   exe=    path to syncdash on the far side. Omit it if the executable is on PATH.
+#   mount=  local path serving the same remote tree, separate from the local source.
+#           Without it, a push-only plan can run. Source-side actions block Apply before any writes.
 "#;

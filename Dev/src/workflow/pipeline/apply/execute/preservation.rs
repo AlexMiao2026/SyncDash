@@ -160,6 +160,7 @@ pub(super) fn preserve(
     destination_vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     reason: &str,
     newer: Option<(&LocalRoot, &RootRelativePath)>,
+    replacement: Option<&dyn crate::fs::vfs::WriteStaged>,
     progress: &PhaseProgress,
 ) -> std::io::Result<()> {
     if let Some(root) = shared.local_root_of(&operation.side) {
@@ -211,6 +212,10 @@ pub(super) fn preserve(
         shared.ensure_dir(&operation.side, destination_vfs, parent)?;
     }
     shared.check_before_mutation()?;
+    // Directory preparation and the lease check can themselves reconnect.
+    if let Some(stage) = replacement {
+        stage.check_publish_session()?;
+    }
     destination_vfs.rename_noreplace(&operation.path, &retained_relative)?;
     shared.note_in_root_preservation(&operation.side);
     Ok(())

@@ -8,6 +8,42 @@ use crate::foundation::names::MARKER_NAME;
 use crate::foundation::path::RootRelativeDir;
 use crate::fs::local_root::LocalRoot;
 
+/// Check both roots before the first lease write. Only the receiving side needs
+/// the SFTP fsync extension for staged file payloads.
+pub(crate) fn write_blocker(
+    side: crate::model::plan::Side,
+    root: &dyn crate::fs::vfs::Vfs,
+    ops: &[crate::model::plan::Op],
+    fsync: bool,
+) -> Option<String> {
+    use crate::fs::vfs::Support;
+    use crate::model::plan::Action;
+    let caps = root.caps();
+    let label = side.as_str();
+    if caps.exclusive_staged_file_publish == Support::No {
+        let requirement = if caps.protocol == "sftp" {
+            "hardlink@openssh.com"
+        } else {
+            "exclusive file publication"
+        };
+        return Some(format!("{label} root lock requires {requirement}. Compare is available, but Apply cannot safely lock this root"));
+    }
+    if fsync
+        && caps.protocol == "sftp"
+        && caps.fsync == Support::No
+        && ops.iter().any(|op| {
+            op.side == side
+                && op.link.is_none()
+                && matches!(op.action, Action::Copy | Action::Update)
+        })
+    {
+        return Some(format!(
+            "{label} server does not advertise fsync@openssh.com required for durable file writes"
+        ));
+    }
+    None
+}
+
 /// Root availability + marker check. `label` is only used in messages ("source"/"target").
 pub fn check_root(label: &str, root: &Path, require_marker: bool, v: &mut Verdict) {
     let local_root = match LocalRoot::open(root.to_path_buf()) {

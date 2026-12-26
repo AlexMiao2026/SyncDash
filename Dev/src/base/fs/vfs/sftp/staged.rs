@@ -1,117 +1,138 @@
-//! The read stream and the staged write.
-//!
-//! Both hold their own handle to the session rather than borrowing the backend, which is what
-//! makes them separable — and what lets a copy run on a worker thread while the backend keeps
-//! answering `stat` on another.
+//! The private SFTP stage can outlive the channel that first opened it.
+//! Publication and preservation are never replayed on an ambiguous reply.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::fs::vfs::error::{VfsError, VfsErrorKind, VfsResult};
-use crate::fs::vfs::{CommitReport, ReadStream, WriteHint, WriteStaged};
+use crate::fs::vfs::{block_with_timeout, CommitReport, ReadStream, WriteHint, WriteStaged};
 
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::FileAttributes;
 
+use super::connection::{Connection, MAX_REOPENS};
+use super::resume::{stream_error, ReadPurpose, SessionPin, SftpRead, Upload};
 use super::{attrs_none, map_sftp_err};
-
-/// Blocking `Read` over the async sftp file: the engine's hashing loops read through
-/// this without knowing an event loop exists.
-pub(super) struct SftpRead {
-    pub(super) rt: tokio::runtime::Handle,
-    pub(super) timeout: Duration,
-    pub(super) file: russh_sftp::client::fs::File,
-}
-
-impl std::io::Read for SftpRead {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        use tokio::io::AsyncReadExt;
-        let d = self.timeout;
-        let file = &mut self.file;
-        match self
-            .rt
-            .clone()
-            .block_on(async { tokio::time::timeout(d, file.read(buf)).await })
-        {
-            Ok(r) => r,
-            Err(_) => Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "sftp read timed out",
-            )),
-        }
-    }
-}
-
-impl ReadStream for SftpRead {
-    fn block_size(&self) -> usize {
-        // FFS measured ~16×30000B as the knee of the SFTP throughput curve; russh-sftp
-        // splits big reads into protocol-sized requests internally, this sizes our loop.
-        480 * 1024
-    }
-}
 
 /// The staged write on an sftp root: temp name in the destination's own directory
 /// (server-side rename stays same-volume), opened CREATE|EXCL so the server's own
-/// O_EXCL refuses collisions. Ordinary commit clears the destination before rename;
-/// no-replace commit requires OpenSSH's hard-link extension, whose link creation is the
+/// O_EXCL refuses collisions. Ordinary commit uses the server’s no-clobber rename.
+/// Exclusive publication requires OpenSSH's hard-link extension, whose link creation is the
 /// cross-session atomic publish primitive. A server without it is rejected during preflight and
-/// fails closed here as a second line of defense. mtime and mode go on by path after publication,
-/// with failures carried in `CommitReport`.
+/// fails closed here as a second line of defense. Set requested permissions on the open
+/// staging handle before fsync. An mtime correction can still be reported after publication.
 pub(super) struct SftpStaged {
-    pub(super) rt: tokio::runtime::Handle,
-    pub(super) timeout: Duration,
+    pub(super) connection: Arc<Connection>,
+    pub(super) upload: Upload,
+    pub(super) verified_session: SessionPin,
     pub(super) sftp: Arc<SftpSession>,
     pub(super) tmp_abs: String,
+    pub(super) tmp_rel: String,
+    pub(super) abandoned: Arc<std::sync::Mutex<Vec<String>>>,
     pub(super) dst_abs: String,
     pub(super) file: Option<russh_sftp::client::fs::File>,
+    pub(super) fsync_supported: bool,
     pub(super) hint: WriteHint,
     pub(super) committed: bool,
 }
 
 impl SftpStaged {
+    fn remember_abandoned_stage(&self) {
+        // A server may allow publication but deny every unlink. Bound cleanup
+        // bookkeeping even if the user is transferring millions of files.
+        const MAX_STAGES: usize = 128;
+        let mut stages = self.abandoned.lock().unwrap();
+        if stages.len() < MAX_STAGES {
+            stages.push(self.tmp_rel.clone());
+        } else {
+            crate::log_warn!(
+                "sftp",
+                "too many abandoned SFTP stages to track for automatic cleanup"
+            );
+        }
+    }
+
     fn block<F, T>(&self, what: &str, fut: F) -> VfsResult<T>
     where
         F: std::future::Future<Output = Result<T, russh_sftp::client::error::Error>>,
     {
-        crate::fs::vfs::block_with_timeout(&self.rt, self.timeout, what, None, async move {
-            fut.await.map_err(|e| map_sftp_err(what, e))
-        })
+        crate::fs::vfs::block_with_timeout(
+            self.connection.rt.handle(),
+            self.connection.timeout,
+            what,
+            None,
+            async move { fut.await.map_err(|e| map_sftp_err(what, e)) },
+        )
+    }
+
+    fn publish_session(&self) -> VfsResult<Arc<SftpSession>> {
+        let session = self.connection.session()?;
+        let readback = self.verified_session.get();
+        if self.upload.resumed && readback.is_none() {
+            return Err(VfsError::new(
+                VfsErrorKind::Protocol,
+                "resumed SSH upload requires complete staged readback",
+            ));
+        }
+        if !Arc::ptr_eq(readback.unwrap_or(&self.sftp), &session) {
+            return Err(VfsError::new(
+                VfsErrorKind::Protocol,
+                "SSH reconnected after the stage was checked. Run Compare again",
+            ));
+        }
+        Ok(session)
     }
 
     fn commit_inner(&mut self, replace: bool) -> VfsResult<CommitReport> {
         if self.file.is_some() {
             self.seal(false)?;
         }
+        // A lost reply to hardlink or rename is ambiguous. Keep this entire
+        // publication on the checked session, including best-effort cleanup.
+        let session = self.publish_session()?;
         if replace {
-            let s = self.sftp.clone();
-            let dst = self.dst_abs.clone();
-            match self.block("clear destination", async move { s.remove_file(dst).await }) {
-                Ok(()) => {}
-                Err(e) if e.kind == VfsErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
-            let s = self.sftp.clone();
+            let s = session.clone();
+            // Preservation belongs to Apply. Never unlink a file that arrived after Compare.
             let (temp, destination) = (self.tmp_abs.clone(), self.dst_abs.clone());
             self.block("rename into place", async move {
                 s.rename(temp, destination).await
             })?;
             self.committed = true;
         } else {
-            let s = self.sftp.clone();
+            let s = session.clone();
             let (temp, destination) = (self.tmp_abs.clone(), self.dst_abs.clone());
-            let hardlinked = self.block("publish without replacement", async move {
+            let hardlinked = match self.block("publish without replacement", async move {
                 s.hardlink(temp, destination).await
-            })?;
+            }) {
+                Ok(linked) => linked,
+                Err(e) if e.kind == VfsErrorKind::Protocol => {
+                    let s = session.clone();
+                    let dst = self.dst_abs.clone();
+                    if self
+                        .block("check occupied name", async move {
+                            s.symlink_metadata(dst).await
+                        })
+                        .is_ok()
+                    {
+                        return Err(VfsError::new(
+                            VfsErrorKind::AlreadyExists,
+                            "SFTP publication target already exists",
+                        ));
+                    }
+                    return Err(e);
+                }
+                Err(e) => return Err(e),
+            };
             if hardlinked {
-                // The destination is durable as soon as the link succeeds. Mark the commit before
+                // The destination is visible as soon as the link succeeds. Mark the commit before
                 // best-effort temp cleanup so a cleanup failure cannot make Drop remove published
                 // data or make a lock caller report a successful exclusive acquisition as failed.
                 self.committed = true;
-                let s = self.sftp.clone();
+                let s = session.clone();
                 let temp = self.tmp_abs.clone();
                 if let Err(error) = self.block("remove linked staged file", async move {
                     s.remove_file(temp).await
                 }) {
+                    self.remember_abandoned_stage();
                     crate::log_warn!(
                         "sftp",
                         "sftp no-replace publication left a filtered temp file for later cleanup: {}",
@@ -126,26 +147,21 @@ impl SftpStaged {
         }
 
         let mut report = CommitReport::default();
-        if self.hint.mtime_ms.is_some() || self.hint.mode.is_some() {
-            let secs = self.hint.mtime_ms.map(|ms| (ms / 1000) as u32);
+        if self.hint.mtime_ms.is_some() {
+            let secs = self.hint.mtime_ms.map(super::seconds).transpose()?;
             let attrs = FileAttributes {
                 mtime: secs,
                 atime: secs,
-                permissions: self.hint.mode,
                 ..attrs_none()
             };
-            let s = self.sftp.clone();
+            let s = session.clone();
             let dst = self.dst_abs.clone();
             if let Err(e) = self.block("setstat after publication", async move {
                 s.set_metadata(dst, attrs).await
             }) {
-                if self.hint.mode.is_some() {
-                    report.mode_error = Some(e);
-                } else {
-                    report.mtime_error = Some(e);
-                }
-            } else if self.hint.mtime_ms.is_some() {
-                let s = self.sftp.clone();
+                report.mtime_error = Some(e);
+            } else {
+                let s = session.clone();
                 let dst = self.dst_abs.clone();
                 if let Ok(attributes) =
                     self.block("stat back", async move { s.symlink_metadata(dst).await })
@@ -156,26 +172,41 @@ impl SftpStaged {
         }
         Ok(report)
     }
+
+    fn resume(&mut self, error: VfsError) -> VfsResult<()> {
+        self.file.take();
+        let (session, file) =
+            self.upload
+                .reopen(&self.connection, &self.sftp, &self.tmp_abs, error)?;
+        self.sftp = session;
+        self.file = Some(file);
+        Ok(())
+    }
 }
 
 impl WriteStaged for SftpStaged {
+    fn enable_resume(&mut self) {
+        self.upload.enabled = true;
+    }
+
+    fn check_publish_session(&self) -> VfsResult<()> {
+        self.publish_session().map(drop)
+    }
+
+    fn resumed(&self) -> bool {
+        self.upload.resumed
+            || (self.upload.enabled
+                && self
+                    .connection
+                    .session()
+                    .is_ok_and(|session| !Arc::ptr_eq(&session, &self.sftp)))
+    }
+
     fn write(&mut self, buf: &[u8]) -> VfsResult<()> {
-        use tokio::io::AsyncWriteExt;
-        let d = self.timeout;
-        let f = self.file.as_mut().expect("write after seal");
-        match self
-            .rt
-            .block_on(async { tokio::time::timeout(d, f.write_all(buf)).await })
-        {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => Err(VfsError::new(
-                VfsErrorKind::Transient,
-                format!("sftp write failed: {e}"),
-            )),
-            Err(_) => Err(VfsError::new(
-                VfsErrorKind::Transient,
-                "sftp write timed out",
-            )),
+        let file = self.file.as_mut().expect("write after seal");
+        match self.upload.write(&self.connection, file, buf) {
+            Ok(()) => Ok(()),
+            Err(error) => self.resume(error),
         }
     }
 
@@ -185,53 +216,80 @@ impl WriteStaged for SftpStaged {
 
     fn seal(&mut self, fsync: bool) -> VfsResult<()> {
         use tokio::io::AsyncWriteExt;
-        let d = self.timeout;
-        if let Some(mut f) = self.file.take() {
-            let res = self.rt.block_on(async {
-                tokio::time::timeout(d, async {
-                    f.flush().await?;
-                    if fsync {
-                        // fsync@openssh.com — where the server lacks the extension this
-                        // fails, and per the preflight NeedsAck line that fails the file
-                        f.sync_all().await.map_err(std::io::Error::other)?;
-                    }
-                    f.shutdown().await
-                })
-                .await
-            });
-            match res {
-                Ok(Ok(())) => Ok(()),
-                Ok(Err(e)) => Err(VfsError::new(
-                    if fsync {
-                        VfsErrorKind::Protocol
-                    } else {
-                        VfsErrorKind::Transient
-                    },
-                    format!("sealing the staged file failed: {e}"),
-                )),
-                Err(_) => Err(VfsError::new(VfsErrorKind::Transient, "seal timed out")),
-            }
-        } else {
-            Ok(())
+        if fsync && !self.fsync_supported {
+            return Err(VfsError::unsupported(
+                "fsync requested but the SFTP server did not advertise fsync@openssh.com",
+            ));
         }
+        let mut retries = 0;
+        while let Some(mut file) = self.file.take() {
+            let conn = &self.connection;
+            let result = block_with_timeout(
+                conn.rt.handle(),
+                conn.timeout,
+                "seal SFTP stage",
+                None,
+                async {
+                    file.flush().await.map_err(stream_error)?;
+                    if let Some(mode) = self.hint.mode {
+                        file.set_metadata(FileAttributes {
+                            permissions: Some(mode),
+                            ..attrs_none()
+                        })
+                        .await
+                        .map_err(|e| map_sftp_err("set staged mode", e))?;
+                    }
+                    if fsync {
+                        file.sync_all()
+                            .await
+                            .map_err(|e| map_sftp_err("fsync stage", e))?;
+                    }
+                    file.shutdown().await.map_err(stream_error)
+                },
+            );
+            match result {
+                Ok(()) => self.upload.confirm(),
+                Err(error) if retries < MAX_REOPENS => {
+                    drop(file);
+                    retries += 1;
+                    self.resume(error)?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     fn staged_len(&self) -> VfsResult<u64> {
-        let s = self.sftp.clone();
-        let p = self.tmp_abs.clone();
-        let a = self.block("staged_len", async move { s.symlink_metadata(p).await })?;
-        Ok(a.size.unwrap_or(0))
+        let attrs = self.connection.read(|session| {
+            let conn = &self.connection;
+            if !Arc::ptr_eq(&self.sftp, session) {
+                block_with_timeout(
+                    conn.rt.handle(),
+                    conn.timeout,
+                    "check stage parents",
+                    None,
+                    super::resume::check_parents(session, &conn.root_abs, &self.tmp_abs),
+                )?;
+            }
+            self.block("staged_len", session.symlink_metadata(&self.tmp_abs))
+        })?;
+        let meta = super::meta_of(&attrs)?;
+        if meta.kind != super::VfsEntryKind::File {
+            return Err(VfsError::new(
+                VfsErrorKind::Protocol,
+                "stage is no longer a regular file",
+            ));
+        }
+        Ok(meta.size)
     }
 
     fn open_staged_read(&self) -> VfsResult<Box<dyn ReadStream>> {
-        let s = self.sftp.clone();
-        let p = self.tmp_abs.clone();
-        let file = self.block("open staged for read-back", async move { s.open(p).await })?;
-        Ok(Box::new(SftpRead {
-            rt: self.rt.clone(),
-            timeout: self.timeout,
-            file,
-        }))
+        SftpRead::open(
+            &self.connection,
+            self.tmp_abs.clone(),
+            ReadPurpose::Verify(self.verified_session.clone()),
+        )
     }
 
     fn commit(mut self: Box<Self>) -> VfsResult<CommitReport> {
@@ -247,17 +305,33 @@ impl Drop for SftpStaged {
     fn drop(&mut self) {
         if !self.committed {
             use tokio::io::AsyncWriteExt;
-            let d = self.timeout;
+            let d = self.connection.timeout;
             if let Some(mut f) = self.file.take() {
                 let _ = self
+                    .connection
                     .rt
                     .block_on(async { tokio::time::timeout(d, f.shutdown()).await });
             }
-            let s = self.sftp.clone();
+            let Ok(s) = self.connection.session() else {
+                self.remember_abandoned_stage();
+                return;
+            };
+            if !Arc::ptr_eq(&s, self.verified_session.get().unwrap_or(&self.sftp)) {
+                // A failed reopen can mean a substituted parent or stage. Its name
+                // alone no longer authorizes either unlink or deferred cleanup.
+                crate::log_warn!(
+                    "sftp",
+                    "Unverified staging path left untouched after reconnect"
+                );
+                return;
+            }
             let t = self.tmp_abs.clone();
-            let _ = self.rt.block_on(async {
+            let removed = self.connection.rt.block_on(async {
                 tokio::time::timeout(d, async move { s.remove_file(t).await }).await
             });
+            if !matches!(removed, Ok(Ok(_))) {
+                self.remember_abandoned_stage();
+            }
         }
     }
 }

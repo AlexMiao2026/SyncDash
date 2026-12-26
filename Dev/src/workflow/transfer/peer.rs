@@ -1,250 +1,418 @@
 //! In-process SSH transport for the peer lane, sharing `fs::ssh` authentication and host checks.
 //!
-//! SSH exec (RFC 4254 §6.5) carries a command string interpreted by the remote login shell.
-//! `PeerShell` therefore preserves POSIX and PowerShell quoting; the Windows UTF-8 prelude keeps
-//! non-ASCII paths off the OEM code page.
+//! SSH exec carries a command string interpreted by the remote login shell. Probe uses a
+//! restricted executable path until the remote OS is known. The subsequent commands quote
+//! each argument for that shell and bound each network wait independently of total job time.
 
+use std::future::Future;
 use std::io::{Error, ErrorKind, Read};
 use std::time::Duration;
-
-type UploadStream<'a> = (std::fs::File, &'a mut dyn FnMut(u64) -> std::io::Result<()>);
 
 use russh::ChannelMsg;
 
 use crate::fs::ssh;
 use crate::fs::vfs::cred::credentials_for;
-use crate::fs::vfs::spec::{parse, RootSpec};
+use crate::fs::vfs::spec::{default_port, is_peer_scheme, parse, EndpointSpec, RootSpec};
+use crate::obs::progress::RunCtx;
 
-/// Wrap in POSIX single quotes (an embedded single quote is escaped as '\'')
-fn shq(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
-}
+/// This peer protocol requires marker checks and length-checked package reception.
+pub const PEER_PROTOCOL: u32 = 1;
 
-/// Peer shell dialect: OpenSSH on Windows defaults to PowerShell.
-#[derive(Clone, Copy, PartialEq)]
+type UploadStream<'a> = (std::fs::File, &'a mut dyn FnMut(u64) -> std::io::Result<()>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PeerShell {
     Posix,
     PowerShell,
 }
 
 impl PeerShell {
-    pub fn from_os(os: &str) -> PeerShell {
-        if os == "windows" {
-            PeerShell::PowerShell
-        } else {
-            PeerShell::Posix
+    pub fn from_os(os: &str) -> std::io::Result<Self> {
+        match os {
+            "windows" => Ok(Self::PowerShell),
+            "linux" | "macos" => Ok(Self::Posix),
+            _ => Err(Error::new(ErrorKind::InvalidData, "unsupported peer OS")),
         }
     }
 }
 
-/// Quote for the peer dialect (inside PowerShell single quotes, an embedded single quote is written '').
-fn shq_for(shell: PeerShell, s: &str) -> String {
-    match shell {
-        PeerShell::Posix => shq(s),
-        PeerShell::PowerShell => format!("'{}'", s.replace('\'', "''")),
+/// The login shell is still unknown. Only a portable literal or a path with an
+/// unambiguous platform prefix can be used before the probe.
+pub fn probe_command(exe: &str) -> std::io::Result<String> {
+    if exe.is_empty()
+        || !exe
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/\\._-+: ~".contains(c))
+        || (exe.contains('~') && !exe.starts_with("~/"))
+    {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "peer exe must be a program path without shell syntax",
+        ));
     }
+    if !exe.contains(' ') {
+        return Ok(format!("{exe} probe"));
+    }
+    let shell = if exe.starts_with('/') || exe.starts_with("~/") {
+        PeerShell::Posix
+    } else if matches!(exe.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+    {
+        PeerShell::PowerShell
+    } else {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "use an absolute peer executable path when it contains spaces",
+        ));
+    };
+    Ok(peer_command(shell, exe, &["probe".into()]))
 }
 
-/// Assemble the peer syncdash invocation:
-/// - posix: exe left bare (so `~` expands), every argument through shq
-/// - powershell: `chcp 65001 >$null; & '<exe>' args...` (switch to UTF-8 first, or non-ASCII paths get mangled by the OEM code page)
-pub fn peer_command(shell: PeerShell, exe: &str, args: &[String]) -> String {
+fn quote(shell: PeerShell, s: &str) -> String {
     match shell {
-        PeerShell::Posix => {
-            let mut c = exe.to_string();
-            for a in args {
-                c.push(' ');
-                c.push_str(&shq(a));
-            }
-            c
-        }
+        PeerShell::Posix => format!("'{}'", s.replace('\'', r"'\''")),
         PeerShell::PowerShell => {
-            let mut c = format!("chcp 65001 >$null; & {}", shq_for(shell, exe));
-            for a in args {
-                c.push(' ');
-                c.push_str(&shq_for(shell, a));
+            // PowerShell also recognizes typographic single quotes as string delimiters.
+            let mut literal = String::from("'");
+            for ch in s.chars() {
+                if matches!(ch, '\'' | '\u{2018}'..='\u{201b}') {
+                    literal.push(ch);
+                }
+                literal.push(ch);
             }
-            c
+            literal.push('\'');
+            literal
         }
     }
 }
 
-/// A live session to one peer.
-///
-/// Held open across the calls of a single stage rather than reconnecting per command: the old
-/// transport paid a full handshake for every `ssh` invocation, and a compare stage makes several.
+pub fn peer_command(shell: PeerShell, exe: &str, args: &[String]) -> String {
+    let mut command = match shell {
+        PeerShell::Posix => match exe.strip_prefix("~/") {
+            // The leading tilde alone must be eligible for shell expansion.
+            Some(rest) => format!("~/{}", quote(shell, rest)),
+            None => quote(shell, exe),
+        },
+        PeerShell::PowerShell => format!("chcp 65001 >$null; & {}", quote(shell, exe)),
+    };
+    for arg in args {
+        command.push(' ');
+        command.push_str(&quote(shell, arg));
+    }
+    if shell == PeerShell::PowerShell {
+        // PowerShell's own exit status can otherwise hide a native command failure.
+        command.push_str("; if (-not $?) { exit 1 }; exit $LASTEXITCODE");
+    }
+    command
+}
+
+/// A live session is shared across all commands in one Compare or Apply stage.
 pub struct PeerSession {
     rt: tokio::runtime::Runtime,
     handle: russh::client::Handle<ssh::HostCheck>,
     host: String,
     timeout: Duration,
+    quiet_timeout: Duration,
 }
 
-/// Where a peer is and how to reach it, read off a `peer://` phrase.
 pub struct PeerAddr {
     pub host: String,
     pub port: u16,
     pub user: String,
 }
 
-/// `peer://[user@]host[:port]/…` → the address to dial. The user defaults to this machine's
-/// login name, matching what `ssh host` would have done.
-pub fn addr_of(phrase: &str) -> std::io::Result<PeerAddr> {
-    let RootSpec::Endpoint(r) = parse(phrase) else {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            format!("'{phrase}' is not a peer:// root"),
-        ));
-    };
-    Ok(PeerAddr {
+pub(crate) fn endpoint(phrase: &str) -> std::io::Result<EndpointSpec> {
+    if let RootSpec::Endpoint(r) = parse(phrase) {
+        if is_peer_scheme(&r.scheme) {
+            r.validate()
+                .map_err(|message| Error::new(ErrorKind::InvalidInput, message))?;
+            return Ok(r);
+        }
+    }
+    Err(Error::new(
+        ErrorKind::InvalidInput,
+        "expected a peer:// root",
+    ))
+}
+
+fn address(r: &EndpointSpec) -> PeerAddr {
+    PeerAddr {
         host: r.host.clone(),
-        port: r.port.unwrap_or(22),
+        port: r.port.unwrap_or_else(|| default_port(&r.scheme)),
         user: r.user.clone().unwrap_or_else(|| {
             std::env::var("USERNAME")
                 .or_else(|_| std::env::var("USER"))
                 .unwrap_or_default()
         }),
-    })
+    }
+}
+
+/// A peer with no explicit user uses the local login name.
+pub fn addr_of(phrase: &str) -> std::io::Result<PeerAddr> {
+    endpoint(phrase).map(|r| address(&r))
+}
+
+fn quiet_timeout(r: &EndpointSpec) -> Duration {
+    // Scans, chunk generation and package verification may read a large file
+    // on the peer without emitting any SSH channel data.
+    if r.opt("timeout").is_some() {
+        r.timeout()
+    } else {
+        Duration::from_secs(300)
+    }
+}
+
+/// Read-only commands can stop cooperatively even during a quiet scan. After handing
+/// Apply to the peer we must keep listening for its result to avoid reporting a false stop.
+async fn wait_for<T>(
+    timeout: Duration,
+    host: &str,
+    operation: &str,
+    ctx: Option<&RunCtx>,
+    future: impl Future<Output = T>,
+) -> std::io::Result<T> {
+    let mut future = std::pin::pin!(future);
+    let mut remaining = timeout;
+    loop {
+        let slice = if let Some(ctx) = ctx {
+            ctx.checkpoint()?;
+            remaining.min(Duration::from_millis(500))
+        } else {
+            remaining
+        };
+        match tokio::time::timeout(slice, future.as_mut()).await {
+            Ok(result) => return Ok(result),
+            Err(_) if remaining > slice => remaining -= slice,
+            Err(_) => {
+                return Err(Error::new(
+                    ErrorKind::TimedOut,
+                    format!("{operation} on {host} timed out after {timeout:?}"),
+                ))
+            }
+        }
+    }
 }
 
 impl PeerSession {
-    /// Dial and authenticate. `phrase` is the `peer://` root, used for the address and for naming
-    /// the root in any error the handshake raises.
     pub fn open(phrase: &str) -> std::io::Result<PeerSession> {
-        let a = addr_of(phrase)?;
-        let timeout = Duration::from_secs(20);
+        let spec = endpoint(phrase)?;
+        let a = address(&spec);
+        let timeout = spec.timeout();
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_io()
             .enable_time()
             .thread_name("syncdash-peer")
             .build()?;
-        let creds = credentials_for(&match parse(phrase) {
-            RootSpec::Endpoint(r) => r,
-            _ => unreachable!("addr_of already rejected a non-peer phrase"),
-        })
-        .map_err(std::io::Error::from)?;
+        let creds = credentials_for(&spec).map_err(Error::from)?;
         let session = rt
-            .block_on(async {
-                ssh::connect(&a.host, a.port, &a.user, &creds, timeout, phrase).await
-            })
-            .map_err(std::io::Error::from)?;
+            .block_on(ssh::connect(
+                &a.host,
+                a.port,
+                &a.user,
+                &creds,
+                timeout,
+                &spec.display(),
+            ))
+            .map_err(Error::from)?;
         Ok(PeerSession {
             rt,
             handle: session.handle,
             host: a.host,
             timeout,
+            quiet_timeout: quiet_timeout(&spec),
         })
     }
 
-    /// Run one command, collecting stdout. Stderr is forwarded to this process's own stderr, which
-    /// is where the far side's diagnostics used to land when `ssh` inherited it.
-    pub fn capture(&self, cmd: &str) -> std::io::Result<Vec<u8>> {
-        let (out, code) = self.run(cmd, None)?;
+    pub fn probe(&self, cmd: &str, ctx: &RunCtx) -> std::io::Result<Vec<u8>> {
+        self.capture_with_timeout(cmd, ctx, self.timeout)
+    }
+
+    pub fn capture(&self, cmd: &str, ctx: &RunCtx) -> std::io::Result<Vec<u8>> {
+        self.capture_with_timeout(cmd, ctx, self.quiet_timeout)
+    }
+
+    fn capture_with_timeout(
+        &self,
+        cmd: &str,
+        ctx: &RunCtx,
+        timeout: Duration,
+    ) -> std::io::Result<Vec<u8>> {
+        let (out, code) = self.run(cmd, None, Some(ctx), timeout)?;
         if code != 0 {
             return Err(Error::other(format!(
-                "ssh command failed on {} (exit {code}): {cmd}",
+                "SSH command failed on {} (exit {code})",
                 self.host
             )));
         }
         Ok(out)
     }
 
-    /// Run one command for its exit status alone.
     pub fn run_status(&self, cmd: &str) -> std::io::Result<bool> {
-        Ok(self.run(cmd, None)?.1 == 0)
+        Ok(self.run(cmd, None, None, self.quiet_timeout)?.1 == 0)
     }
 
-    /// Run one command with an already-open local file streamed to its stdin.
-    ///
-    /// `on_chunk` is called with each block's size as it leaves, and its `Err` stops the transfer
-    /// — which is the other half of being in-process. The old transport handed the file to a child
-    /// and learned nothing until it exited: a multi-gigabyte package showed no movement, and a
-    /// cancelled run kept uploading until it finished on its own.
     pub fn send_file(
         &self,
         cmd: &str,
         file: std::fs::File,
         on_chunk: &mut dyn FnMut(u64) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        let (_, code) = self.run(cmd, Some((file, on_chunk)))?;
+        let (_, code) = self.run(cmd, Some((file, on_chunk)), None, self.timeout)?;
         if code != 0 {
             return Err(Error::other(format!(
-                "stdin-ship to {} failed (exit {code}): {cmd}",
+                "package upload to {} failed (exit {code})",
                 self.host
             )));
         }
         Ok(())
     }
 
-    /// The one place a channel is opened, driven and closed.
     fn run(
         &self,
         cmd: &str,
-        mut upload: Option<UploadStream<'_>>,
+        upload: Option<UploadStream<'_>>,
+        read_ctx: Option<&RunCtx>,
+        response_timeout: Duration,
     ) -> std::io::Result<(Vec<u8>, u32)> {
         self.rt.block_on(async {
-            let mut ch = self.handle.channel_open_session().await.map_err(|e| {
-                Error::other(format!("cannot open a channel to {}: {e}", self.host))
-            })?;
-            ch.exec(true, cmd)
-                .await
-                .map_err(|e| Error::other(format!("exec refused by {}: {e}", self.host)))?;
+            let mut ch = wait_for(
+                self.timeout,
+                &self.host,
+                "opening SSH channel",
+                read_ctx,
+                self.handle.channel_open_session(),
+            )
+            .await?
+            .map_err(|e| Error::other(format!("cannot open a channel to {}: {e}", self.host)))?;
+            wait_for(
+                self.timeout,
+                &self.host,
+                "starting peer command",
+                read_ctx,
+                ch.exec(true, cmd),
+            )
+            .await?
+            .map_err(|e| Error::other(format!("exec refused by {}: {e}", self.host)))?;
 
-            if let Some((mut f, on_chunk)) = upload.take() {
-                // 256 KiB: large enough that the per-chunk window update is not the bottleneck,
-                // small enough that a cancel between chunks is felt quickly.
+            if let Some((mut f, on_chunk)) = upload {
                 let mut buf = vec![0u8; 256 * 1024];
                 loop {
                     let n = f.read(&mut buf)?;
                     if n == 0 {
                         break;
                     }
-                    ch.data(&buf[..n]).await.map_err(|e| {
-                        Error::other(format!("sending to {} failed: {e}", self.host))
-                    })?;
-                    // A cancel here abandons the channel: dropping it without eof tells the far
-                    // side's `recv` that the stream ended early, so it fails its hash check and
-                    // writes nothing. Half a package can never be applied.
+                    wait_for(
+                        self.timeout,
+                        &self.host,
+                        "sending package",
+                        None,
+                        ch.data(&buf[..n]),
+                    )
+                    .await?
+                    .map_err(|e| Error::other(format!("sending to {} failed: {e}", self.host)))?;
                     on_chunk(n as u64)?;
                 }
-                // The far side reads stdin to EOF; without this it waits forever.
-                ch.eof()
-                    .await
+                // The receiver checks the announced length before publishing the package.
+                wait_for(self.timeout, &self.host, "ending upload", None, ch.eof())
+                    .await?
                     .map_err(|e| Error::other(format!("eof to {} failed: {e}", self.host)))?;
             }
 
             let mut out = Vec::new();
-            let mut code: Option<u32> = None;
+            let mut code = None;
             loop {
-                let Ok(msg) = tokio::time::timeout(self.timeout, ch.wait()).await else {
-                    return Err(Error::other(format!(
-                        "{} went quiet for {:?} during: {cmd}",
-                        self.host, self.timeout
-                    )));
-                };
+                let msg = wait_for(
+                    response_timeout,
+                    &self.host,
+                    "waiting for peer output",
+                    read_ctx,
+                    ch.wait(),
+                )
+                .await?;
                 match msg {
-                    Some(ChannelMsg::Data { ref data }) => out.extend_from_slice(data),
-                    // ext 1 is stderr; it goes where it went before — this process's stderr
+                    Some(ChannelMsg::Data { ref data }) if read_ctx.is_some() => {
+                        out.extend_from_slice(data)
+                    }
                     Some(ChannelMsg::ExtendedData { ref data, ext: 1 }) => {
                         use std::io::Write as _;
                         let _ = std::io::stderr().write_all(data);
                     }
                     Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
+                    Some(ChannelMsg::Failure | ChannelMsg::ExitSignal { .. }) => {
+                        return Err(Error::other(format!(
+                            "SSH command aborted on {}",
+                            self.host
+                        )));
+                    }
                     Some(_) => {}
-                    // Channel closed. No exit status means the far side died without reporting
-                    // one; that is a failure, not a success with no news.
                     None => break,
                 }
             }
+            // A dropped connection without an exit status is never a successful Apply.
             Ok((out, code.unwrap_or(255)))
         })
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_probe_uses_a_program_path_before_the_shell_is_known() {
+        assert_eq!(probe_command("syncdash").unwrap(), "syncdash probe");
+        assert_eq!(
+            probe_command("~/my tools/syncdash").unwrap(),
+            "~/'my tools/syncdash' 'probe'"
+        );
+        assert!(probe_command(r"C:\Program Files\syncdash.exe")
+            .unwrap()
+            .contains(r"& 'C:\Program Files\syncdash.exe' 'probe'"));
+        for invalid in [
+            "",
+            "syncdash --help",
+            "syncdash;extra",
+            "syncdash\nextra",
+            "syncdash$var",
+        ] {
+            assert!(probe_command(invalid).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn a_quiet_scan_gets_more_time_by_default_and_honors_explicit_timeouts() {
+        let default = endpoint("peer://host/dir").unwrap();
+        assert_eq!(default.timeout(), Duration::from_secs(20));
+        assert_eq!(quiet_timeout(&default), Duration::from_secs(300));
+        let custom = endpoint("peer://host/dir|timeout=90").unwrap();
+        assert_eq!(custom.timeout(), Duration::from_secs(90));
+        assert_eq!(quiet_timeout(&custom), custom.timeout());
+    }
+
+    #[test]
+    fn stalled_io_times_out_and_a_cancelled_read_never_starts() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let stalled = rt.block_on(wait_for(
+            Duration::from_millis(2),
+            "host",
+            "test",
+            None,
+            std::future::pending::<()>(),
+        ));
+        assert_eq!(stalled.unwrap_err().kind(), ErrorKind::TimedOut);
+        let ctx = RunCtx::null();
+        ctx.ctl.request_cancel();
+        let cancelled = rt.block_on(wait_for(
+            Duration::from_secs(2),
+            "host",
+            "test",
+            Some(&ctx),
+            std::future::ready(()),
+        ));
+        assert_eq!(cancelled.unwrap_err().kind(), ErrorKind::Interrupted);
+    }
 
     /// Moving in-process removed the child process, not the shell: sshd still hands the command
     /// string to the far side's login shell, so both dialects still have to be quoted for.
@@ -255,9 +423,11 @@ mod tests {
             "syncdash",
             &["scan".into(), "/it's/here".into()],
         );
-        assert_eq!(c, r#"syncdash 'scan' '/it'\''s/here'"#);
-        // The executable stays bare so the peer shell still expands a leading `~`.
-        assert!(peer_command(PeerShell::Posix, "~/bin/syncdash", &[]).starts_with("~/bin/syncdash"));
+        assert_eq!(c, r#"'syncdash' 'scan' '/it'\''s/here'"#);
+        assert_eq!(
+            peer_command(PeerShell::Posix, "~/my tools/syncdash", &[]),
+            "~/'my tools/syncdash'"
+        );
     }
 
     #[test]
@@ -269,17 +439,21 @@ mod tests {
         );
         // chcp 65001 or a non-ASCII path arrives mangled by the OEM code page
         assert!(c.starts_with("chcp 65001 >$null; & 'sd.exe'"), "{c}");
-        assert!(c.ends_with("'C:\\it''s'"), "{c}");
+        assert!(
+            c.ends_with("'C:\\it''s'; if (-not $?) { exit 1 }; exit $LASTEXITCODE"),
+            "{c}"
+        );
+        assert_eq!(quote(PeerShell::PowerShell, "it’s"), "'it’’s'");
     }
 
     #[test]
     fn the_dialect_follows_the_probed_os() {
-        assert!(PeerShell::from_os("windows") == PeerShell::PowerShell);
-        assert!(PeerShell::from_os("macos") == PeerShell::Posix);
-        assert!(
-            PeerShell::from_os("") == PeerShell::Posix,
-            "unknown means posix, not a panic"
+        assert_eq!(
+            PeerShell::from_os("windows").unwrap(),
+            PeerShell::PowerShell
         );
+        assert_eq!(PeerShell::from_os("macos").unwrap(), PeerShell::Posix);
+        assert!(PeerShell::from_os("").is_err());
     }
 
     #[test]
@@ -297,5 +471,7 @@ mod tests {
         );
         // A non-peer phrase is a caller error, not something to dial anyway
         assert!(addr_of(r"D:\Code\x").is_err());
+        assert!(addr_of("sftp://ben@mac/x").is_err());
+        assert!(addr_of("peer://mac/x|timeout=0").is_err());
     }
 }

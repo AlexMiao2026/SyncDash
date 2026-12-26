@@ -17,8 +17,8 @@ job_id?: string,
  */
 mode: string,
 /**
- * Root phrase: a local path, or `scheme://…` for a VFS root (sftp/ftp/ftps/smb).
- * Plain strings so a phrase survives serde untouched; `vfs::spec::parse` routes it.
+ * A local path or a VFS root (ssh, sftp, ftp, ftps or smb).
+ * The root phrase survives serialization unchanged for transport selection by run.
  */
 source: string,
 /**
@@ -28,7 +28,7 @@ source: string,
  */
 targets: Array<string>,
 /**
- * Archive of the last sync, for sync mode; refreshed automatically after a successful apply
+ * Local archive of agreed entries for this sync pair, refreshed after a successful Apply.
  */
 archive: string | null,
 /**

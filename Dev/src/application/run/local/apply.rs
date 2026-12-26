@@ -49,6 +49,11 @@ pub fn preflight_resolved(
     target: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
 ) -> crate::pipeline::guard::Verdict {
     let mut verdict = crate::pipeline::guard::Verdict::default();
+    if let Err(error) = super::super::roots::check_resolved_pair(source.as_ref(), target.as_ref()) {
+        verdict.blockers.push(error.to_string());
+        return verdict;
+    }
+    // Compare records the translated local path or the VFS display phrase.
     let source_label = root_label(source);
     let target_label = root_label(target);
     if source_label != plan.header.source_root || target_label != plan.header.target_root {
@@ -175,33 +180,14 @@ pub fn apply_resolved_classified(
     ctx: &crate::obs::progress::RunCtx,
 ) -> super::super::ApplyExecution {
     use crate::obs::progress::ApplyOutcome;
-    // The plan must be the one made for THESE roots. The header carries the label the
-    // scan wrote: the local (possibly translated) path for local lanes, the display
-    // phrase for generic-lane roots.
-    if root_label(sv) != plan.header.source_root || root_label(tv) != plan.header.target_root {
-        let out = refuse_apply(
-            ctx,
-            ops.len(),
-            "resolve-roots",
-            format!(
-                "this plan was made for '{}' → '{}' but the job resolves to '{}' → '{}' — run compare again",
-                plan.header.source_root,
-                plan.header.target_root,
-                root_label(sv),
-                root_label(tv)
-            ),
-        );
-        return super::super::ApplyExecution::rejected(out.finish(ctx, t0));
-    }
-    // Write-side capability report: every gap is listed BEFORE anything is touched, so a run that
-    // departs from what the job asked for says so first. The list does not hold the run back; a
-    // capability the backend truly lacks surfaces as the failure of the operation that needs it.
+    // The capability report explains gaps. The same preflight used in review decides
+    // whether these connected roots can execute the selected operations.
     {
         let q = job.write_caps_query(sv.local_root().is_some(), tv.local_root().is_some());
         let wr = crate::pipeline::guard::caps::cap_report_write(&q, ops, &sv.caps(), &tv.caps());
         super::log_capability_list(ctx, "caps", &wr);
     }
-    let verdict = crate::pipeline::guard::run_all_vfs(ops, sv, tv, &plan.header, &job.guards());
+    let verdict = preflight_resolved(job, plan, ops, sv, tv);
     // Every warning reaches the run's own event stream, not only the process log. A deletion share
     // or an incomplete scan is now the whole signal rather than the preamble to a refusal, so a
     // reader of this run's transcript has to see it without going looking somewhere else.
@@ -229,6 +215,14 @@ pub fn apply_resolved_classified(
             sv,
             &super::super::effective_scan_opts(job, sv, tv),
             ctx,
+            |options| {
+                crate::pipeline::scan::scan_root(
+                    tv,
+                    options,
+                    ctx,
+                    crate::model::event::Phase::Refresh,
+                )
+            },
         );
         out.cancelled = ctx.ctl.cancelled();
         if !refreshed && !out.cancelled {

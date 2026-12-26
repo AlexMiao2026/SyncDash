@@ -14,10 +14,9 @@
 //! in this crate, `model` may use `foundation`, and `fs` may use both.
 //!
 //! Exported logging macros are the accepted upward edge from filesystem code into observability.
-//! There are three call sites, and they are deliberate: `fs/lock/` twice, where a heartbeat or
-//! release failure has no return channel because it happens on a background thread and in `Drop`,
-//! and `fs/vfs/sftp/staged.rs` once, on the same reasoning. `model` owns persisted vocabulary,
-//! not engines.
+//! `fs/lock/` reports heartbeat, fallback release and abandoned staging cleanup failures.
+//! `fs/vfs/sftp/` reports reconnect attempts, resume offsets and staging cleanup. These reports have no
+//! operation result of their own. `model` owns persisted vocabulary.
 //!
 //! The six per-domain `InvalidData` constructors are deliberate call-site vocabulary — each names
 //! which artifact was rejected across roughly 200 sites spanning L0 through L3 — and are settled
@@ -31,8 +30,8 @@
 //! SIGBUS instead of an `io::Error`, killing Apply before lease cleanup. Keeping blake3's mmap
 //! features disabled makes that unsafe path a compile error.
 //!
-//! A `peer://` root executes on the far-side SyncDash. Protocol roots such as `sftp://` are
-//! scanned and written by this process through `Vfs`.
+//! A `peer://` root executes on the far-side SyncDash. This process scans and writes
+//! both `ssh://` (system OpenSSH) and `sftp://` (built-in SSH) through one SFTP VFS.
 //!
 //! Platform-conditional code follows the seam rules in `Dev/ARCHITECTURE.md` ("Platform seams"):
 //! the supported hosts are declared once in `foundation::host`, `cfg` selects mechanisms rather

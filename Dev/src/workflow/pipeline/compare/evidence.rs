@@ -355,16 +355,13 @@ pub fn reverse_op(operation: &Op, metadata: &RowMeta) -> Option<Op> {
     };
     let reason = format!("reversed({})", operation.reason);
     match operation.action {
-        // Copy becomes Delete: the content evidence describes a file that is about to be removed,
-        // not written, so hash and mtime are dropped on purpose. `size` stays — it is what the
-        // deletion tally is measured in.
+        // Copy and Delete reverse around the same existing entry. Its digest or link
+        // target must still guard the delete or supply the copied content.
         Action::Copy => Some(Op {
             side: opposite_side,
             action: Action::Delete,
             from: None,
             mtime_ms: None,
-            hash: None,
-            link: None,
             reason,
             ..operation.clone()
         }),
@@ -398,7 +395,6 @@ pub fn reverse_op(operation: &Op, metadata: &RowMeta) -> Option<Op> {
             action: Action::Copy,
             from: None,
             mtime_ms: None,
-            hash: None,
             reason,
             ..operation.clone()
         }),

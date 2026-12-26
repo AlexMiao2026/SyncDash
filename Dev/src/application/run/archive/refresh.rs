@@ -1,26 +1,30 @@
 //! Rewriting the archive after a successful apply.
 //!
-//! Conflicted paths are excluded, always. An archive that claims agreement where there was none
-//! turns the next run's conflict into a silent overwrite — which is the failure this whole module
-//! exists to prevent, and the reason a refresh is skipped entirely when the apply did not fully
-//! succeed.
+//! A conflicting observation never becomes the baseline. When one file was deleted and
+//! the other edited, only their previous common version can establish the conflict again.
 
+use super::agreement::reconcile;
+use super::binding::{check, job_binding};
 use super::publish::*;
 use super::target::ArchiveTarget;
 use crate::job::Job;
-use crate::model::plan::{Action, Plan};
+use crate::model::event::{LogLevel, Phase};
+use crate::model::plan::Plan;
+use crate::model::table::TableArtifact;
 use crate::pipeline::scan;
 
-/// Refreshes the archive from the already-open source after a successful sync.
+/// Scan both roots only when there is an archive to publish. The caller owns the target
+/// transport, including the live session when the far end runs SyncDash itself.
 ///
-/// Conflicted paths remain absent so the next run reports them again. `opt` must be the effective
-/// comparison options because archive digests are only comparable within the same evidence tier.
-pub fn refresh_archive_with(
+/// Use the effective comparison options because archive digests are only comparable within
+/// the same evidence tier.
+pub(crate) fn refresh_archive_with(
     job: &Job,
     plan: &Plan,
     sv: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     opt: &scan::ScanOptions,
     ctx: &crate::obs::progress::RunCtx,
+    scan_target: impl FnOnce(&scan::ScanOptions) -> std::io::Result<TableArtifact>,
 ) -> bool {
     let Some(arch_path) = &job.archive else {
         ctx.log(
@@ -30,15 +34,16 @@ pub fn refresh_archive_with(
         );
         return true;
     };
-    let conflicted: std::collections::HashSet<&str> = plan
-        .ops
-        .iter()
-        .filter(|o| o.action == Action::Conflict)
-        .map(|o| o.path.as_str())
-        .collect();
-    let mut snap = match scan::scan_root(sv, opt, ctx, crate::model::event::Phase::Refresh) {
-        Ok(snap) => snap,
-        Err(e) => {
+    let scans = scan::scan_root(sv, opt, ctx, Phase::Refresh)
+        .map_err(|e| ("source", e))
+        .and_then(|source| {
+            scan_target(opt)
+                .map(|target| (source, target))
+                .map_err(|e| ("target", e))
+        });
+    let (mut snap, target) = match scans {
+        Ok(pair) => pair,
+        Err((side, e)) => {
             if crate::obs::progress::is_cancelled(&e) && ctx.ctl.cancelled() {
                 return false;
             }
@@ -47,7 +52,7 @@ pub fn refresh_archive_with(
                 ts_ms: crate::foundation::time::now_ms(),
                 path: arch_path.display().to_string(),
                 action: "archive-scan".into(),
-                side: "source".into(),
+                side: side.into(),
                 message: e.to_string(),
             });
             return false;
@@ -62,17 +67,42 @@ pub fn refresh_archive_with(
             0,
         );
         pp.checkpoint()?;
-        // The generation chain distinguishes one-generation lag from concurrent modification.
+        if snap.header.root != plan.header.source_root
+            || target.header.root != plan.header.target_root
+            || snap.header.host != plan.header.source_host
+            || target.header.host != plan.header.target_host
+            || snap.header.evidence != target.header.evidence
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "archive refresh did not observe the compared roots at the same evidence tier",
+            ));
+        }
+        let binding = job_binding(job, &snap.header, &target.header)?;
         let archive = ArchiveTarget::open_for_write(arch_path)?;
         let lock = archive.acquire_lock()?;
         let previous = archive.load_or_migrate(&lock)?;
-        snap.header.kind = crate::model::table::TableKind::Archive;
-        snap.entries
-            .retain(|entry| !conflicted.contains(entry.path().as_str()));
-        snap.header.entry_count = snap.entries.len() as u64;
-        if let Some(prev) = &previous {
-            crate::model::table::roll_generations(&mut snap.entries, &prev.entries);
-        }
+        let usable = match previous.as_ref() {
+            Some(old) if !check(&old.header, &binding)? => {
+                let digest = hash_file(&archive.parent, &archive.relative)?;
+                let backup = archive.migration_path(&format!("{digest}.unbound.backup"))?;
+                publish_immutable_copy(&archive.parent, &archive.relative, &backup, &digest)?;
+                ctx.log(
+                    LogLevel::Warn,
+                    "run",
+                    format!(
+                        "unbound archive retained beside the new archive at {}",
+                        backup.as_str()
+                    ),
+                );
+                None
+            }
+            Some(old) if old.header.evidence == snap.header.evidence => Some(old),
+            _ => None,
+        };
+        reconcile(job, plan, &mut snap, &target, usable);
+        snap.header.root = binding;
+        pp.checkpoint()?;
         write_archive_to(
             &archive,
             &lock,

@@ -6,6 +6,8 @@ pub mod tree;
 mod archive_tier;
 mod guards;
 mod lanes;
+#[cfg(target_os = "macos")]
+mod openssh;
 mod unicode;
 
 use std::sync::Arc;

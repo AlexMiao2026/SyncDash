@@ -2,10 +2,12 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::fs::lock::RootLock;
+use crate::model::plan::Side;
 use crate::obs::progress::{PhaseProgress, RunCtx};
 
 pub(super) struct ApplyLeaseGuard {
-    locks: (crate::fs::lock::RootLock, crate::fs::lock::RootLock),
+    locks: (RootLock, RootLock),
     source_lost: std::sync::Arc<AtomicBool>,
     target_lost: std::sync::Arc<AtomicBool>,
     stop_watcher: std::sync::Arc<AtomicBool>,
@@ -18,12 +20,20 @@ fn lease_loss_error() -> std::io::Error {
     std::io::Error::other("root lock ownership was lost; apply stopped before the next mutation")
 }
 
+/// Count a failed release and ownership loss on the same root only once.
+pub(super) fn finish_root(lock: &mut RootLock, side: Side, pp: &PhaseProgress<'_>) -> u64 {
+    if let Err(error) = lock.finish() {
+        let side = side.as_str();
+        let message = format!("could not release the {side} root lock: {error}");
+        eprintln!("ERR  {message}");
+        pp.error("", "release-lock", side, &message);
+        return 1;
+    }
+    u64::from(lock.lease_lost())
+}
+
 impl ApplyLeaseGuard {
-    pub(super) fn new(
-        source: crate::fs::lock::RootLock,
-        target: crate::fs::lock::RootLock,
-        ctx: &RunCtx,
-    ) -> Self {
+    pub(super) fn new(source: RootLock, target: RootLock, ctx: &RunCtx) -> Self {
         let source_lost = source.lease_loss_signal();
         let target_lost = target.lease_loss_signal();
         let stop_watcher = std::sync::Arc::new(AtomicBool::new(false));
@@ -33,11 +43,19 @@ impl ApplyLeaseGuard {
         let watcher_stop = stop_watcher.clone();
         let watcher_announced = loss_announced.clone();
         let watcher_ctx = ctx.clone();
+        let reconnect_stops = [source.reconnect_stop.clone(), target.reconnect_stop.clone()];
         let watcher = std::thread::spawn(move || {
             while !watcher_stop.load(Ordering::Acquire) {
-                if watcher_source.load(Ordering::Acquire) || watcher_target.load(Ordering::Acquire)
-                {
+                let lost = watcher_source.load(Ordering::Acquire)
+                    || watcher_target.load(Ordering::Acquire);
+                if lost || watcher_ctx.ctl.cancelled() {
+                    for stop in &reconnect_stops {
+                        stop.request();
+                    }
                     watcher_ctx.ctl.set_paused(false);
+                    if !lost {
+                        break;
+                    }
                     if !watcher_announced.swap(true, Ordering::AcqRel) {
                         watcher_ctx.log(
                             crate::model::event::LogLevel::Error,
@@ -96,6 +114,16 @@ impl ApplyLeaseGuard {
         } else {
             Ok(())
         }
+    }
+
+    /// Finish both roots before Apply reports success and permits archive refresh.
+    pub(super) fn finish(mut self, pp: &PhaseProgress<'_>) -> u64 {
+        let source_errors = finish_root(&mut self.locks.0, Side::Source, pp);
+        let target_errors = finish_root(&mut self.locks.1, Side::Target, pp);
+        if self.lost() {
+            self.announce_loss();
+        }
+        source_errors + target_errors
     }
 }
 

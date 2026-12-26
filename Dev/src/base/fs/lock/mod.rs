@@ -4,9 +4,12 @@
 //! generation-specific claim name with an atomic no-replace commit; release is a separate,
 //! owner-specific immutable record. No guard updates or deletes a shared claim, so an old guard
 //! cannot touch or release a later owner's lease.
+//! After an interrupted SFTP run, only a local record made by the stopped owner
+//! can authorize finishing that exact release on a subsequent Apply.
 
 mod artifact;
 mod ledger;
+mod pending;
 mod record_store;
 
 #[cfg(test)]
@@ -17,15 +20,17 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
 
 use crate::fs::vfs::error::VfsErrorKind;
-use crate::fs::vfs::Vfs;
+use crate::fs::vfs::{ReconnectGuard, Vfs};
 
 use self::artifact::{
-    claim_name, heartbeat_name, invalid_lock, LockAnchor, LockClaim, LockHeartbeat, LOCK_PROTOCOL,
+    claim_name, heartbeat_name, invalid_lock, release_name, LockAnchor, LockClaim, LockHeartbeat,
+    LOCK_PROTOCOL,
 };
 use self::ledger::{
-    claim_is_current, inspect_ledger, lease_identity_is_current, occupied_error, release_claim,
+    inspect_ledger, lease_identity_is_current, occupied_error, release_claim,
+    verified_lease_records,
 };
-use self::record_store::{ensure_anchor, publish_record, read_anchor};
+use self::record_store::{ensure_anchor, publish_record};
 
 #[cfg(not(test))]
 const HEARTBEAT_MS: u64 = 4000;
@@ -42,14 +47,29 @@ pub struct RootLock {
     claim: LockClaim,
     heartbeat_stop: Option<Sender<()>>,
     lease_lost: Arc<AtomicBool>,
+    pub(crate) reconnect_stop: Arc<crate::fs::vfs::ReconnectStop>,
     heartbeat: Option<std::thread::JoinHandle<()>>,
+    pending: Option<pending::PendingReleases>,
 }
 
 impl RootLock {
     pub fn acquire_vfs(vfs: &Arc<dyn Vfs>) -> std::io::Result<Self> {
+        Self::acquire(vfs, pending::PendingReleases::for_root(vfs))
+    }
+
+    fn acquire(
+        vfs: &Arc<dyn Vfs>,
+        pending: Option<pending::PendingReleases>,
+    ) -> std::io::Result<Self> {
         let anchor = ensure_anchor(vfs)?;
         let claim = loop {
             let state = inspect_ledger(vfs, &anchor)?;
+            if let (Some(store), Some(latest)) = (&pending, &state.latest) {
+                if store.complete(vfs, &anchor, latest, state.latest_released)? {
+                    // Another contender may already have acquired the next generation.
+                    continue;
+                }
+            }
             let generation = match state.latest {
                 Some(ref latest) if !state.latest_released => {
                     return Err(occupied_error(vfs, latest));
@@ -74,7 +94,11 @@ impl RootLock {
             match publish_record(vfs, &path, &candidate) {
                 Ok(()) => break candidate,
                 Err(publish_error) => {
-                    let after = inspect_ledger(vfs, &anchor)?;
+                    let after = inspect_ledger(vfs, &anchor).map_err(|error| {
+                        // An unacknowledged exclusive claim may already be visible. No
+                        // operation will run under this candidate once we return an error.
+                        pending::defer(pending.as_ref(), vfs, &candidate, error)
+                    })?;
                     match after.latest {
                         // A backend may report a durability/transport error after the atomic
                         // namespace operation already succeeded. The immutable body identifies
@@ -100,19 +124,22 @@ impl RootLock {
             generation: claim.generation,
             owner_id: claim.owner_id.clone(),
         };
-        if let Err(error) = publish_record(vfs, &heartbeat_path, &heartbeat_record) {
-            let _ = release_claim(vfs, &claim);
-            return Err(error.into());
-        }
-        match read_anchor(vfs)? {
-            Some(current) if current == anchor && claim_is_current(vfs, &claim) => {}
-            _ => {
-                let _ = release_claim(vfs, &claim);
-                return Err(invalid_lock(
-                    "root lock anchor or claim changed during acquisition; refusing to start apply",
-                ));
+        let records = match publish_record(vfs, &heartbeat_path, &heartbeat_record)
+            .map_err(std::io::Error::from)
+            .and_then(|_| verified_lease_records(vfs, &anchor, &claim))
+        {
+            Ok(records) => records,
+            Err(error) => {
+                pending::release(pending.as_ref(), vfs, &anchor, &claim)?;
+                return Err(error);
             }
-        }
+        };
+        let reconnect_stop = Arc::new(crate::fs::vfs::ReconnectStop::default());
+        vfs.set_reconnect_guard(Some(ReconnectGuard {
+            stop: reconnect_stop.clone(),
+            records,
+            release: release_name(&claim.ledger_id, claim.generation, &claim.owner_id),
+        }));
 
         let (heartbeat_stop, heartbeat_wake) = mpsc::channel();
         let lease_lost = Arc::new(AtomicBool::new(false));
@@ -166,7 +193,9 @@ impl RootLock {
             claim,
             heartbeat_stop: Some(heartbeat_stop),
             lease_lost,
+            reconnect_stop,
             heartbeat: Some(heartbeat),
+            pending,
         })
     }
 
@@ -185,17 +214,26 @@ impl RootLock {
         }
         current
     }
+
+    /// Finish once, after the last mutation. A failed remote release must be
+    /// visible to the caller before it decides whether to refresh the archive.
+    pub(crate) fn finish(&mut self) -> std::io::Result<()> {
+        let Some(stop) = self.heartbeat_stop.take() else {
+            return Ok(());
+        };
+        let _ = stop.send(());
+        if let Some(heartbeat) = self.heartbeat.take() {
+            let _ = heartbeat.join();
+        }
+        let result = pending::release(self.pending.as_ref(), &self.vfs, &self.anchor, &self.claim);
+        self.vfs.set_reconnect_guard(None);
+        result
+    }
 }
 
 impl Drop for RootLock {
     fn drop(&mut self) {
-        if let Some(stop) = self.heartbeat_stop.take() {
-            let _ = stop.send(());
-        }
-        if let Some(heartbeat) = self.heartbeat.take() {
-            let _ = heartbeat.join();
-        }
-        if let Err(error) = release_claim(&self.vfs, &self.claim) {
+        if let Err(error) = self.finish() {
             crate::log_warn!(
                 "root-lock",
                 "could not publish release for root lock generation {} on {}: {}",

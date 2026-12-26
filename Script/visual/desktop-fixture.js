@@ -107,9 +107,9 @@
     return events;
   }
 
-  const pathInfo = path => ({
-    readiness: path ? 'ready' : 'empty', exists: !!path, is_dir: !!path, has_marker: !!path,
-  });
+  const pathInfo = path => path?.startsWith('ssh://')
+    ? { readiness: 'deferred', exists: null, is_dir: null, has_marker: null }
+    : { readiness: path ? 'ready' : 'empty', exists: !!path, is_dir: !!path, has_marker: !!path };
   function read(command, args) {
     switch (command) {
       case 'plugin:event|listen': return args.handler;
@@ -131,7 +131,8 @@
       case 'job_file_schema': return { on_disk: 4, current: 4 };
       case 'junk_presets': return [];
       case 'inspect_paths': return {
-        source: pathInfo(args.source), target: pathInfo(args.target), warnings: [], notes: [],
+        source: pathInfo(args.source), target: pathInfo(args.target), warnings: [],
+        notes: args.target?.startsWith('ssh://') ? [workspaceSample.sshTargetNote] : [],
       };
       case 'latest_run_records': return records.map(record => ({ job_id: record.subject.binding.job_id, record }));
       case 'log_runs': return records.filter(r => !args.jobId || args.jobId === r.subject.binding.job_id);

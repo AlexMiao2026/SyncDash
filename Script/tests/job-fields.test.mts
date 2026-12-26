@@ -41,3 +41,13 @@ test('job form refuses an empty target list before IPC', () => {
     field: 'targets',
   });
 });
+
+test('job form preserves remote folder case and OpenSSH options through editing', () => {
+  const base = job();
+  base.source = 'ssh://studio/srv/Audio';
+  base.targets = ['ssh://Alice@host:2222/srv/Archive|timeout=45', '/Volumes/Audio'];
+  const result = formToJob(jobToForm(base, 'Audio'), base);
+  assert.ok(!('error' in result));
+  assert.equal(result.job.source, base.source);
+  assert.deepEqual(result.job.targets, base.targets);
+});

@@ -23,6 +23,28 @@ pub(super) fn read_record<T: DeserializeOwned>(
     vfs: &Arc<dyn Vfs>,
     path: &str,
 ) -> std::io::Result<Option<T>> {
+    Ok(read_serialized_record(vfs, path)?.map(|(record, _)| record))
+}
+
+/// Retain the exact published bytes when validating a lease for reconnect.
+/// Re-encoding a decoded record can silently change its representation.
+pub(super) fn verified_record<T: DeserializeOwned + PartialEq>(
+    vfs: &Arc<dyn Vfs>,
+    path: &str,
+    expected: &T,
+) -> std::io::Result<Vec<u8>> {
+    match read_serialized_record::<T>(vfs, path)? {
+        Some((record, bytes)) if record == *expected => Ok(bytes),
+        _ => Err(invalid_lock(format!(
+            "root lock record {path:?} changed or disappeared"
+        ))),
+    }
+}
+
+fn read_serialized_record<T: DeserializeOwned>(
+    vfs: &Arc<dyn Vfs>,
+    path: &str,
+) -> std::io::Result<Option<(T, Vec<u8>)>> {
     let reader = match vfs.open_read(path) {
         Ok(reader) => reader,
         Err(error) if error.kind == VfsErrorKind::NotFound => return Ok(None),
@@ -35,9 +57,9 @@ pub(super) fn read_record<T: DeserializeOwned>(
             "{path} exceeds the {MAX_LOCK_BYTES}-byte lock-record limit"
         )));
     }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|error| invalid_lock(format!("cannot decode lock record {path:?}: {error}")))
+    let record = serde_json::from_slice(&bytes)
+        .map_err(|error| invalid_lock(format!("cannot decode lock record {path:?}: {error}")))?;
+    Ok(Some((record, bytes)))
 }
 
 pub(super) fn publish_record<T: Serialize>(
@@ -58,7 +80,7 @@ pub(super) fn publish_record<T: Serialize>(
     Ok(())
 }
 
-pub(super) fn read_anchor(vfs: &Arc<dyn Vfs>) -> std::io::Result<Option<LockAnchor>> {
+fn read_anchor(vfs: &Arc<dyn Vfs>) -> std::io::Result<Option<LockAnchor>> {
     let anchor = read_record::<LockAnchor>(vfs, LOCK_NAME)?;
     if let Some(anchor) = &anchor {
         validate_anchor(anchor)?;

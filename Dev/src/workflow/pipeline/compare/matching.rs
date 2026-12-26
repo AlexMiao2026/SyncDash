@@ -19,7 +19,7 @@ pub(crate) fn mtime_outside_window(left: i64, right: i64, window_ms: i64) -> boo
     window_ms < 0 || left.abs_diff(right) > window_ms as u64
 }
 
-pub(super) fn files_equal(a: &ObservedEntry, b: &ObservedEntry, win_ms: i64) -> bool {
+pub(crate) fn files_equal(a: &ObservedEntry, b: &ObservedEntry, win_ms: i64) -> bool {
     let (Some(a), Some(b)) = (a.as_file(), b.as_file()) else {
         return false;
     };
@@ -49,19 +49,51 @@ pub(super) fn evidence_missing(a: &ObservedEntry, b: &ObservedEntry) -> bool {
             .is_some_and(|file| file.identity.is_unreadable())
 }
 
-/// Which generation of archive entry `r` the content of `e` corresponds to:
-/// `Some(0)` = matches what the archive currently records, `Some(n)` = the n-th historic generation, `None` = the archive has never seen it.
-/// Lower generation numbers are newer, distinguishing a lagging side from a concurrent edit.
-pub(super) fn generation_of(e: &ObservedEntry, r: &ObservedEntry, win_ms: i64) -> Option<usize> {
-    if files_equal(e, r, win_ms) {
-        return Some(0);
+/// A disputed sample can be re-read for two live files, but an archive has no bytes to
+/// re-read. It cannot authorize deleting or replacing a survivor whose timestamp changed.
+pub(crate) fn matches_archive(live: &ObservedEntry, archived: &ObservedEntry, win_ms: i64) -> bool {
+    let (Some(current), Some(old)) = (live.as_file(), archived.as_file()) else {
+        return false;
+    };
+    files_equal(live, archived, win_ms)
+        && !(matches!(
+            current.identity,
+            FileIdentityObservation::SampledBlake3 { .. }
+        ) && mtime_outside_window(current.mtime_ms, old.mtime_ms, win_ms))
+}
+
+/// Generation zero is current. A sample without a corroborating timestamp cannot safely
+/// identify either a lagging side or a new edit to replay over the current generation.
+pub(super) enum Generation {
+    Known(usize),
+    New,
+    Disputed,
+}
+
+pub(super) fn generation_of(
+    e: &ObservedEntry,
+    r: Option<&ObservedEntry>,
+    win_ms: i64,
+) -> Generation {
+    let Some(r) = r else {
+        return Generation::New;
+    };
+    if matches_archive(e, r, win_ms) {
+        return Generation::Known(0);
     }
-    let identity = &e.as_file()?.identity;
-    r.as_file()?
+    let (Some(live), Some(old)) = (e.as_file(), r.as_file()) else {
+        return Generation::Disputed;
+    };
+    let previous = old
         .previous_identities
         .iter()
-        .position(|previous| previous == identity)
-        .map(|index| index + 1)
+        .position(|previous| previous == &live.identity);
+    if matches!(live.identity, FileIdentityObservation::SampledBlake3 { .. })
+        && (old.identity == live.identity || previous.is_some())
+    {
+        return Generation::Disputed;
+    }
+    previous.map_or(Generation::New, |index| Generation::Known(index + 1))
 }
 
 /// The subtrees neither side may be judged inside, folded to comparison keys.
@@ -74,20 +106,24 @@ pub(super) fn generation_of(e: &ObservedEntry, r: &ObservedEntry, win_ms: i64) -
 ///
 /// Suppressing at the key layer rather than at each decision site is deliberate: `map_of` is the
 /// one door every comparison walks through, so a new decision site cannot forget to ask.
-pub(super) struct UnreadScope {
+pub(crate) struct UnreadScope {
     prefixes: Vec<String>,
     case_insensitive: bool,
 }
 
 impl UnreadScope {
     pub(super) fn of(source: &TableArtifact, target: &TableArtifact, ci: bool) -> Self {
-        let mut prefixes: Vec<String> = source
+        let paths = source
             .header
             .unread_paths
             .iter()
             .chain(target.header.unread_paths.iter())
-            .map(|path| norm_key(path.as_str(), ci))
-            .collect();
+            .map(|path| path.as_str());
+        Self::from_paths(paths, ci)
+    }
+
+    pub(crate) fn from_paths<'a>(paths: impl Iterator<Item = &'a str>, ci: bool) -> Self {
+        let mut prefixes: Vec<String> = paths.map(|path| norm_key(path, ci)).collect();
         prefixes.sort();
         prefixes.dedup();
         Self {
@@ -118,7 +154,7 @@ impl UnreadScope {
         self.covers_key(&norm_key(path, self.case_insensitive))
     }
 
-    fn covers_key(&self, mut key: &str) -> bool {
+    pub(crate) fn covers_key(&self, mut key: &str) -> bool {
         if self.is_empty() {
             return false;
         }

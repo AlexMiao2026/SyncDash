@@ -121,6 +121,8 @@ test('the generated vectors still carry the rows that are hard to keep aligned',
     // A link publishes no content and is measured on neither side, so it stays sizeless.
     ['update/source/symlink/unmeasured', (vector) => vector.reversed?.link != null && vector.reversed.size == null, 'keeps the link and no size'],
     ['delete/target/measured/unmeasured', (vector) => vector.reversed?.action === 'copy', 'a delete reverses into a copy'],
+    ['copy/source/measured/both_sides', (vector) => !!vector.reversed?.hash && vector.reversed.hash === vector.op.hash, 'keeps the digest for a reversed deletion'],
+    ['copy/source/symlink/unmeasured', (vector) => !!vector.reversed?.link && vector.reversed.link === vector.op.link, 'keeps the target of a reversed link deletion'],
     ['conflict/source/measured/both_sides', (vector) => vector.reversed === null, 'a report never reverses'],
     // No counterpart on the other side: this is the row whose `metas` entry is elided on the wire.
     ['copy/target/measured/unmeasured', (vector) => vector.reconstructed_meta.src !== null && vector.reconstructed_meta.dst === null, 'reconstructs its sole side'],

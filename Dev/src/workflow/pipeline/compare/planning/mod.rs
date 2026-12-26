@@ -13,9 +13,12 @@ use crate::model::table::{
     FileIdentityObservation, ObservedEntry, ObservedEntryKind, TableArtifact,
 };
 
-use super::entries::{observed_file, observed_path, push_copy};
+use super::entries::{observed_file, observed_path, push_unpaired_file};
 use super::matching::moves::{detect_moves, move_reason};
-use super::matching::{evidence_missing, files_equal, generation_of, map_of, UnreadScope};
+use super::matching::Generation::{Known, New};
+use super::matching::{
+    evidence_missing, files_equal, generation_of, map_of, matches_archive, UnreadScope,
+};
 use super::policy::CompareOptions;
 
 fn unread_paths(snapshot: &TableArtifact) -> Vec<String> {
@@ -170,21 +173,16 @@ pub fn compare(
                     });
                 }
                 for a in rest_adds {
-                    push_copy(&mut ops, Side::Target, a, "only-in-source");
+                    push_unpaired_file(&mut ops, Action::Copy, Side::Target, a, "only-in-source");
                 }
                 for d in rest_dels {
-                    ops.push(Op {
-                        side: Side::Target,
-                        action: Action::Delete,
-                        path: observed_path(d),
-                        from: None,
-                        size: Some(observed_file(d).size),
-                        mtime_ms: None,
-                        hash: None,
-                        link: None,
-                        mode: None,
-                        reason: "gone-from-source".into(),
-                    });
+                    push_unpaired_file(
+                        &mut ops,
+                        Action::Delete,
+                        Side::Target,
+                        d,
+                        "gone-from-source",
+                    );
                 }
                 let (s_dirs, _) = map_of(source, ObservedEntryKind::Directory, &unread);
                 let (t_dirs, _) = map_of(target, ObservedEntryKind::Directory, &unread);
@@ -209,7 +207,7 @@ pub fn compare(
                 }
             } else {
                 for a in adds {
-                    push_copy(&mut ops, Side::Target, a, "only-in-source");
+                    push_unpaired_file(&mut ops, Action::Copy, Side::Target, a, "only-in-source");
                 }
             }
         }
@@ -255,10 +253,9 @@ pub fn compare(
                             // One side merely being **behind** (stuck on some old version) is not a concurrent edit —
                             // syncthing achieves the same thing with PreviousBlocksHash
                             // (`lib/protocol/bep_fileinfo.go:200-207`).
-                            // generation_of returns 0 = matches the archive's current generation, 1..n = the n-th historic generation.
                             let r = archive_entry(se);
-                            let sg = r.and_then(|r| generation_of(se, r, win));
-                            let tg = r.and_then(|r| generation_of(te, r, win));
+                            let sg = generation_of(se, r, win);
+                            let tg = generation_of(te, r, win);
                             let push_to_source = |ops: &mut Vec<Op>, why: &str| {
                                 ops.push(Op {
                                     side: Side::Source,
@@ -289,16 +286,16 @@ pub fn compare(
                             };
                             match (sg, tg) {
                                 // source sits on a known version, target has new content → target changed it
-                                (Some(_), None) => push_to_source(&mut ops, "target-changed"),
-                                (None, Some(_)) => push_to_target(&mut ops, "source-changed"),
+                                (Known(_), New) => push_to_source(&mut ops, "target-changed"),
+                                (New, Known(_)) => push_to_target(&mut ops, "source-changed"),
                                 // Both sides sit on known versions but at different generations → the newer generation wins; not a conflict
-                                (Some(a), Some(b)) if a < b => {
+                                (Known(a), Known(b)) if a < b => {
                                     push_to_target(&mut ops, "target-behind-by-generations")
                                 }
-                                (Some(a), Some(b)) if a > b => {
+                                (Known(a), Known(b)) if a > b => {
                                     push_to_source(&mut ops, "source-behind-by-generations")
                                 }
-                                // Neither side's content was ever seen by the archive → a genuine concurrent edit
+                                // Concurrent edits and disputed samples both need conflict handling.
                                 _ => ops.push(Op {
                                     side: Side::Target,
                                     action: Action::Conflict,
@@ -358,7 +355,7 @@ pub fn compare(
                     None => {
                         if has_archive {
                             if let Some(r) = archive_entry(se) {
-                                if files_equal(se, r, win) {
+                                if matches_archive(se, r, win) {
                                     del_on_source.push(se);
                                 } else {
                                     ops.push(Op {
@@ -387,7 +384,7 @@ pub fn compare(
                 }
                 if has_archive {
                     if let Some(r) = archive_entry(te) {
-                        if files_equal(te, r, win) {
+                        if matches_archive(te, r, win) {
                             del_on_target.push(te);
                         } else {
                             ops.push(Op {
@@ -453,38 +450,28 @@ pub fn compare(
                     });
                 }
                 for a in rest_s_adds {
-                    push_copy(&mut ops, Side::Target, a, "added-on-source");
+                    push_unpaired_file(&mut ops, Action::Copy, Side::Target, a, "added-on-source");
                 }
                 for a in rest_t_adds {
-                    push_copy(&mut ops, Side::Source, a, "added-on-target");
+                    push_unpaired_file(&mut ops, Action::Copy, Side::Source, a, "added-on-target");
                 }
                 for d in rest_del_t {
-                    ops.push(Op {
-                        side: Side::Target,
-                        action: Action::Delete,
-                        path: observed_path(d),
-                        from: None,
-                        size: Some(observed_file(d).size),
-                        mtime_ms: None,
-                        hash: None,
-                        link: None,
-                        mode: None,
-                        reason: "deleted-on-source".into(),
-                    });
+                    push_unpaired_file(
+                        &mut ops,
+                        Action::Delete,
+                        Side::Target,
+                        d,
+                        "deleted-on-source",
+                    );
                 }
                 for d in rest_del_s {
-                    ops.push(Op {
-                        side: Side::Source,
-                        action: Action::Delete,
-                        path: observed_path(d),
-                        from: None,
-                        size: Some(observed_file(d).size),
-                        mtime_ms: None,
-                        hash: None,
-                        link: None,
-                        mode: None,
-                        reason: "deleted-on-target".into(),
-                    });
+                    push_unpaired_file(
+                        &mut ops,
+                        Action::Delete,
+                        Side::Source,
+                        d,
+                        "deleted-on-target",
+                    );
                 }
             } else {
                 let t_only: HashMap<&str, &str> = t_adds
@@ -521,38 +508,28 @@ pub fn compare(
                     }
                 }
                 for a in s_adds {
-                    push_copy(&mut ops, Side::Target, a, "only-in-source");
+                    push_unpaired_file(&mut ops, Action::Copy, Side::Target, a, "only-in-source");
                 }
                 for a in t_adds {
-                    push_copy(&mut ops, Side::Source, a, "only-in-target");
+                    push_unpaired_file(&mut ops, Action::Copy, Side::Source, a, "only-in-target");
                 }
                 for d in del_on_target {
-                    ops.push(Op {
-                        side: Side::Target,
-                        action: Action::Delete,
-                        path: observed_path(d),
-                        from: None,
-                        size: Some(observed_file(d).size),
-                        mtime_ms: None,
-                        hash: None,
-                        link: None,
-                        mode: None,
-                        reason: "deleted-on-source".into(),
-                    });
+                    push_unpaired_file(
+                        &mut ops,
+                        Action::Delete,
+                        Side::Target,
+                        d,
+                        "deleted-on-source",
+                    );
                 }
                 for d in del_on_source {
-                    ops.push(Op {
-                        side: Side::Source,
-                        action: Action::Delete,
-                        path: observed_path(d),
-                        from: None,
-                        size: Some(observed_file(d).size),
-                        mtime_ms: None,
-                        hash: None,
-                        link: None,
-                        mode: None,
-                        reason: "deleted-on-target".into(),
-                    });
+                    push_unpaired_file(
+                        &mut ops,
+                        Action::Delete,
+                        Side::Source,
+                        d,
+                        "deleted-on-target",
+                    );
                 }
             }
         }

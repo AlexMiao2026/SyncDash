@@ -41,6 +41,34 @@ fn sftp_shaped(name: &str) -> Arc<dyn Vfs> {
 }
 
 #[test]
+fn missing_sftp_fsync_blocks_only_durable_writes_to_that_server() {
+    let local = Arc::new(MemVfs::new("local")) as Arc<dyn Vfs>;
+    let remote = Arc::new(MemVfs::new("remote").without(|caps| {
+        caps.protocol = "sftp";
+        caps.fsync = Support::No;
+    })) as Arc<dyn Vfs>;
+    corpus::write_bytes(&local, "new", b"local", 1_767_225_600_000);
+    let mut job = bare_job();
+    job.fsync = true;
+    let (_, ctx) = watched();
+    let check = |job: &crate::job::Job, source: &Arc<dyn Vfs>, target: &Arc<dyn Vfs>| {
+        let plan = crate::run::local::compare_resolved(job, source, target, &ctx)
+            .unwrap()
+            .plan;
+        crate::run::local::preflight_resolved(job, &plan, &plan.ops, source, target)
+    };
+    let blocked = check(&job, &local, &remote);
+    assert!(blocked
+        .blockers
+        .iter()
+        .any(|msg| msg.contains("fsync@openssh.com")));
+    corpus::write_bytes(&remote, "remote", b"remote", 1_767_225_600_000);
+    assert!(check(&job, &remote, &local).ok());
+    job.fsync = false;
+    assert!(check(&job, &local, &remote).ok());
+}
+
+#[test]
 fn sftp_shaped_pipeline_smoke() {
     let source = sftp_shaped("e2e-sftp-source");
     let target = sftp_shaped("e2e-sftp-target");
@@ -105,6 +133,22 @@ fn ftp_list_only_compares_but_refuses_before_write() {
         text.contains("root lock"),
         "the missing exclusive publication must still be listed before the run: {text}"
     );
+}
+
+#[test]
+fn unsupported_remote_lease_leaves_both_roots_untouched() {
+    let source = Arc::new(MemVfs::new("lease-source")) as Arc<dyn Vfs>;
+    let target = ftp_list_only("lease-target");
+    let options = crate::pipeline::apply::ApplyOptions {
+        dry_run: false,
+        ..Default::default()
+    };
+    let (transcript, context) = watched();
+    let result = crate::pipeline::apply::apply_vfs(&[], &source, &target, &options, &context);
+    assert_eq!(result.errors, 1);
+    assert!(transcript.text().contains("target root lock"));
+    assert!(source.read_dir("").unwrap().is_empty());
+    assert!(target.read_dir("").unwrap().is_empty());
 }
 
 fn live_lane(lane: &str, base_url: &str, pipeline_required: bool) {

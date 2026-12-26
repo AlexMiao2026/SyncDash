@@ -37,6 +37,7 @@ enum Node {
 pub struct MemVfs {
     id: String,
     caps: VfsCaps,
+    simulate_resume: bool,
     tree: Arc<Mutex<BTreeMap<String, Node>>>,
     read_hook: Arc<Mutex<Option<ReadHook>>>,
     commit_hook: Arc<Mutex<Option<CommitHook>>>,
@@ -102,6 +103,7 @@ impl MemVfs {
         MemVfs {
             id: id.to_string(),
             caps: default_caps(),
+            simulate_resume: false,
             tree: Arc::new(Mutex::new(tree)),
             read_hook: Arc::new(Mutex::new(None)),
             commit_hook: Arc::new(Mutex::new(None)),
@@ -116,6 +118,30 @@ impl MemVfs {
     pub fn without(mut self, f: impl FnOnce(&mut VfsCaps)) -> MemVfs {
         f(&mut self.caps);
         self
+    }
+
+    /// Signal a reconnect only on streams the copy lane explicitly opens for resumption.
+    pub fn resuming_transfers(mut self) -> MemVfs {
+        self.caps.protocol = "sftp";
+        self.simulate_resume = true;
+        self
+    }
+
+    fn reader(&self, rel: &str, resumed: bool) -> VfsResult<Box<dyn ReadStream>> {
+        match self.tree.lock().unwrap().get(rel) {
+            Some(Node::File { data, .. }) => Ok(Box::new(MemRead {
+                data: data.clone(),
+                pos: 0,
+                rel: rel.to_owned(),
+                hook: self.read_hook.lock().unwrap().clone(),
+                resumed,
+            })),
+            Some(_) => Err(VfsError::new(
+                VfsErrorKind::Io,
+                format!("'{rel}' is not a file"),
+            )),
+            None => Err(not_found(rel)),
+        }
     }
 
     pub fn failing_set_mtime(mut self, kind: VfsErrorKind) -> MemVfs {
@@ -259,19 +285,11 @@ impl Vfs for MemVfs {
     }
 
     fn open_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>> {
-        match self.tree.lock().unwrap().get(rel) {
-            Some(Node::File { data, .. }) => Ok(Box::new(MemRead {
-                data: data.clone(),
-                pos: 0,
-                rel: rel.to_owned(),
-                hook: self.read_hook.lock().unwrap().clone(),
-            })),
-            Some(_) => Err(VfsError::new(
-                VfsErrorKind::Io,
-                format!("'{rel}' is not a file"),
-            )),
-            None => Err(not_found(rel)),
-        }
+        self.reader(rel, false)
+    }
+
+    fn open_transfer_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>> {
+        self.reader(rel, self.simulate_resume)
     }
 
     fn read_range(&self, rel: &str, off: u64, len: u32) -> VfsResult<Vec<u8>> {
@@ -312,6 +330,8 @@ impl Vfs for MemVfs {
     fn open_write(&self, rel: &str, hint: &WriteHint) -> VfsResult<Box<dyn WriteStaged>> {
         Ok(Box::new(MemStaged {
             rel: rel.to_string(),
+            simulate_resume: self.simulate_resume,
+            resume_enabled: false,
             buf: Vec::new(),
             mtime_ms: hint.mtime_ms,
             mode: hint.mode,
@@ -458,6 +478,7 @@ struct MemRead {
     pos: usize,
     rel: String,
     hook: Option<ReadHook>,
+    resumed: bool,
 }
 
 impl std::io::Read for MemRead {
@@ -475,6 +496,10 @@ impl std::io::Read for MemRead {
 }
 
 impl ReadStream for MemRead {
+    fn resumed(&self) -> bool {
+        self.resumed
+    }
+
     fn block_size(&self) -> usize {
         64 * 1024
     }
@@ -485,6 +510,8 @@ impl ReadStream for MemRead {
 /// satisfied by construction rather than by cleanup.
 struct MemStaged {
     rel: String,
+    simulate_resume: bool,
+    resume_enabled: bool,
     buf: Vec<u8>,
     mtime_ms: Option<i64>,
     mode: Option<u32>,
@@ -497,6 +524,12 @@ struct MemStaged {
 }
 
 impl WriteStaged for MemStaged {
+    fn enable_resume(&mut self) {
+        self.resume_enabled = true;
+    }
+    fn resumed(&self) -> bool {
+        self.simulate_resume && self.resume_enabled
+    }
     fn write(&mut self, buf: &[u8]) -> VfsResult<()> {
         self.buf.extend_from_slice(buf);
         Ok(())
@@ -519,6 +552,7 @@ impl WriteStaged for MemStaged {
             pos: 0,
             rel: self.rel.clone(),
             hook: None,
+            resumed: false,
         }))
     }
     fn commit(self: Box<Self>) -> VfsResult<CommitReport> {

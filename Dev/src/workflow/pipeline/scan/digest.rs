@@ -105,11 +105,12 @@ where
     }
     for off in [0u64, size / 2, size.saturating_sub(SAMPLE_CHUNK as u64)] {
         stream.seek(SeekFrom::Start(off))?;
+        let expected = (size - off).min(SAMPLE_CHUNK as u64) as usize;
         let mut read = 0usize;
-        while read < SAMPLE_CHUNK {
-            let n = stream.read(&mut buf[read..SAMPLE_CHUNK])?;
+        while read < expected {
+            let n = stream.read(&mut buf[read..expected])?;
             if n == 0 {
-                break;
+                return Err(incomplete_sample(off, expected, read));
             }
             read += n;
             on_read(n as u64);
@@ -121,10 +122,18 @@ where
     ))
 }
 
-pub(super) fn sampled_digest_vfs<P>(
+fn incomplete_sample(offset: u64, expected: usize, read: usize) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::UnexpectedEof,
+        format!("incomplete sample at offset {offset}: expected {expected} bytes, read {read}"),
+    )
+}
+
+pub(crate) fn sampled_digest_vfs<P>(
     vfs: &dyn crate::fs::vfs::Vfs,
     rel: &str,
     size: u64,
+    mut checkpoint: impl FnMut() -> std::io::Result<()>,
     mut on_read: P,
 ) -> Result<crate::model::digest::Blake3Digest, crate::fs::vfs::error::VfsError>
 where
@@ -133,8 +142,13 @@ where
     let mut hasher = blake3::Hasher::new();
     hasher.update(&size.to_le_bytes());
     for off in [0u64, size / 2, size.saturating_sub(SAMPLE_CHUNK as u64)] {
-        let buf = vfs.read_range(rel, off, SAMPLE_CHUNK as u32)?;
+        checkpoint()?;
+        let expected = (size - off).min(SAMPLE_CHUNK as u64) as usize;
+        let buf = vfs.read_range(rel, off, expected as u32)?;
         on_read(buf.len() as u64);
+        if buf.len() != expected {
+            return Err(incomplete_sample(off, expected, buf.len()).into());
+        }
         hasher.update(&buf);
     }
     Ok(crate::model::digest::Blake3Digest::from_hash(
@@ -207,6 +221,27 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_final_samples_never_become_digests() {
+        let data = vec![1u8; SAMPLE_MIN as usize - 1];
+        let error = sampled_digest_stream(
+            &mut std::io::Cursor::new(&data),
+            SAMPLE_MIN,
+            &mut Vec::new(),
+            |_| {},
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+
+        let root = crate::fs::vfs::memory::MemVfs::new("short-sample");
+        root.seed_bytes("file", &data, 1);
+        let mut read = 0;
+        let error =
+            sampled_digest_vfs(&root, "file", SAMPLE_MIN, || Ok(()), |n| read += n).unwrap_err();
+        assert!(error.to_string().contains("incomplete sample"));
+        assert_eq!(read, effective_read(SAMPLE_MIN, true) - 1);
+    }
 
     #[test]
     fn sampled_digest_catches_edge_edits_only() {

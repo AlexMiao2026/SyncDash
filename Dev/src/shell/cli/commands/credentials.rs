@@ -1,21 +1,33 @@
 use crate::cli::args::{Cmd, CredCmd};
 
+fn stored_account(phrase: &str) -> Result<String, String> {
+    use syncdash::fs::vfs::spec::{parse, RootSpec};
+    let RootSpec::Endpoint(spec) = parse(phrase) else {
+        return Err("expected a network root with a username".into());
+    };
+    spec.validate_account()?;
+    if spec.scheme == "ssh" {
+        return Err(
+            "ssh:// uses OpenSSH identities and the local agent. Use sftp:// for a stored password"
+                .into(),
+        );
+    }
+    syncdash::fs::vfs::cred::account_for(&spec)
+        .ok_or_else(|| "the phrase needs a username to identify the credential owner".into())
+}
+
 pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
     match command {
         Cmd::Cred { cmd } => {
             use syncdash::fs::vfs::cred;
-            use syncdash::fs::vfs::spec::{parse, RootSpec};
             match cmd {
                 CredCmd::Set { phrase, stdin } => {
-                    let RootSpec::Endpoint(r) = parse(&phrase) else {
-                        eprintln!(
-                            "not a network endpoint phrase: {phrase} (expected scheme://user@host/...)"
-                        );
-                        return Ok(2);
-                    };
-                    let Some(acc) = cred::account_for(&r) else {
-                        eprintln!("the phrase names no user — spell it scheme://user@host/... so the credential has an owner");
-                        return Ok(2);
+                    let acc = match stored_account(&phrase) {
+                        Ok(account) => account,
+                        Err(error) => {
+                            eprintln!("{error}");
+                            return Ok(2);
+                        }
                     };
                     let pw = if stdin {
                         use std::io::Read as _;
@@ -35,13 +47,12 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
                     Ok(0)
                 }
                 CredCmd::Rm { phrase } => {
-                    let RootSpec::Endpoint(r) = parse(&phrase) else {
-                        eprintln!("not a network endpoint phrase: {phrase}");
-                        return Ok(2);
-                    };
-                    let Some(acc) = cred::account_for(&r) else {
-                        eprintln!("the phrase names no user");
-                        return Ok(2);
+                    let acc = match stored_account(&phrase) {
+                        Ok(account) => account,
+                        Err(error) => {
+                            eprintln!("{error}");
+                            return Ok(2);
+                        }
                     };
                     if cred::delete_secret(&acc).map_err(std::io::Error::from)? {
                         println!("removed: {acc}");
@@ -64,6 +75,16 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
                     let v = syncdash::fs::vfs::open(&phrase).map_err(std::io::Error::from)?;
                     match v.connect() {
                         Ok(()) => {
+                            let root = v.stat("").map_err(std::io::Error::from)?;
+                            if !root.is_some_and(|meta| {
+                                meta.kind == syncdash::fs::vfs::VfsEntryKind::Directory
+                            }) {
+                                eprintln!(
+                                    "connected, but the root is missing or is not a directory: {}",
+                                    v.display()
+                                );
+                                return Ok(1);
+                            }
                             println!("connected: {}", v.display());
                             if let Some(info) = v.server_info() {
                                 println!("  {info}");
@@ -84,5 +105,28 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
             }
         }
         _ => unreachable!("credential handler received another command"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credential_commands_reject_inline_secrets_and_unusable_accounts_before_store_access() {
+        assert_eq!(
+            stored_account("peer://user@host").unwrap(),
+            "peer://user@host:22"
+        );
+        assert!(!stored_account("sftp://user:CANARY@host/data")
+            .unwrap_err()
+            .contains("CANARY"));
+        assert!(stored_account("ssh://user@host/data")
+            .unwrap_err()
+            .contains("OpenSSH"));
+        assert_eq!(
+            stored_account("sftp://user@host/data").unwrap(),
+            "sftp://user@host:22"
+        );
     }
 }

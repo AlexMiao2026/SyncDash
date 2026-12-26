@@ -19,38 +19,12 @@ fn is_valid_move_identity_digest(hash: &str) -> bool {
     crate::model::digest::is_blake3_hex(crate::model::digest::digest_body(hash))
 }
 
-fn is_ordered_move_source_recreation(ops: &[Op], moving: &Op, mutation: &Op) -> bool {
-    // `Update` always reads this same relative path from `other`, i.e. the opposite root. The
-    // scheduler runs the whole Move class before Update regardless of serialized plan order, so
-    // this is a deliberate consume-then-recreate chain rather than two writers racing one name.
-    // Reasons are deliberately excluded: imported plans must not gain authority by spoofing text.
-    moving.action == Action::Move
-        && mutation.action == Action::Update
-        && moving.side == mutation.side
-        && moving.from.as_deref() == Some(mutation.path.as_str())
-        && mutation.from.is_none()
-        && ops
-            .iter()
-            .filter(|candidate| {
-                candidate.action == Action::Move
-                    && candidate.side == moving.side
-                    && candidate.from == moving.from
-            })
-            .count()
-            == 1
-        && ops
-            .iter()
-            .filter(|candidate| {
-                mutates_path(candidate)
-                    && candidate.side == mutation.side
-                    && candidate.path == mutation.path
-            })
-            .count()
-            == 1
-}
-
-pub(super) fn validate_operation_paths(ops: &[Op]) -> Result<(), String> {
-    let mut mutations = std::collections::HashSet::new();
+/// An Update may recreate the name consumed by exactly one Move. Match by side and
+/// path in either serialization order. Reasons in an imported plan confer no authority.
+pub(super) fn validate_operation_paths(
+    ops: &[Op],
+) -> Result<std::collections::HashSet<(bool, &str)>, String> {
+    let mut mutations = std::collections::HashMap::new();
     let mut move_sources = std::collections::HashSet::new();
     for op in ops.iter().filter(|op| op.action.is_executable()) {
         let operation_path = crate::foundation::path::RootRelativePath::try_from(op.path.as_str())
@@ -107,27 +81,11 @@ pub(super) fn validate_operation_paths(ops: &[Op]) -> Result<(), String> {
                     op.side.as_str()
                 ));
             }
-            let planned_recreation = ops.iter().any(|mutation| {
-                mutation.path == from && is_ordered_move_source_recreation(ops, op, mutation)
-            });
-            if mutations.contains(&source_key) && !planned_recreation {
-                return Err(format!(
-                    "move source is also mutated by another operation on the same side: {from}"
-                ));
-            }
         }
         if mutates_path(op) {
             let mutation_key = (op.side == Side::Source, op.path.as_str());
-            let planned_recreation = ops
-                .iter()
-                .any(|moving| is_ordered_move_source_recreation(ops, moving, op));
-            if move_sources.contains(&mutation_key) && !planned_recreation {
-                return Err(format!(
-                    "move source is also mutated by another operation on the same side: {}",
-                    op.path
-                ));
-            }
-            if !mutations.insert(mutation_key) {
+            let can_recreate = op.action == Action::Update && op.from.is_none();
+            if mutations.insert(mutation_key, can_recreate).is_some() {
                 return Err(format!(
                     "duplicate mutation for {} path: {}",
                     op.side.as_str(),
@@ -136,7 +94,16 @@ pub(super) fn validate_operation_paths(ops: &[Op]) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    for key in &move_sources {
+        if mutations.get(key) == Some(&false) {
+            return Err(format!(
+                "move source is also mutated by another operation on the same side: {}",
+                key.1
+            ));
+        }
+    }
+    move_sources.retain(|key| mutations.contains_key(key));
+    Ok(move_sources)
 }
 
 /// Imported plans can bypass comparison, so known Windows naming semantics are enforced again at

@@ -54,6 +54,32 @@ fn contend(vfs: &Arc<dyn Vfs>, contenders: usize) -> Vec<Option<u64>> {
 }
 
 #[test]
+fn reconnect_records_retain_published_bytes_and_reject_a_different_owner() {
+    let memory = MemVfs::new("reconnect-evidence");
+    let anchor = LockAnchor {
+        protocol: LOCK_PROTOCOL,
+        ledger_id: crate::fs::vfs::random_name_token().unwrap(),
+    };
+    let mut anchor_bytes = serde_json::to_vec_pretty(&anchor).unwrap();
+    anchor_bytes.push(b'\n');
+    memory.seed_bytes(LOCK_NAME, &anchor_bytes, 1);
+    let vfs: Arc<dyn Vfs> = Arc::new(memory);
+    let guard = RootLock::acquire_vfs(&vfs).unwrap();
+    let records = verified_lease_records(&vfs, &anchor, &guard.claim).unwrap();
+    assert_eq!(records[0], (LOCK_NAME.to_owned(), anchor_bytes));
+    assert_eq!(
+        records[1],
+        (
+            claim_name(&anchor.ledger_id, guard.claim.generation),
+            serde_json::to_vec(&guard.claim).unwrap()
+        )
+    );
+    let mut other = guard.claim.clone();
+    other.owner_id = crate::fs::vfs::random_name_token().unwrap();
+    assert!(verified_lease_records(&vfs, &anchor, &other).is_err());
+}
+
+#[test]
 fn concurrent_contenders_publish_exactly_one_initial_claim() {
     let vfs = memory_root("lock-race");
     let outcomes = contend(&vfs, 12);

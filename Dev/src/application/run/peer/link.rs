@@ -4,6 +4,8 @@
 /// on a connection retained from Compare.
 pub struct PeerLink {
     pub host: String,
+    /// Hostname stamped by the peer itself, which may differ from its SSH address or alias.
+    pub peer_host: String,
     pub executable: String,
     pub peer_root: String,
     /// A local path serving the *same* tree the peer syncs — the `|mount=` option.

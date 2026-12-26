@@ -9,7 +9,7 @@ use crate::obs::progress::{ApplyOutcome, PhaseProgress, RunCtx};
 
 use super::execute::preservation::default_trash;
 use super::execute::schedule::{run_class, Counters, Shared};
-use super::lease::ApplyLeaseGuard;
+use super::lease::{finish_root, ApplyLeaseGuard};
 use super::ApplyOptions;
 
 /// Execute five ordered mutation classes over a backend pair with progress and cancellation.
@@ -21,23 +21,27 @@ pub(super) fn execute(
     opt: &ApplyOptions,
     ctx: &RunCtx,
 ) -> ApplyOutcome {
-    let validation = super::validation::validate_operation_paths(ops).and_then(|()| {
+    let validation = super::validation::validate_operation_paths(ops).and_then(|recreations| {
         super::validation::validate_operation_name_rules(
             ops,
             source.caps().name_rules,
             target.caps().name_rules,
-        )
+        )?;
+        Ok(recreations)
     });
-    if let Err(error) = validation {
-        crate::log_error!("apply", "refusing plan before writes: {error}");
-        return ApplyOutcome {
-            done: 0,
-            skipped: ops.len() as u64,
-            errors: 1,
-            bytes_copied: 0,
-            cancelled: false,
-        };
-    }
+    let recreations = match validation {
+        Ok(recreations) => recreations,
+        Err(error) => {
+            crate::log_error!("apply", "refusing plan before writes: {error}");
+            return ApplyOutcome {
+                done: 0,
+                skipped: ops.len() as u64,
+                errors: 1,
+                bytes_copied: 0,
+                cancelled: false,
+            };
+        }
+    };
     // Apply's totals are known before it starts: the UI percentage formula is valid from t=0
     let items_total = ops.iter().filter(|o| o.action.is_executable()).count() as u64;
     let bytes_total: u64 = ops
@@ -87,6 +91,19 @@ pub(super) fn execute(
         return out;
     }
 
+    for (side, root) in [(Side::Source, source), (Side::Target, target)] {
+        if let Some(reason) =
+            crate::pipeline::guard::roots::write_blocker(side, root.as_ref(), ops, opt.fsync)
+        {
+            ctx.log(crate::model::event::LogLevel::Error, "apply", reason);
+            pp.fail();
+            return ApplyOutcome {
+                skipped: ops.len() as u64,
+                errors: 1,
+                ..Default::default()
+            };
+        }
+    }
     let source_local_root = source.local_root().cloned();
     let target_local_root = target.local_root().cloned();
     let trash = opt.trash.clone().unwrap_or_else(default_trash);
@@ -105,7 +122,7 @@ pub(super) fn execute(
     // timestamp remains visible during Pause but never authorizes stale takeover. Backends without
     // exclusive staged-file publication are blocked by capability preflight and fail closed here too.
     let lease_guard = {
-        let ls = match crate::fs::lock::RootLock::acquire_vfs(source) {
+        let mut ls = match crate::fs::lock::RootLock::acquire_vfs(source) {
             Ok(l) => l,
             Err(e) => {
                 crate::log_error!("apply", "cannot lock source root: {e}");
@@ -125,7 +142,7 @@ pub(super) fn execute(
                 return ApplyOutcome {
                     done: 0,
                     skipped: ops.len() as u64,
-                    errors: 1,
+                    errors: 1 + finish_root(&mut ls, Side::Source, &pp),
                     bytes_copied: 0,
                     cancelled: false,
                 };
@@ -142,7 +159,7 @@ pub(super) fn execute(
                 return ApplyOutcome {
                     done: 0,
                     skipped: ops.len() as u64,
-                    errors: 1,
+                    errors: 1 + lease_guard.finish(&pp),
                     bytes_copied: 0,
                     cancelled: false,
                 };
@@ -176,6 +193,10 @@ pub(super) fn execute(
         mkdir_memo: Mutex::new(std::collections::HashSet::new()),
         mtime_fixes: Mutex::new(Vec::new()),
         delta_saved: AtomicU64::new(0),
+        recreations: recreations
+            .into_iter()
+            .map(|key| (key, std::sync::atomic::AtomicBool::new(false)))
+            .collect(),
     };
 
     let mut moves: Vec<&Op> = Vec::new();
@@ -282,16 +303,16 @@ pub(super) fn execute(
         &acc,
     );
     let done = acc.done.load(Ordering::Relaxed);
-    let lease_lost = lease_guard.lost();
+    let lease_errors = lease_guard.finish(&pp);
+    let recorded = u64::from(acc.lease_failure_recorded.load(Ordering::Relaxed));
     let mut out = ApplyOutcome {
         done,
         skipped: acc.skipped.load(Ordering::Relaxed),
-        errors: acc.errors.load(Ordering::Relaxed)
-            + u64::from(lease_lost && !acc.lease_failure_recorded.load(Ordering::Relaxed)),
+        errors: acc.errors.load(Ordering::Relaxed) + lease_errors.saturating_sub(recorded),
         bytes_copied: pp.counts().2,
         cancelled: ctx.ctl.cancelled(),
     };
-    if lease_lost {
+    if lease_errors > 0 {
         pp.fail();
         out.cancelled = false;
     } else {

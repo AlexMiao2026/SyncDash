@@ -92,10 +92,16 @@ pub(super) fn collect(
                         continue;
                     }
                     let res = if sampled && p.size >= SAMPLE_MIN {
-                        sampled_digest_vfs(vfs.as_ref(), p.relative.as_str(), p.size, |n| {
-                            actual_bytes_read.fetch_add(n, Ordering::Relaxed);
-                            pp.add_bytes(n, p.relative.as_str());
-                        })
+                        sampled_digest_vfs(
+                            vfs.as_ref(),
+                            p.relative.as_str(),
+                            p.size,
+                            || pp.checkpoint(),
+                            |n| {
+                                actual_bytes_read.fetch_add(n, Ordering::Relaxed);
+                                pp.add_bytes(n, p.relative.as_str());
+                            },
+                        )
                     } else {
                         full_hash_vfs(vfs.as_ref(), p.relative.as_str(), p.size, pp, |n| {
                             actual_bytes_read.fetch_add(n, Ordering::Relaxed);

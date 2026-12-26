@@ -156,7 +156,10 @@ pub(super) fn scan_vfs(
             schema: TABLE_SCHEMA,
             kind: TableKind::Snapshot,
             root: vfs.display(),
-            host: crate::foundation::machine::host_name(),
+            host: vfs
+                .resolved_host()
+                .map(str::to_owned)
+                .unwrap_or_else(crate::foundation::machine::host_name),
             os: caps.protocol.to_string(),
             scanned_at_ms: started,
             duration_ms: t0.elapsed().as_millis() as u64,

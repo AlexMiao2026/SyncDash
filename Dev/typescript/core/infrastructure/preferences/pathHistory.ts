@@ -1,3 +1,4 @@
+import { isLocalPathSuggestion } from '#core/domain/paths/pathSuggestions.ts';
 import { preferenceErrorMessage, type PreferenceStorage } from './preferenceStorage.ts';
 
 export interface PathHistoryLoad {
@@ -8,13 +9,17 @@ export interface PathHistoryLoad {
 const PATH_HISTORY_KEY = 'sd.path-history.v1';
 const MAX_PATH_HISTORY = 12;
 
+function historyKey(path: string): string {
+  return isLocalPathSuggestion(path) ? path.toLowerCase() : path;
+}
+
 function validatedPaths(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.some((path) => typeof path !== 'string')) return null;
   const unique = new Set<string>();
   const paths: string[] = [];
   for (const rawPath of value) {
     const path = rawPath.trim();
-    const identity = path.toLowerCase();
+    const identity = historyKey(path);
     if (!path || unique.has(identity)) continue;
     unique.add(identity);
     paths.push(path);
@@ -46,9 +51,10 @@ export function loadPathHistory(storage: PreferenceStorage): PathHistoryLoad {
 export function addPathToHistory(paths: string[], candidate: string): string[] {
   const path = candidate.trim();
   if (!path) return paths;
+  const identity = historyKey(path);
   return [
     path,
-    ...paths.filter((existing) => existing.toLowerCase() !== path.toLowerCase()),
+    ...paths.filter((existing) => historyKey(existing) !== identity),
   ].slice(0, MAX_PATH_HISTORY);
 }
 

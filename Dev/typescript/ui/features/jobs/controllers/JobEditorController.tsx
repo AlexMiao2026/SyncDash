@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { firstLocalPath } from '#core/domain/paths/pathSuggestions.ts';
 import {
   RIGOR_PRESETS, applyRigorPresetDefaults, detectRigor, formToJob,
   jobToForm, windowsScheduledTaskCommand,
@@ -227,13 +228,9 @@ export function JobEditorController(props: JobEditorProps) {
     pickerRequest.current = request;
     const isDir = kind === 'dir';
     try {
-      const currentValue = String(loadedForm?.values[key] ?? '').trim();
-      const defaultPath = key === 'targets'
-        ? currentValue.split('\n').map((entry) => entry.trim()).find(Boolean)
-        : currentValue || undefined;
       const options = {
         title: isDir ? 'Select a directory' : 'Select an archive file',
-        defaultPath,
+        defaultPath: firstLocalPath(String(loadedForm?.values[key] ?? '')),
       };
       const selectedPath = isDir ? await pickDirectory(options) : await pickSavePath(options);
       if (!mounted.current || pickerRequest.current !== request) return;

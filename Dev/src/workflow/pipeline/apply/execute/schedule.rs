@@ -46,6 +46,9 @@ pub(in crate::pipeline::apply) struct Shared<'a> {
     // Preserve rounded on-disk and intended mtimes so the next scan can reconcile them exactly.
     pub(in crate::pipeline::apply) mtime_fixes: Mutex<Vec<(bool, String, i64, i64)>>,
     pub(in crate::pipeline::apply) delta_saved: AtomicU64,
+    /// A paired Update may create a fresh name only after its Move actually succeeded.
+    pub(in crate::pipeline::apply) recreations:
+        std::collections::HashMap<(bool, &'a str), AtomicBool>,
 }
 
 impl<'a> Shared<'a> {

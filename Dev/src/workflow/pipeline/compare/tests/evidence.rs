@@ -13,6 +13,17 @@ use super::fixtures::*;
 use crate::model::plan::{Action, Op, Side};
 use crate::model::table::FileIdentityObservation;
 
+#[test]
+fn unpaired_unreadable_files_are_never_copied_or_deleted() {
+    let s = snap("linux", vec![unreadable("source.bin")]);
+    let t = snap("linux", vec![unreadable("target.bin")]);
+    for mode in ["mirror", "sync", "enrich"] {
+        let plan = compare(&s, &t, mode, None, false, &CompareOptions::default());
+        assert_eq!(plan.ops.len(), if mode == "enrich" { 1 } else { 2 });
+        assert!(plan.ops.iter().all(|op| op.action == Action::Conflict));
+    }
+}
+
 /// The exact shape that used to pass silently: identical size and mtime, no hash on one side
 /// because the read failed, so `files_equal` fell through to the size+mtime line and declared
 /// them the same file — forever, since the read keeps failing. A restore, `touch -r`, or an SMB

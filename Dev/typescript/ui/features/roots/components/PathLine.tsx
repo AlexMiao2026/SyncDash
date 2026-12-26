@@ -3,6 +3,7 @@ import { configPills } from '#ui/features/roots/model/configPills.ts';
 import { pathState, usePathVerdict } from '#ui/features/roots/hooks/usePathVerdict.ts';
 import { rootEditKeyAction } from '#core/application/safety/executionSafety.ts';
 import { rootDraftIsDirty } from '#core/application/jobs/rootEditor.ts';
+import { isLocalPathSuggestion } from '#core/domain/paths/pathSuggestions.ts';
 import { useJunkPresetCatalog } from '#ui/features/jobs/hooks/useJunkPresetCatalog.ts';
 import { PathVerdictBox } from './PathVerdictBox';
 import type { JobDto } from '#core/types/generated/JobDto.ts';
@@ -190,6 +191,9 @@ export function PathLine(props: PathLineProps) {
           both root boxes and the editor's path fields can reference it by id. */}
       <datalist id="sd-paths">
         {pathHistory.map((path) => <option key={path} value={path} />)}
+      </datalist>
+      <datalist id="sd-local-paths">
+        {pathHistory.filter(isLocalPathSuggestion).map((path) => <option key={path} value={path} />)}
       </datalist>
 
       <PathVerdictBox inspection={pathInspection} className="pwarn" />

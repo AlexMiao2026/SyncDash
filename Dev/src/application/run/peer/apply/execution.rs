@@ -4,7 +4,7 @@ use crate::run::{archive::refresh_archive_with, scan_opts};
 
 use super::super::package::TemporaryPeerPackage;
 use super::super::probe::probe_peer;
-use super::policy::preflight_peer_job;
+use super::policy::{preflight_peer_job, require_pull_mount};
 
 pub(super) fn apply_peer_inner(
     name: &str,
@@ -30,6 +30,12 @@ pub(super) fn apply_peer_inner(
     }
 
     let link = probe_peer(name, job, ctx)?;
+    if link.peer_host != plan_full.header.target_host {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the peer hostname changed since Compare — run Compare again",
+        ));
+    }
     let (host, peer_root, shell) = (link.host.as_str(), link.peer_root.as_str(), link.shell);
     // Packing and the pull-back only look at the finalised subset; the full plan is used only for the archive refresh (dropping conflicted paths needs all of it)
     let plan = Plan {
@@ -42,6 +48,12 @@ pub(super) fn apply_peer_inner(
     let mut errors = 0u64;
     let mut bytes_done_total = 0u64;
 
+    let src_ops: Vec<Op> = plan
+        .ops
+        .iter()
+        .filter(|o| o.side == Side::Source && o.action.is_executable())
+        .cloned()
+        .collect();
     let has_target_ops = plan
         .ops
         .iter()
@@ -69,7 +81,7 @@ pub(super) fn apply_peer_inner(
                 args.push("--file".into());
                 args.push(r.clone());
             }
-            match link.session.capture(&link.command(&args)) {
+            match link.session.capture(&link.command(&args), ctx) {
                 Ok(bytes) => {
                     let mut m = std::collections::HashMap::new();
                     for line in String::from_utf8_lossy(&bytes).lines() {
@@ -141,7 +153,12 @@ pub(super) fn apply_peer_inner(
         let tar_len = package.len()?;
         let pp_ship =
             PhaseProgress::begin(ctx, Phase::Ship, Some(format!("→ ssh:{host}")), 1, tar_len);
-        let recv_cmd = link.command(&["recv".into(), peer_package_path.clone()]);
+        let recv_cmd = link.command(&[
+            "recv".into(),
+            peer_package_path.clone(),
+            "--expected-bytes".into(),
+            tar_len.to_string(),
+        ]);
         // Bytes are counted as they leave, not assumed once the transfer returns: the old
         // transport handed the file to a child process and learned nothing until it exited, so a
         // multi-gigabyte package sat at 0% for its whole duration.
@@ -166,9 +183,14 @@ pub(super) fn apply_peer_inner(
         let mut ap_args: Vec<String> = vec![
             "apply-pack".into(),
             peer_package_path.clone(),
+            "--target-root".into(),
+            peer_root.to_owned(),
             "--apply".into(),
             "--remove-pkg".into(),
         ];
+        if configuration.require_marker {
+            ap_args.push("--require-marker".into());
+        }
         if configuration.versioning {
             ap_args.push("--versioning".into());
         }
@@ -177,6 +199,7 @@ pub(super) fn apply_peer_inner(
         }
         // Once this command is handed to ssh, a transport error cannot prove whether the far side
         // started publishing files. Mark the boundary before invocation, not after its response.
+        ctx.checkpoint()?;
         *writes_started = true;
         let ok = link.session.run_status(&link.command(&ap_args))?;
         if ok {
@@ -207,60 +230,34 @@ pub(super) fn apply_peer_inner(
                 message: "peer apply-pack reported failure".into(),
             });
             pp_ra.fail();
+            // A failed push may have changed only part of the peer tree. Do not consume it
+            // as the source for any pull or declare agreement in the archive.
+            return Ok(ApplyOutcome {
+                done,
+                skipped: src_ops.len() as u64,
+                errors,
+                bytes_copied: bytes_done_total,
+                cancelled: ctx.ctl.cancelled(),
+            });
         }
     }
 
-    // The peer lane only pushes — it packs ops for the far
-    // side to apply — so a pull has to read the peer tree through a mount of it, named by
-    // `|mount=` on the phrase. No mount means the job never had a pull path; say so plainly
-    // rather than reporting ops as skipped for a reason the config does not mention.
-    let src_ops: Vec<Op> = plan
-        .ops
-        .iter()
-        .filter(|o| o.side == Side::Source && o.action.is_executable())
-        .cloned()
-        .collect();
     if !src_ops.is_empty() {
-        match link.mount.as_deref() {
-            Some(m) if m.is_dir() => {
-                *writes_started = true;
-                let out = crate::pipeline::apply::apply_with(
-                    &src_ops,
-                    configuration.source_path(),
-                    m,
-                    &configuration.apply_opts(None, verbose),
-                    ctx,
-                );
-                done += out.done;
-                skipped += out.skipped;
-                errors += out.errors;
-                bytes_done_total += out.bytes_copied;
-            }
-            Some(m) => {
-                skipped += src_ops.len() as u64;
-                ctx.log(
-                    crate::model::event::LogLevel::Warn,
-                    "peer",
-                    format!(
-                        "[{name}] {} pull op(s) skipped: the declared mount '{}' is not reachable — check the share, or drop |mount= if this job only pushes",
-                        src_ops.len(),
-                        m.display()
-                    ),
-                );
-            }
-            None => {
-                skipped += src_ops.len() as u64;
-                ctx.log(
-                    crate::model::event::LogLevel::Warn,
-                    "peer",
-                    format!(
-                        "[{name}] {} pull op(s) skipped: '{}' declares no |mount=, and the peer lane cannot pull without one (add |mount=<path serving the same tree>)",
-                        src_ops.len(),
-                        job.target()
-                    ),
-                );
-            }
-        }
+        ctx.checkpoint()?;
+        // The mount may have disappeared while a large package was in flight.
+        let mount = require_pull_mount(link.mount.as_deref(), configuration.require_marker)?;
+        *writes_started = true;
+        let out = crate::pipeline::apply::apply_with(
+            &src_ops,
+            configuration.source_path(),
+            mount,
+            &configuration.apply_opts(None, verbose),
+            ctx,
+        );
+        done += out.done;
+        skipped += out.skipped;
+        errors += out.errors;
+        bytes_done_total += out.bytes_copied;
     }
 
     if errors == 0 && !ctx.ctl.cancelled() && configuration.mode == "sync" {
@@ -278,6 +275,14 @@ pub(super) fn apply_peer_inner(
                     &sv,
                     &scan_opts(configuration),
                     ctx,
+                    |_| {
+                        super::super::compare::scan_target(
+                            &link,
+                            configuration,
+                            ctx,
+                            Phase::Refresh,
+                        )
+                    },
                 ) && !ctx.ctl.cancelled()
                 {
                     errors += 1;

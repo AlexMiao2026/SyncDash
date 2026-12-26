@@ -54,6 +54,7 @@ impl Job {
 
     pub fn guards(&self) -> crate::pipeline::guard::Guards {
         crate::pipeline::guard::Guards {
+            fsync: self.fsync,
             require_marker: self.require_marker,
             min_free_pct: self.min_free_pct,
             max_delete_ratio: self.max_delete_ratio,

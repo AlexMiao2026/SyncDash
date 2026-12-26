@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use super::validation::validate_operation_paths;
 
+mod stale;
+
 fn copy_op(path: &str, size: usize) -> Op {
     Op {
         side: Side::Target,
@@ -47,6 +49,76 @@ fn options() -> ApplyOptions {
         parallel: 1,
         fsync: false,
         ..ApplyOptions::default()
+    }
+}
+
+fn block_release(root: &Arc<MemVfs>) {
+    let weak = Arc::downgrade(root);
+    root.set_noreplace_pre_publish_hook(move |path| {
+        if path.contains(".release.") {
+            weak.upgrade().unwrap().seed_bytes(path, b"invalid", 1);
+        }
+    });
+}
+
+#[test]
+fn release_failure_after_copy_fails_apply_and_still_finishes_both_roots() {
+    use crate::model::event::{PhaseStatus, ProgressEvent};
+
+    let source = Arc::new(MemVfs::new("release-failure-source"));
+    let target: Arc<dyn Vfs> = Arc::new(MemVfs::new("release-failure-target"));
+    source.seed_bytes("file.bin", b"content", 1);
+    block_release(&source);
+    let source: Arc<dyn Vfs> = source;
+    let (ctx, events) = RunCtx::collecting();
+    let out = apply_vfs(
+        &[copy_op("file.bin", 7)],
+        &source,
+        &target,
+        &options(),
+        &ctx,
+    );
+
+    assert_eq!((out.done, out.errors, out.cancelled), (1, 1, false));
+    assert!(target.stat("file.bin").unwrap().is_some());
+    let _next = crate::fs::lock::RootLock::acquire_vfs(&target)
+        .expect("a failed source release must not strand the target lease");
+    let events = events.lock().unwrap();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProgressEvent::Error { phase: Phase::Apply, action, side, .. }
+            if action == "release-lock" && side == "source"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProgressEvent::PhaseEnd {
+            phase: Phase::Apply,
+            status: PhaseStatus::Failed,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn release_failures_on_both_roots_are_reported_independently() {
+    use crate::model::event::ProgressEvent;
+
+    let source = Arc::new(MemVfs::new("both-fail-source"));
+    let target = Arc::new(MemVfs::new("both-fail-target"));
+    block_release(&source);
+    block_release(&target);
+    let source: Arc<dyn Vfs> = source;
+    let target: Arc<dyn Vfs> = target;
+    let (ctx, events) = RunCtx::collecting();
+    let out = apply_vfs(&[], &source, &target, &options(), &ctx);
+    assert_eq!(out.errors, 2);
+    let events = events.lock().unwrap();
+    for expected in ["source", "target"] {
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ProgressEvent::Error { phase: Phase::Apply, action, side, .. }
+                if action == "release-lock" && side == expected
+        )));
     }
 }
 

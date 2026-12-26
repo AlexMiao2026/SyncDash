@@ -28,6 +28,8 @@ use stats::stat_plan;
 
 #[derive(Clone, Debug)]
 pub struct Guards {
+    /// Reject file writes to a server known to lack the requested durability operation.
+    pub fsync: bool,
     /// Require a .syncdash-root marker on both roots (guards against an unmounted share)
     pub require_marker: bool,
     /// Minimum free ratio to keep (0.01 = 1%). <=0 disables
@@ -44,6 +46,7 @@ pub struct Guards {
 impl Default for Guards {
     fn default() -> Self {
         Guards {
+            fsync: true,
             require_marker: false,
             min_free_pct: 0.01,
             max_delete_ratio: 0.5,
@@ -93,6 +96,21 @@ pub fn run_all_vfs(
     let mut v = Verdict::default();
     check_root_vfs("source", source, g.require_marker, &mut v);
     check_root_vfs("target", target, g.require_marker, &mut v);
+    use crate::model::plan::Side;
+    for (side, root, expected_host) in [
+        (Side::Source, source, &head.source_host),
+        (Side::Target, target, &head.target_host),
+    ] {
+        if root
+            .resolved_host()
+            .is_some_and(|host| host != expected_host)
+        {
+            v.blockers.push(format!("{} SSH host, user or port changed after Compare. Check the alias and run Compare again", side.as_str()));
+        }
+        if let Some(reason) = roots::write_blocker(side, root.as_ref(), ops, g.fsync) {
+            v.blockers.push(reason);
+        }
+    }
     if !v.ok() {
         return v; // with a root unavailable, the later checks are meaningless
     }

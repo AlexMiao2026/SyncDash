@@ -17,16 +17,6 @@ pub fn apply_capabilities(
     }
     let mut report = CapReport::default();
     let configuration = job.configuration();
-    if configuration.require_marker {
-        report.items.push(CapItem {
-            feature: "require_marker".into(),
-            side: "target".into(),
-            severity: CapSeverity::Unavailable,
-            requested: "a .syncdash-root marker verified before writing".into(),
-            actual: "the current peer package protocol cannot inspect the peer marker".into(),
-            effect: "the far-side marker is not checked this run — a target that is not mounted looks the same as an empty one".into(),
-        });
-    }
     if configuration.min_free_pct > 0.0 {
         report.items.push(CapItem {
             feature: "min_free_pct".into(),

@@ -14,3 +14,26 @@ pub fn resolve_root(s: &str) -> std::io::Result<std::sync::Arc<dyn crate::fs::vf
     v.connect().map_err(std::io::Error::from)?;
     Ok(v)
 }
+
+/// Two OpenSSH aliases can describe the same account and server. Reuse the job's
+/// directory overlap policy with the effective identities before scanning either tree.
+pub(super) fn check_resolved_pair(
+    source: &dyn crate::fs::vfs::Vfs,
+    target: &dyn crate::fs::vfs::Vfs,
+) -> std::io::Result<()> {
+    use crate::fs::vfs::spec::{parse, RootSpec};
+    let (Some(left), Some(right)) = (source.resolved_host(), target.resolved_host()) else {
+        return Ok(());
+    };
+    if left == right {
+        let resolved = |root: &dyn crate::fs::vfs::Vfs| {
+            let RootSpec::Endpoint(spec) = parse(&root.display()) else {
+                return Err(std::io::Error::other("missing resolved SSH root"));
+            };
+            Ok(format!("ssh://{left}/{}", spec.root))
+        };
+        crate::job::validate_root_pair(&resolved(source)?, &resolved(target)?)
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    }
+    Ok(())
+}

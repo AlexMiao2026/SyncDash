@@ -3,8 +3,9 @@ const workspaceSample = {
   jobs: [
     ['Studio library', 'sync', '/Studio', '/Volumes/Studio'],
     ['Project backups', 'mirror', '/Projects', '/Volumes/Backups', '/Volumes/Secondary'],
-    ['Field recordings', 'enrich', '/Recordings', '/Volumes/Audio'],
+    ['Field recordings', 'enrich', '/Recordings', 'ssh://studio/srv/Audio'],
   ],
+  sshTargetNote: 'target: ssh:// is not probed while editing. Compare checks the connection and directory.',
   differences: [
     ['Design/Artboard.fig', 'copy', 42], ['Design/Palette.ase', 'update', 1],
     ['Design/Type guide.pdf', 'copy', 4], ['Design/Archive.ai', 'move', 27, 'Design/Version 1.ai'],

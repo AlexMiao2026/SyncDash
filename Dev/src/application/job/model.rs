@@ -23,15 +23,15 @@ pub struct Job {
     pub job_id: String,
     /// mirror | sync | enrich
     pub mode: String,
-    /// Root phrase: a local path, or `scheme://…` for a VFS root (sftp/ftp/ftps/smb).
-    /// Plain strings so a phrase survives serde untouched; `vfs::spec::parse` routes it.
+    /// A local path or a VFS root (ssh, sftp, ftp, ftps or smb).
+    /// The root phrase survives serialization unchanged for transport selection by run.
     pub source: String,
     /// One source → one or more targets. Each target owns its own comparison, plan, and execution.
     /// The persisted current schema requires at least one entry; schema v1–v3 scalar `target`
     /// storage is converted once by `migrate_v3_current_schema` during load.
     #[serde(default)]
     pub targets: Vec<String>,
-    /// Archive of the last sync, for sync mode; refreshed automatically after a successful apply
+    /// Local archive of agreed entries for this sync pair, refreshed after a successful Apply.
     #[serde(default)]
     pub archive: Option<PathBuf>,
     /// include allowlist (FFS filter syntax; empty = `*`, everything)

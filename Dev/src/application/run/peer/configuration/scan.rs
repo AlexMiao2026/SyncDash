@@ -14,6 +14,8 @@ pub(in crate::run::peer) fn build_peer_scan_arguments(job: &Job, peer_root: &str
         (if opt.use_cache { "on" } else { "off" }).into(),
         "--junk".into(),
         "none".into(),
+        // The peer emits scan progress on stderr while its stdout remains JSONL.
+        "--progress".into(),
     ];
     for include in &job.include {
         arguments.push("--include".into());
@@ -25,6 +27,9 @@ pub(in crate::run::peer) fn build_peer_scan_arguments(job: &Job, peer_root: &str
     }
     if job.symlinks == "direct" {
         arguments.push("--symlinks-direct".into());
+    }
+    if job.require_marker {
+        arguments.push("--require-marker".into());
     }
     arguments
 }

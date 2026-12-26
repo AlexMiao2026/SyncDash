@@ -41,8 +41,8 @@ fn scratch_archive(tag: &str) -> std::path::PathBuf {
 
 /// The pair that triggers it is ordinary: a source that can do ranged reads (any local disk) against
 /// a target that cannot (FTP). The joint rule forces *both* sides of the comparison to full hashes —
-/// but the archive refresh rescans only the source, which can still sample, so the archive fills
-/// with `~` digests the next comparison can never match.
+/// and the archive refresh must use the same joint tier on both roots. Sampling the source on
+/// its own would yield `~` digests that the next comparison could never match.
 #[test]
 fn the_archive_and_the_comparison_must_agree_on_evidence_tier() {
     let sv: Arc<dyn Vfs> = Arc::new(MemVfs::new("x1-src"));

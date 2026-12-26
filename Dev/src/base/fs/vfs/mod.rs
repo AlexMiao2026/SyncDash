@@ -315,6 +315,10 @@ pub struct CommitReport {
 /// FTP ≈ 64 KiB, local 1 MiB) and the engine sizes its buffers accordingly.
 pub trait ReadStream: std::io::Read + Send {
     fn block_size(&self) -> usize;
+    /// Apply must reconcile a source reopened partway through the copy.
+    fn resumed(&self) -> bool {
+        false
+    }
 }
 
 /// A staged write: the abstract twin of `fs::staged::Staged`. Data goes to a temp
@@ -324,6 +328,16 @@ pub trait ReadStream: std::io::Read + Send {
 /// Drop contract: a `WriteStaged` dropped without commit removes its temp file.
 /// An interruption at any point leaves no debris and an untouched destination.
 pub trait WriteStaged: Send {
+    /// Opt in only from a copy lane that verifies recovered content before commit.
+    fn enable_resume(&mut self) {}
+    /// Reject a late reconnect before moving the predecessor out of the way.
+    fn check_publish_session(&self) -> VfsResult<()> {
+        Ok(())
+    }
+    /// Even with optional verification off, check a recovered stage before publication.
+    fn resumed(&self) -> bool {
+        false
+    }
     fn write(&mut self, buf: &[u8]) -> VfsResult<()>;
     fn block_size(&self) -> usize;
     /// Flush (+fsync when asked and able) and close the data handle. Must precede
@@ -350,6 +364,26 @@ pub trait WriteStaged: Send {
     }
 }
 
+/// One reconnect can be in flight per root. A stop requested during ordinary
+/// I/O also prevents the next retry from starting during teardown.
+#[derive(Default, Debug)]
+pub struct ReconnectStop(tokio::sync::Notify);
+
+impl ReconnectStop {
+    pub(crate) fn request(&self) {
+        self.0.notify_one();
+    }
+}
+
+/// A replacement connection must see the unchanged anchor and claim, and confirm
+/// the absence of the owner's release record before it can continue a live lease.
+#[derive(Clone, Debug)]
+pub struct ReconnectGuard {
+    pub stop: Arc<ReconnectStop>,
+    pub records: [(String, Vec<u8>); 2],
+    pub release: String,
+}
+
 /// One sync root on some filesystem. All methods take `&self` and must be callable
 /// from multiple threads; connection pooling is the backend's own affair.
 pub trait Vfs: Send + Sync {
@@ -361,6 +395,16 @@ pub trait Vfs: Send + Sync {
     /// lock ownership. For a local root this is the root string exactly as spelled
     /// (existing caches must keep hitting).
     fn identity(&self) -> String;
+    /// Opaque identity when an alias can resolve to a different endpoint between
+    /// Compare and Apply. Other roots retain the scanning host in their snapshots.
+    fn resolved_host(&self) -> Option<&str> {
+        None
+    }
+    /// Exact private staging names this connection could not unlink on disconnect.
+    /// Move holds and retained originals must never appear in this list.
+    fn abandoned_stages(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// A retained local-root capability. Callers may use its display spelling for diagnostics or
     /// OS-level volume classification, but descendant I/O must remain descriptor-relative.
     fn local_root(&self) -> Option<&crate::fs::local_root::LocalRoot> {
@@ -375,6 +419,8 @@ pub trait Vfs: Send + Sync {
     /// Establish and authenticate. Idempotent; cheap when already connected.
     /// Missing credentials are a hard `Auth` error — never an anonymous fallback.
     fn connect(&self) -> VfsResult<()>;
+    /// Installed before the lease heartbeat starts and cleared after release.
+    fn set_reconnect_guard(&self, _guard: Option<ReconnectGuard>) {}
 
     // -------- read side --------
     /// lstat semantics (never follows links). `Ok(None)` = confirmed absent, see
@@ -392,6 +438,11 @@ pub trait Vfs: Send + Sync {
             .collect())
     }
     fn open_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>>;
+    /// Only the copy lane can reconcile a resumed source against complete content
+    /// evidence before publishing. Metadata readers do not have this guarantee.
+    fn open_transfer_read(&self, rel: &str) -> VfsResult<Box<dyn ReadStream>> {
+        self.open_read(rel)
+    }
     /// Read `len` bytes at `off` (sampled evidence windows). Short only at EOF.
     /// Only when `caps().ranged_read` says Yes.
     fn read_range(&self, rel: &str, off: u64, len: u32) -> VfsResult<Vec<u8>>;
@@ -437,9 +488,6 @@ pub struct Credentials {
     pub password: Option<String>,
     pub keyfile: Option<std::path::PathBuf>,
     pub passphrase: Option<String>,
-    /// Parsed from the phrase's `agent` flag. Nothing reads it yet — ssh-agent auth is not
-    /// implemented, and `spec::EndpointSpec::options` says so where the grammar is documented.
-    pub use_agent: bool,
 }
 
 /// Route a root phrase to a live backend. Every scheme here is spoken in this process; an
@@ -449,14 +497,18 @@ pub struct Credentials {
 /// at connect time, and that lane never prompts. A prompting shell would have to change the
 /// credential owner, not slip a different one past the router.
 pub fn open(phrase: &str) -> VfsResult<Arc<dyn Vfs>> {
-    match spec::parse(phrase) {
+    let root = spec::parse(phrase);
+    if let RootSpec::Endpoint(spec) = &root {
+        spec.validate().map_err(VfsError::unsupported)?;
+    }
+    match root {
         RootSpec::Local(path) => Ok(Arc::new(local::LocalVfs::open(path)?)),
         // Needs a stored credential where `\\host\share` needs none — `smb`'s module doc has
         // the whole trade.
         RootSpec::Endpoint(r) if r.scheme == "smb" => {
             Ok(Arc::new(smb::SmbBackend::new(r)?))
         }
-        RootSpec::Endpoint(r) if r.scheme == "sftp" => {
+        RootSpec::Endpoint(r) if r.scheme == "sftp" || r.scheme == "ssh" => {
             Ok(Arc::new(sftp::SftpBackend::new(r)))
         }
         RootSpec::Endpoint(r) if r.scheme == "ftp" || r.scheme == "ftps" => {
@@ -476,10 +528,10 @@ pub fn open(phrase: &str) -> VfsResult<Arc<dyn Vfs>> {
             VfsErrorKind::Unsupported,
             format!("{}:// has no backend (root: {})", r.scheme, r.display()),
         )),
-        RootSpec::UnknownScheme { scheme, raw } => Err(VfsError::new(
+        RootSpec::UnknownScheme { scheme, .. } => Err(VfsError::new(
             VfsErrorKind::Unsupported,
             format!(
-                "unknown scheme '{scheme}://' in '{raw}' — refusing to treat it as a local path; known schemes: {}",
+                "unknown scheme '{scheme}://' — refusing to treat it as a local path; known schemes: {}",
                 spec::KNOWN_SCHEMES.join(", ")
             ),
         )),

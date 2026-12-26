@@ -18,7 +18,7 @@ use super::artifact::{
     claim_name, invalid_lock, parse_artifact, release_name, LedgerArtifact, LockAnchor, LockClaim,
     LockHeartbeat, LockRelease, LOCK_PROTOCOL, TOKEN_HEX_LEN,
 };
-use super::record_store::{publish_record, read_anchor, read_record};
+use super::record_store::{publish_record, read_record, verified_record};
 
 pub(super) struct LedgerState {
     pub(super) latest: Option<LockClaim>,
@@ -199,12 +199,15 @@ pub(super) fn inspect_ledger(
     })
 }
 
-pub(super) fn claim_is_current(vfs: &Arc<dyn Vfs>, expected: &LockClaim) -> bool {
-    let path = claim_name(&expected.ledger_id, expected.generation);
-    matches!(
-        read_record::<LockClaim>(vfs, &path),
-        Ok(Some(actual)) if actual == *expected
-    )
+pub(super) fn verified_lease_records(
+    vfs: &Arc<dyn Vfs>,
+    anchor: &LockAnchor,
+    claim: &LockClaim,
+) -> std::io::Result<[(String, Vec<u8>); 2]> {
+    let anchor_bytes = verified_record(vfs, LOCK_NAME, anchor)?;
+    let path = claim_name(&claim.ledger_id, claim.generation);
+    let claim_bytes = verified_record(vfs, &path, claim)?;
+    Ok([(LOCK_NAME.to_owned(), anchor_bytes), (path, claim_bytes)])
 }
 
 pub(super) fn lease_identity_is_current(
@@ -212,8 +215,7 @@ pub(super) fn lease_identity_is_current(
     anchor: &LockAnchor,
     claim: &LockClaim,
 ) -> bool {
-    matches!(read_anchor(vfs), Ok(Some(current)) if current == *anchor)
-        && claim_is_current(vfs, claim)
+    verified_lease_records(vfs, anchor, claim).is_ok()
 }
 
 pub(super) fn release_claim(vfs: &Arc<dyn Vfs>, claim: &LockClaim) -> VfsResult<()> {
@@ -228,7 +230,8 @@ pub(super) fn release_claim(vfs: &Arc<dyn Vfs>, claim: &LockClaim) -> VfsResult<
     match publish_record(vfs, &path, &release) {
         Ok(()) => Ok(()),
         Err(publish_error) => match read_record::<LockRelease>(vfs, &path) {
-            Ok(Some(existing)) if existing == release => Ok(()),
+            // Retrying the same owner's release can produce a different timestamp.
+            Ok(Some(existing)) if validate_release(&existing, claim).is_ok() => Ok(()),
             _ => Err(publish_error),
         },
     }

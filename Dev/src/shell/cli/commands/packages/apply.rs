@@ -6,11 +6,21 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
         Cmd::ApplyPack {
             pkg,
             target_root,
+            require_marker,
             apply: do_apply,
             remove_pkg,
             versioning,
             verbose,
         } => {
+            if require_marker {
+                let root = target_root.as_deref().ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "--require-marker needs an explicit --target-root",
+                    )
+                })?;
+                syncdash::run::peer::require_marker(root)?;
+            }
             let (done, skipped, errors) =
                 pack::apply_pack(&pkg, target_root.as_deref(), do_apply, verbose, versioning)?;
             println!(

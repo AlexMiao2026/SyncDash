@@ -47,8 +47,14 @@ impl LocalDirectory {
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn try_clone_handle(&self) -> std::io::Result<std::fs::File> {
-        self.handle.try_clone()
+    pub(crate) fn into_enumeration_handle(self) -> std::io::Result<std::fs::File> {
+        // A duplicated descriptor shares getattrlistbulk's cursor with the retained root.
+        // Reopen "." relative to that root to give every walk its own cursor. Newly opened
+        // child handles already belong exclusively to this walk.
+        match Arc::try_unwrap(self.handle) {
+            Ok(file) => Ok(file),
+            Err(shared) => capability_fs::open_dir_nofollow(&shared, Path::new(".")),
+        }
     }
 
     pub(crate) fn create_child_directory(&self, name: &EntryName) -> std::io::Result<Self> {

@@ -4,8 +4,6 @@ mod apply_capability_tests {
     use crate::pipeline::guard::caps::CapSeverity;
     use crate::run::peer::apply_capabilities;
 
-    /// The gate under test reads only the job and the ops; the header is required to build a
-    /// `Plan` and is otherwise inert here.
     fn peer_plan_header(ops: usize) -> crate::model::plan::PlanHeader {
         crate::model::plan::PlanHeader {
             schema: crate::model::plan::PLAN_SCHEMA,
@@ -13,8 +11,8 @@ mod apply_capability_tests {
             mode: "mirror".into(),
             generated_at_ms: 1_700_000_000_000,
             source_root: "/source".into(),
-            source_host: "local".into(),
-            target_root: "peer://host/srv/data".into(),
+            source_host: crate::foundation::machine::host_name(),
+            target_root: "/srv/data".into(),
             target_host: "host".into(),
             op_count: ops as u64,
             conflict_count: 0,
@@ -71,56 +69,68 @@ mod apply_capability_tests {
     }
 
     #[test]
-    fn an_unobservable_required_peer_marker_is_a_hard_blocker() {
+    fn required_markers_are_enforced_locally_and_requested_from_the_peer() {
+        use crate::run::peer::{configuration::build_peer_scan_arguments, preflight_peer_job};
+        let root = std::env::temp_dir().join(crate::foundation::token::random_token_128().unwrap());
+        std::fs::create_dir(&root).unwrap();
         let job = Job {
-            source: "/source".into(),
+            source: root.to_string_lossy().into_owned(),
             targets: vec!["peer://host/srv/data".into()],
             require_marker: true,
             ..Job::default()
         };
         let selected = job.select_target(0).unwrap();
-        let report = apply_capabilities(&selected, &[target_write()]);
-        assert!(report.items.iter().any(|item| {
-            item.feature == "require_marker" && item.severity == CapSeverity::Unavailable
-        }));
+        let mut plan = crate::model::plan::Plan {
+            header: peer_plan_header(1),
+            ops: vec![target_write()],
+        };
+        plan.header.source_root.clone_from(&job.source);
+        let options = build_peer_scan_arguments(&job, &plan.header.target_root);
+        assert!(options.iter().any(|s| s == "--require-marker"));
+        assert!(options.iter().any(|s| s == "--progress"));
+        let report = apply_capabilities(&selected, &plan.ops);
+        assert!(report
+            .items
+            .iter()
+            .all(|item| item.feature != "require_marker"));
+        assert!(!preflight_peer_job(&selected, &plan, &plan.ops).ok());
+        assert!(crate::run::peer::require_marker(&root).is_err());
+        let (marker, _) = crate::pipeline::guard::marker::write_marker(&root, "test", "").unwrap();
+        crate::run::peer::require_marker(&root).unwrap();
+        assert!(preflight_peer_job(&selected, &plan, &plan.ops).ok());
+        std::fs::write(&marker, b"corrupt").unwrap();
+        assert!(crate::run::peer::require_marker(&root).is_err());
+        std::fs::remove_file(marker).unwrap();
+        std::fs::remove_dir(root).unwrap();
     }
 
-    /// An unprovable safeguard is reported, not enforced: the lane runs on and whatever happens
-    /// next is the transport's own business. Pinned because the previous shape refused here, and a
-    /// silent return of that refusal would strand a peer job with no way past it.
     #[test]
-    fn an_unprovable_peer_safeguard_no_longer_withholds_the_lane() {
-        use crate::run::peer::apply_peer_job_with_classified;
-
+    fn mismatched_roots_and_missing_pulls_stop_before_opening_ssh() {
+        use crate::run::peer::preflight_peer_job;
+        let root = std::env::temp_dir().join(crate::foundation::token::random_token_128().unwrap());
+        std::fs::create_dir(&root).unwrap();
         let job = Job {
-            source: "/source".into(),
+            source: root.to_string_lossy().into_owned(),
             targets: vec!["peer://host/srv/data".into()],
-            require_marker: true,
             ..Job::default()
         };
         let selected = job.select_target(0).unwrap();
-        let ops = [target_write()];
-        let plan = crate::model::plan::Plan {
-            header: peer_plan_header(ops.len()),
-            ops: ops.to_vec(),
+        let mut plan = crate::model::plan::Plan {
+            header: peer_plan_header(1),
+            ops: vec![target_write()],
         };
-
-        let execution = apply_peer_job_with_classified(
-            "test",
-            &selected,
-            &plan,
-            &ops,
-            false,
-            &crate::obs::progress::RunCtx::null(),
-        );
-
-        let error = execution
-            .into_result()
-            .expect_err("this peer host does not exist, so the run fails reaching it");
-        assert_ne!(
-            error.kind(),
-            std::io::ErrorKind::Unsupported,
-            "the unprovable marker must not be what stops the run: {error}"
-        );
+        assert!(!preflight_peer_job(&selected, &plan, &plan.ops).ok());
+        plan.header.source_root.clone_from(&job.source);
+        assert!(preflight_peer_job(&selected, &plan, &plan.ops).ok());
+        plan.ops[0].side = Side::Source;
+        let verdict = preflight_peer_job(&selected, &plan, &plan.ops);
+        assert!(verdict
+            .blockers
+            .iter()
+            .any(|message| message.contains("|mount=")));
+        plan.header.target_root = "/unrelated".into();
+        plan.ops[0].side = Side::Target;
+        assert!(!preflight_peer_job(&selected, &plan, &plan.ops).ok());
+        std::fs::remove_dir(root).unwrap();
     }
 }

@@ -95,6 +95,11 @@ for (const theme of ['dark', 'light']) {
       await page.selectOption('.target-sel', '1');
       await page.waitForFunction(() => document.querySelector('[data-root="target"]')?.value === '/Volumes/Secondary');
       await checkLayout(page, workspace);
+      await page.locator('.job-select').nth(2).click();
+      await page.getByText(/Compare checks the connection and directory/).waitFor();
+      assert.equal(await page.locator('[data-root="target"]').inputValue(), 'ssh://studio/srv/Audio');
+      assert.equal(await page.locator('.pwarn .vwarn').count(), 0);
+      await checkLayout(page, workspace);
     });
   }
 

@@ -16,6 +16,7 @@ pub(super) fn stage_delta_update(
     target_root: &LocalRoot,
     relative: &RootRelativePath,
     staged: &mut LocalStagedFile,
+    sample: Option<&mut crate::pipeline::scan::digest::SampledDigestBuilder>,
     mut checkpoint: impl FnMut() -> std::io::Result<()>,
 ) -> std::io::Result<Option<StagedDeltaUpdate>> {
     let source_metadata = match source_root.metadata_path(relative) {
@@ -38,6 +39,9 @@ pub(super) fn stage_delta_update(
     let existing_bytes = target_root.read(relative)?;
     let replacement_bytes = source_root.read(relative)?;
     checkpoint()?;
+    if let Some(sample) = sample {
+        sample.update(0, &replacement_bytes);
+    }
     staged.write_at(0, &existing_bytes)?;
     let existing_chunks = crate::fs::chunk::chunk_bytes(&existing_bytes);
     let replacement_chunks = crate::fs::chunk::chunk_bytes(&replacement_bytes);

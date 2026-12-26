@@ -94,6 +94,7 @@ pub fn compare_resolved(
     ctx: &crate::obs::progress::RunCtx,
 ) -> std::io::Result<CompareOutcome> {
     use crate::model::event::Phase;
+    super::super::roots::check_resolved_pair(sv.as_ref(), tv.as_ref())?;
     let opt = super::super::effective_scan_opts(job, sv, tv);
     // When a share is not mounted, its path often looks like an empty directory,
     // and comparing as usual yields a plan that either "wipes the other side" or "re-sends everything".
@@ -150,7 +151,7 @@ pub fn compare_resolved(
             n.degraded = lines_for("target");
         }
     }
-    let archive = super::super::load_comparison_archive(job, &opt, ctx)?;
+    let archive = super::super::load_comparison_archive(job, &opt, &s.header, &t.header, ctx)?;
     // compare itself is sub-second CPU work: report the phase boundary only, no internal counting
     let pp = crate::obs::progress::PhaseProgress::begin(
         ctx,

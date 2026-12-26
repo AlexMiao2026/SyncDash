@@ -6,6 +6,7 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
     match command {
         Cmd::Scan {
             root,
+            require_marker,
             out,
             no_hash,
             rigor,
@@ -20,6 +21,9 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
             if !root.is_dir() {
                 eprintln!("error: not a directory: {}", root.display());
                 return Ok(2);
+            }
+            if require_marker {
+                syncdash::run::peer::require_marker(&root)?;
             }
             let ids = match junk::parse_preset_ids(&junk) {
                 Ok(ids) => ids,

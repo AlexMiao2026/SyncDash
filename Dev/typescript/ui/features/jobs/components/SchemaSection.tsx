@@ -124,7 +124,7 @@ function SchemaField({ field, section }: { field: FormFieldSpec; section: Schema
           className={pathClass?.(field.key) ?? ''}
           data-drop={droppable ? '1' : undefined}
           data-field-key={field.key}
-          list="sd-paths"
+          list={field.key === 'source' ? 'sd-paths' : 'sd-local-paths'}
           spellCheck={false}
           value={String(value ?? '')}
           disabled={disabled}

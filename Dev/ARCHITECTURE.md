@@ -34,8 +34,35 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
 ```
 
 - **Location.** Only `run` selects transport from the root phrases. A `peer://` root delegates
-  scanning and Apply to the far-side SyncDash. This process operates `sftp://`, `ftp://`, `ftps://`
-  and `smb://` roots through the synchronous `Vfs` trait. Credentials stay in the OS store.
+  scanning and Apply to the far-side SyncDash. This process operates `ssh://`, `sftp://`, `ftp://`,
+  `ftps://` and `smb://` roots through the synchronous `Vfs` trait. The two SFTP routes share
+  staging, server capability checks and leases. System OpenSSH owns the `ssh://` connection.
+  A digest of its resolved host, user and port binds the cache, Compare and archive history
+  across reconnects. Direct SFTP and peers use the built-in client and OS credential store.
+- **Sync history.** The archive binds an ordered root pair and case policy. Refresh compares
+  both post-Apply snapshots. Deferred differences and edit-versus-delete conflicts can keep
+  their last common generation. Conflicts and ambiguous names cannot establish a new agreement.
+- **Live SSH recovery.** `fs/vfs/sftp/connection.rs` serializes reconnects per root and
+  replaces the failed channel only after validating the endpoint, capabilities and live lease.
+  Apply cancellation and loss of the other root's lease interrupt pending reconnects.
+  `resume.rs` bounds queued upload data by the protocol write window and seeks downloads
+  to the delivered offset. Apply rechecks the full stage, source and Update predecessor
+  before preservation. A later channel change invalidates publication on that channel.
+  Compare and control reads revalidate any prefix already delivered. The backend never
+  automatically repeats a namespace mutation.
+
+  ```text
+  copy -> interrupted I/O -> reconnect -> validate root and lease
+           |                              |
+           +-- private stage and offset --+-> continue -> verify -> preserve -> publish
+  ```
+
+- **Interrupted SFTP writes.** Finish both root leases before reporting Apply success.
+  After workers and heartbeat stop, failed release can leave a machine-local record in
+  `pending-releases/`. Its lookup binds the VFS identity and the immutable claim. The next
+  authorized acquisition checks the latest ledger generation and the local record before
+  cleaning only named private stages and publishing the owner-specific release. Compare
+  never consumes this record. An expired heartbeat cannot authorize recovery.
 - **Evidence.** `features/compare/evidence` retains both snapshots, the plan and Compare options.
   Its disk index maps each random 128-bit `result_id` to immutable evidence and tracks the latest
   result per `(job_id, config_revision, target_index)`. File sizes use bytes. Use the result's
