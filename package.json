@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run test:rust && npm run test:frontend",
     "test:rust": "cargo test --workspace --quiet --lib --bins",
+    "test:recorded": "cargo test --workspace --lib --bins ::recorded:: && node --experimental-strip-types --test Script/tests/recorded-privacy.test.mts Script/tests/recorded-compare.test.mts",
     "test:integration": "cargo test --quiet --test apply_ops --test pack_roundtrip --test version_restore",
     "test:frontend": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-concurrency=4 Script/tests/*.test.mts",
     "test:frontend:audit": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-concurrency=4 Script/audits/*.audit.mts",

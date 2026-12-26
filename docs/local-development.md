@@ -70,6 +70,7 @@ appending the relevant paths from `Script/tests/`. Check that the selected cases
 | AutoScan and Apply | `autoscan.test.mts`, `execution-safety.test.mts`, `operation-protocol.test.mts` | Stale events and unapproved writes are rejected. |
 | Progress | `progress.test.mts`, `post-run-power-action.test.mts` | Replay preserves phase boundaries. Hidden graphs stop drawing and refresh on return. Power actions need a grant for the completed run. |
 | Retained evidence | `cargo test -p syncdash-desktop compare::evidence::repository::tests` | Expiry preserves evidence. Forget affects only the exact result. |
+| [Recorded runs](recorded-fixtures.md) | `npm run test:recorded` | Compare decisions, Run Scope, history migration and privacy checks pass on sanitized local fixtures. |
 | Filesystems | `cargo test -p syncdash --lib fs::vfs::conformance` | Each new synchronous backend must pass `Dev/src/base/fs/vfs/conformance.rs` on its supported lane. |
 | Root leases | `cargo test -p syncdash --lib fs::lock::tests` | A stale owner cannot release another owner's lease. |
 | Apply, packaging and restore | `cargo test -p syncdash --test apply_ops`, substituting `pack_roundtrip` or `version_restore` as appropriate | Changes stay confined and recoverable. |

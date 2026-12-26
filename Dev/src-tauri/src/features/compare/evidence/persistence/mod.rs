@@ -9,6 +9,8 @@ mod index_validation;
 mod integrity;
 mod io;
 mod paths;
+#[cfg(test)]
+mod recorded;
 mod repository;
 mod schema;
 

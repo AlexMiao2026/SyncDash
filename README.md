@@ -253,6 +253,10 @@ The plan records intent; `items.jsonl` records actual per-operation outcomes. In
 
 Choose the smallest relevant local check on demand. `npm run typecheck` covers TypeScript. `npm test` covers Rust library/binary tests and frontend behavior. Use `npm run test:integration` for filesystem transactions and `npm run test:frontend:audit` for TSX, CSP and IPC permissions. Reserve `npm run test:all` for explicit full-suite verification.
 
+Run `npm run test:recorded` to replay [sanitized Windows and macOS runs](docs/recorded-fixtures.md)
+through Compare, desktop review and history migration. The tests use repository fixtures and
+isolated temporary directories. They never open live jobs or execute Apply.
+
 For delivery, regenerate changed Rust exports with `npm run gen:types` and refresh the committed `dist/` once with `npm run build` if the frontend changed. Optimized macOS builds embed it without requiring Node. Run these [local development steps](docs/local-development.md) as needed and report any pending generation.
 
 Use the repository Builder for builds and launches. Its Windows and macOS launchers share the Rust implementation under `tools/builder/`:

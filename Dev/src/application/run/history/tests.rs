@@ -1,3 +1,5 @@
+mod recorded;
+
 use super::codec::{legacy_record_id, parse_current_record};
 use super::migration::{
     ensure_current_schema_locked, migrate_current_schema_locked, migrate_legacy_record,
