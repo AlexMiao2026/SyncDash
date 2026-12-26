@@ -2,6 +2,7 @@
 
 use super::super::error::{VfsError, VfsErrorKind, VfsResult};
 use super::super::spec::EndpointSpec;
+use super::super::{cred, Credentials};
 use super::stream::*;
 use super::tls::*;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -11,6 +12,7 @@ use suppaftp::FtpError;
 
 pub struct FtpBackend {
     pub(super) spec: EndpointSpec,
+    pub(super) credentials_for: fn(&EndpointSpec) -> VfsResult<Credentials>,
     pub(super) timeout: Duration,
     pub(super) conn: ConnSlot,
     pub(super) feats: OnceLock<Feats>,
@@ -40,6 +42,7 @@ impl FtpBackend {
         let timeout = spec.timeout();
         FtpBackend {
             spec,
+            credentials_for: cred::credentials_for,
             timeout,
             conn: Arc::new(Mutex::new(None)),
             feats: OnceLock::new(),

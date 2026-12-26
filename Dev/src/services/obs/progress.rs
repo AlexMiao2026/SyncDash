@@ -381,11 +381,17 @@ impl<'a> PhaseProgress<'a> {
                 .fetch_add(actual - planned, Ordering::Relaxed);
         } else {
             let decrease = planned - actual;
-            let _ = self
-                .bytes_total
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
-                    Some(total.saturating_sub(decrease))
-                });
+            // Recompute the saturated total after a concurrent revision. A plain
+            // fetch_sub could wrap, and try_update is newer than our minimum Rust.
+            let mut total = self.bytes_total.load(Ordering::Relaxed);
+            while let Err(observed) = self.bytes_total.compare_exchange_weak(
+                total,
+                total.saturating_sub(decrease),
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                total = observed;
+            }
         }
         self.emit_totals(false);
     }
@@ -589,6 +595,22 @@ mod tests {
             (1, 1),
             "4 blocked threads must announce exactly one pair"
         );
+    }
+
+    #[test]
+    fn concurrent_byte_revisions_preserve_changes_and_saturate_at_zero() {
+        let (ctx, _) = RunCtx::collecting();
+        let progress = PhaseProgress::begin(&ctx, Phase::Apply, None, 4, 400);
+        std::thread::scope(|scope| {
+            let progress = &progress;
+            for actual in [50, 150, 40, 80] {
+                scope.spawn(move || progress.revise_total_bytes(100, actual));
+            }
+        });
+        assert_eq!(progress.counts(), (0, 4, 0, 320));
+        progress.revise_total_bytes(500, 0);
+        assert_eq!(progress.counts(), (0, 4, 0, 0));
+        progress.finish().unwrap();
     }
 
     #[test]

@@ -5,10 +5,22 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { readChanges } from '../testing/changes.mts';
+import { readChanges, sameFileId } from '../testing/changes.mts';
 
 const exported = '#[cfg_attr(feature = "export-types", ts(export))]\n';
 const matrix = 'docs/testing-matrix.json';
+
+test('a missing Windows volume ID still requires the exact nonzero file ID', () => {
+  const ino = 2n ** 54n;
+  const path = { dev: 0n, ino };
+  const handle = { dev: 42n, ino };
+  assert.equal(sameFileId(path, handle, 'win32'), true);
+  assert.equal(sameFileId(path, { ...handle, ino: ino + 1n }, 'win32'), false);
+  assert.equal(sameFileId({ ...path, dev: 1n }, handle, 'win32'), false);
+  assert.equal(sameFileId({ dev: 0n, ino: 0n }, { ...handle, ino: 0n }, 'win32'), false);
+  assert.equal(sameFileId(path, handle, 'darwin'), false);
+  assert.equal(sameFileId(handle, handle, 'linux'), true);
+});
 
 function repository(t: TestContext) {
   const parent = realpathSync(tmpdir());
@@ -87,6 +99,11 @@ test('staging unchanged bytes reuses the digest, while a split index cannot cert
   assert.equal(staged.digest, before.digest);
   assert.notEqual(staged.digest, clean.digest);
   assert.equal(staged.dirty, false);
+  if (process.platform === 'win32') {
+    git('update-index', '--chmod=+x', 'src/lib.rs');
+    assert.notEqual(readChanges({ cwd, staged: true }).digest, staged.digest);
+    git('update-index', '--chmod=-x', 'src/lib.rs');
+  }
   put('src/lib.rs', 'fn start() {}\n');
   put('extra.rs', 'fn extra() {}');
   const split = readChanges({ cwd, staged: true });

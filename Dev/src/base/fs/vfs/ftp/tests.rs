@@ -30,28 +30,31 @@ fn abs_paths_are_rooted() {
     assert_eq!(r.abs("a.txt"), "/a.txt");
 }
 
-/// `ftps://` used to refuse outright — the root store was undecided and a half-secure default
-/// is worse than an honest no. Now it is a real scheme, so the thing to pin is that it goes
-/// down the *same* path as `ftp://` rather than a special one: a phrase with no stored secret
-/// fails on credentials, not on the scheme.
+/// Both schemes reach the same authentication checks before any network access.
+/// The account store may be unavailable in an SSH session, so model an empty store explicitly.
 #[test]
 fn ftps_is_a_real_scheme_and_authenticates_like_ftp() {
-    let e = backend("ftps://u@h/x").connect().unwrap_err();
-    assert_eq!(
-        e.kind,
-        VfsErrorKind::Auth,
-        "no stored secret — same rung ftp:// stops at"
-    );
-    assert_ne!(
-        e.kind,
-        VfsErrorKind::Unsupported,
-        "the scheme itself is supported now"
-    );
+    for scheme in ["ftp", "ftps"] {
+        let mut named = backend(&format!("{scheme}://u@h/x"));
+        named.credentials_for = |_| Ok(Default::default());
+        let error = named.connect().unwrap_err();
+        assert_eq!(error.kind, VfsErrorKind::Auth);
+        assert!(error.detail.contains("syncdash cred set"));
 
-    // And it is still refused when the phrase names nobody, for the same reason ftp:// is:
-    // anonymous has to be asked for, never assumed.
-    let e = backend("ftps://h/x").connect().unwrap_err();
-    assert_eq!(e.kind, VfsErrorKind::Auth);
+        // Anonymous login must be explicit. A missing user cannot trigger a lookup.
+        let mut unnamed = backend(&format!("{scheme}://h/x"));
+        unnamed.credentials_for = |_| panic!("unexpected credential lookup");
+        assert_eq!(unnamed.connect().unwrap_err().kind, VfsErrorKind::Auth);
+    }
+}
+
+#[test]
+fn an_unavailable_store_is_distinct_from_an_absent_password() {
+    let mut ftps = backend("ftps://u@h/x");
+    ftps.credentials_for = |_| Err(VfsError::new(VfsErrorKind::Io, "store unavailable"));
+    let error = ftps.connect().unwrap_err();
+    assert_eq!(error.kind, VfsErrorKind::Io);
+    assert_eq!(error.detail, "store unavailable");
 }
 
 /// The trust store has to actually yield roots on this machine, or every `ftps://` connection

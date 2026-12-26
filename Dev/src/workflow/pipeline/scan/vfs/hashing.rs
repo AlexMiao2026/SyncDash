@@ -67,10 +67,9 @@ pub(super) fn collect(
         pp.set_totals(pending.len() as u64, bytes_to_hash);
     }
 
-    let hash_errors;
     let actual_bytes_read = AtomicU64::new(0);
     let measured = std::time::Instant::now();
-    if options.hash {
+    let hash_errors = if options.hash {
         let width = max_parallel_streams.clamp(1, 4);
         metrics.workers = width;
         let next = AtomicUsize::new(0);
@@ -148,10 +147,10 @@ pub(super) fn collect(
                 Some(SlotOutcome::Skipped) | None => {}
             }
         }
-        hash_errors = err_count.load(Ordering::Relaxed);
+        err_count.load(Ordering::Relaxed)
     } else {
-        hash_errors = 0;
-    }
+        0
+    };
     metrics.hash_ms = measured.elapsed().as_millis() as u64;
     metrics.read_bytes = actual_bytes_read.load(Ordering::Relaxed);
     Ok(hash_errors)

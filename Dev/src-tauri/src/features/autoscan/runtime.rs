@@ -17,12 +17,16 @@ use super::model::{AutoScanBinding, AutoScanStatusDto};
 use super::state::AutoScanShared;
 
 pub(super) fn allocate_unique_id(counter: &AtomicU64, identity: &str) -> Result<u64, String> {
-    counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-            current.checked_add(1)
-        })
-        .map(|previous| previous + 1)
-        .map_err(|_| format!("The {identity} ID space is exhausted — restart SyncDash"))
+    let mut current = counter.load(Ordering::Relaxed);
+    while let Some(next) = current.checked_add(1) {
+        match counter.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Ok(next),
+            Err(observed) => current = observed,
+        }
+    }
+    Err(format!(
+        "The {identity} ID space is exhausted — restart SyncDash"
+    ))
 }
 
 pub(super) enum WorkerCommand {

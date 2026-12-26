@@ -65,6 +65,27 @@ fn configured_interval_is_explicit_and_never_zero() {
 }
 
 #[test]
+fn concurrent_allocations_issue_the_last_id_only_once() {
+    let counter = AtomicU64::new(u64::MAX - 2);
+    let start = Barrier::new(4);
+    let mut issued = std::thread::scope(|scope| {
+        let workers = [(); 4].map(|_| {
+            scope.spawn(|| {
+                start.wait();
+                allocate_unique_id(&counter, "test identity")
+            })
+        });
+        workers
+            .into_iter()
+            .filter_map(|worker| worker.join().unwrap().ok())
+            .collect::<Vec<_>>()
+    });
+    issued.sort_unstable();
+    assert_eq!(issued, [u64::MAX - 1, u64::MAX]);
+    assert_eq!(counter.load(Ordering::Relaxed), u64::MAX);
+}
+
+#[test]
 fn counters_fail_closed_without_consuming_pending_work() {
     let counter = AtomicU64::new(u64::MAX - 1);
     assert_eq!(

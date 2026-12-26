@@ -89,6 +89,16 @@ function historicalExports(git: Git, blobs: Map<string, Set<string>>, found: Set
   if (offset !== data.length) throw new Error('Unexpected Git blob output');
 }
 
+type FileId = { dev: bigint; ino: bigint };
+
+export function sameFileId(path: FileId, handle: FileId, platform: NodeJS.Platform) {
+  if (path.ino !== handle.ino) return false;
+  // Node 22 on Windows can omit the volume ID on a path lookup while fstat returns it.
+  // The NTFS file ID can exceed the safe integer range, so compare the full value.
+  if (platform === 'win32' && path.dev === 0n) return path.ino !== 0n;
+  return path.dev === handle.dev;
+}
+
 function readInput(cwd: string, path: string) {
   const file = join(cwd, path);
   let absolute = cwd;
@@ -98,16 +108,16 @@ function readInput(cwd: string, path: string) {
     if (!stat || stat.isFile()) return;
     if (!stat.isDirectory()) throw new Error('Unsafe symlink or special file in test inputs');
   }
-  const before = lstatSync(file, { throwIfNoEntry: false });
+  const before = lstatSync(file, { bigint: true, throwIfNoEntry: false });
   if (!before || before.isDirectory()) return;
   if (!before.isFile()) throw new Error('Unsafe symlink or special file in test inputs');
   const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || before.dev !== stat.dev || before.ino !== stat.ino) {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || !sameFileId(before, stat, process.platform)) {
       throw new Error('Test input changed while opening it');
     }
-    return { bytes: readFileSync(fd), executable: Boolean(stat.mode & 0o100) };
+    return { bytes: readFileSync(fd), executable: Boolean(stat.mode & 0o100n) };
   } finally {
     closeSync(fd);
   }
@@ -162,7 +172,9 @@ export function readChanges({ base = 'HEAD', staged = false, cwd = process.cwd()
     let mismatch = !file || !entry;
     if (file) {
       const { bytes, executable } = file;
-      digest.update(`${path}\0${Number(executable)}\0${bytes.length}\0`).update(bytes);
+      // On Windows Git's index owns the executable bit.
+      const mode = process.platform === 'win32' ? entry?.mode === '100755' : executable;
+      digest.update(`${path}\0${Number(mode)}\0${bytes.length}\0`).update(bytes);
       if (entry) {
         let id = blobId(bytes);
         // An explicit eol=crlf checkout (builder.bat) stores LF in the index.

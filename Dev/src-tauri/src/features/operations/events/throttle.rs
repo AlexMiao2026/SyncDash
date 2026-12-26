@@ -29,11 +29,15 @@ impl Default for ProgressThrottle {
 
 impl ProgressThrottle {
     pub(super) fn allows(&self, phase: Phase, ts_ms: u64) -> bool {
-        self.last_ms[phase_slot(phase)]
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
-                (ts_ms.saturating_sub(last) >= 100).then_some(ts_ms)
-            })
-            .is_ok()
+        let slot = &self.last_ms[phase_slot(phase)];
+        let mut last = slot.load(Ordering::Relaxed);
+        while ts_ms.saturating_sub(last) >= 100 {
+            match slot.compare_exchange_weak(last, ts_ms, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => return true,
+                Err(observed) => last = observed,
+            }
+        }
+        false
     }
 }
 
@@ -48,5 +52,35 @@ mod tests {
         assert!(throttle.allows(Phase::ScanTarget, 1_001));
         assert!(!throttle.allows(Phase::ScanSource, 1_050));
         assert!(throttle.allows(Phase::ScanSource, 1_100));
+    }
+
+    #[test]
+    fn stale_timestamps_do_not_move_the_interval_backwards() {
+        let throttle = ProgressThrottle::default();
+        assert!(!throttle.allows(Phase::Apply, 99));
+        assert!(throttle.allows(Phase::Apply, 100));
+        assert!(!throttle.allows(Phase::Apply, 1));
+        assert!(!throttle.allows(Phase::Apply, 199));
+        assert!(throttle.allows(Phase::Apply, 200));
+    }
+
+    #[test]
+    fn simultaneous_events_claim_a_phase_interval_once() {
+        let throttle = ProgressThrottle::default();
+        let start = std::sync::Barrier::new(4);
+        let accepted = std::thread::scope(|scope| {
+            let workers = [(); 4].map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    throttle.allows(Phase::Compare, 1_000)
+                })
+            });
+            workers
+                .into_iter()
+                .map(|worker| worker.join().unwrap())
+                .filter(|&allowed| allowed)
+                .count()
+        });
+        assert_eq!(accepted, 1);
     }
 }

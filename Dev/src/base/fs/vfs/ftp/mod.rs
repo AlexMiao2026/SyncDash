@@ -141,7 +141,7 @@ impl Vfs for FtpBackend {
                 ),
             )
         })?;
-        let creds = super::cred::credentials_for(&self.spec)?;
+        let creds = (self.credentials_for)(&self.spec)?;
         let password = if user == "anonymous" {
             creds
                 .password
