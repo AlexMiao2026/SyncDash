@@ -1,0 +1,210 @@
+//! Transfer integrity is decided before any destination is moved. An interrupted
+//! stream can be resumed. A completed stream with invalid content cannot be reused.
+
+use std::io;
+
+use crate::fs::vfs::{VMeta, VfsEntryKind, WriteStaged};
+use crate::model::plan::Op;
+use crate::obs::progress::PhaseProgress;
+
+use super::super::super::checkpoint::Transfer;
+use super::super::super::file_transaction::evidence_hash;
+use super::{check_source, destination, Shared};
+
+pub(super) struct Verified {
+    pub writer: Box<dyn WriteStaged>,
+    pub copied: u64,
+    pub copied_hash: Option<String>,
+}
+
+fn recheck_resumed_source(
+    sh: &Shared<'_>,
+    op: &Op,
+    before: Option<&VMeta>,
+    stream_hash: &str,
+    pp: &PhaseProgress<'_>,
+) -> io::Result<()> {
+    let (_, source) = sh.exec_other(&op.side);
+    let changed = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "copy source changed during transfer, run Compare again: {}",
+                op.path
+            ),
+        )
+    };
+    let before = before.ok_or_else(changed)?;
+    let stable = || -> io::Result<bool> {
+        Ok(source
+            .stat(&op.path)?
+            .is_some_and(|now| destination::same_entry(before, &now)))
+    };
+    if before.kind != VfsEntryKind::File
+        || op.size.is_some_and(|size| size != before.size)
+        || !destination::planned_mtime_matches(
+            source.as_ref(),
+            &op.path,
+            op.mtime_ms,
+            before.mtime_ms,
+        )
+        || !stable()?
+    {
+        return Err(changed());
+    }
+    // A full Compare digest already authenticated the entire stream. A matching sample
+    // or length alone would allow bytes from two different versions to be spliced.
+    if op
+        .hash
+        .as_deref()
+        .and_then(crate::model::digest::verifiable_digest)
+        .is_none()
+        && (evidence_hash(sh, source.as_ref(), &op.path, before.size, false, pp)? != stream_hash
+            || !stable()?)
+    {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+pub(super) fn verify(
+    transfer: Transfer,
+    sh: &Shared<'_>,
+    op: &Op,
+    pp: &PhaseProgress<'_>,
+    source: Option<&VMeta>,
+    planned_size: u64,
+    resumable: bool,
+) -> io::Result<Verified> {
+    let Transfer {
+        writer: mut w,
+        reader: mut src_stream,
+        mut checkpoint,
+        offset,
+        mut hasher,
+        mut sample,
+    } = transfer;
+    let local_stage = sh.local_root_of(&op.side).is_some();
+    let result = (|| {
+        let block = src_stream
+            .block_size()
+            .max(w.block_size())
+            .clamp(64 * 1024, 8 * 1024 * 1024);
+        let mut buf = vec![0u8; block];
+        let mut copied = offset;
+        loop {
+            sh.checkpoint(pp)?;
+            let n = std::io::Read::read(&mut src_stream, &mut buf)?;
+            if n == 0 {
+                break;
+            }
+            w.write(&buf[..n])?;
+            if let Some(h) = hasher.as_mut() {
+                h.update(&buf[..n]);
+            }
+            if let Some(sample) = sample.as_mut() {
+                sample.update(copied, &buf[..n]);
+            }
+            copied += n as u64;
+            if local_stage {
+                if let Some(hash) = &hasher {
+                    checkpoint = checkpoint
+                        .take()
+                        .map(|receipt| receipt.progress(copied, hash))
+                        .transpose()?;
+                }
+            }
+            pp.add_bytes(n as u64, &op.path);
+        }
+        if (resumable || op.size.is_some()) && copied != planned_size {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("copy source changed size after compare: expected {planned_size}, read {copied}"),
+            ));
+        }
+        pp.revise_total_bytes(planned_size, copied);
+        let copied_hash = hasher.map(|hasher| hasher.finalize().to_hex().to_string());
+        let (_, origin) = sh.exec_other(&op.side);
+        check_source(origin.as_ref(), op, sample, copied_hash.as_deref())?;
+        sh.checkpoint(pp)?;
+        w.seal(sh.opt.fsync)?;
+
+        // Length reconciliation (FFS's finalize check — it has caught corrupt
+        // transfers in the wild): what the backend holds must equal what we sent
+        let staged_len = w.staged_len()?;
+        if staged_len != copied {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "staged file holds {staged_len} bytes but the copy stream carried {copied}"
+                ),
+            ));
+        }
+
+        // Verification runs on the staged file: readback vs the copy stream — a failure never becomes the final file
+        let mut resumed = offset > 0 || src_stream.resumed() || w.resumed();
+        drop(src_stream);
+        if sh.opt.verify || resumed {
+            let expect = copied_hash.as_deref().ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "missing copy stream hash for verification",
+                )
+            })?;
+            let mut rs = w.open_staged_read()?;
+            let mut hh = blake3::Hasher::new();
+            loop {
+                sh.checkpoint(pp)?;
+                let n = std::io::Read::read(&mut rs, &mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hh.update(&buf[..n]);
+            }
+            // The first reconnect can also happen while opening or reading the staged file.
+            resumed |= rs.resumed() || w.resumed();
+            drop(rs);
+            let got = hh.finalize().to_hex().to_string();
+            if got != expect {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("write verify failed: staged readback {got} != copy stream {expect}"),
+                ));
+            }
+            if resumed {
+                recheck_resumed_source(sh, op, source, expect, pp)?;
+            }
+        }
+
+        Ok((copied, copied_hash))
+    })();
+    let (copied, copied_hash) = match result {
+        Ok(values) => values,
+        Err(error) => {
+            // A same-size, same-time edit can invalidate the already confirmed
+            // prefix without changing the next Compare's sampled identity. If
+            // revalidation rejects it, keeping the receipt would loop forever.
+            if error.kind() == io::ErrorKind::InvalidData {
+                if let Some(receipt) = checkpoint {
+                    receipt.retire()?;
+                    return Err(io::Error::new(error.kind(), format!(
+                        "{error}. Rejected partial left untouched. Run Compare again before a fresh transfer"
+                    )));
+                }
+            }
+            return Err(error);
+        }
+    };
+    // No checkpoint may outlive the first namespace mutation. A published SFTP
+    // hard link can still share its inode with the private name after a crash.
+    if let Some(receipt) = checkpoint {
+        sh.checkpoint(pp)?;
+        receipt.retire()?;
+        w.retain_partial(false);
+    }
+    Ok(Verified {
+        writer: w,
+        copied,
+        copied_hash,
+    })
+}

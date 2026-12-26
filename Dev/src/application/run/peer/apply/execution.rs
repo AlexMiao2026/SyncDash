@@ -275,6 +275,7 @@ pub(super) fn apply_peer_inner(
                     &sv,
                     &scan_opts(configuration),
                     ctx,
+                    &Default::default(),
                     |_| {
                         super::super::compare::scan_target(
                             &link,

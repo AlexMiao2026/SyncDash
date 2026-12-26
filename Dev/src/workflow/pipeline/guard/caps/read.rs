@@ -81,7 +81,7 @@ pub fn cap_report_read(
             severity: CapSeverity::Info,
             requested: "full re-read on sampled-digest/mtime disagreement".into(),
             actual: "a root uses a network/VFS backend".into(),
-            effect: "escalation is skipped this run (it arrives with the VFS write lane)".into(),
+            effect: "matching samples with conflicting timestamps require a full read of both versions over the configured backends".into(),
         });
     }
 

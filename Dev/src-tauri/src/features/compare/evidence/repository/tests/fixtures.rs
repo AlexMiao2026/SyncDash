@@ -164,6 +164,7 @@ fn recording(index: usize, changed: bool) -> ObservedEntry {
         identity: FileIdentityObservation::SizeAndMtime,
         file_system_id: None,
         mode: None,
+        transferred_digest: None,
         previous_identities: Vec::new(),
     })
 }

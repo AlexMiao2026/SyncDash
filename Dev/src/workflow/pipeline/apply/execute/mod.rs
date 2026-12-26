@@ -3,6 +3,7 @@
 //! Copy requires an empty destination. Update preserves a checked predecessor or recreates a
 //! name after the corresponding Move succeeds. Both publish exclusively.
 
+mod checkpoint;
 mod delta;
 mod destination;
 mod directory;
@@ -34,6 +35,11 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
             })?;
             if exec.caps().unix_mode != crate::fs::vfs::Support::Yes {
                 return Ok(());
+            }
+            if op.prior.is_some() {
+                let before = destination::predecessor(sh, exec.as_ref(), op)?
+                    .ok_or_else(|| std::io::Error::other("missing chmod predecessor"))?;
+                destination::check_prior(sh, exec.as_ref(), op, &before, false, pp)?;
             }
             sh.check_before_mutation()?;
             Ok(exec.set_mode(&op.path, mode)?)

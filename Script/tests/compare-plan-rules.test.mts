@@ -28,7 +28,7 @@ import {
 /// another — with nothing between the two to notice. Regenerate with `npm run gen:types`;
 /// `npm run gen:types:check` fails when the committed vectors no longer match the engine.
 
-const OPTIONAL_OPERATION_FIELDS = ['from', 'size', 'mtime_ms', 'hash', 'link', 'mode'] as const;
+const OPTIONAL_OPERATION_FIELDS = ['from', 'size', 'mtime_ms', 'hash', 'link', 'mode', 'prior'] as const;
 
 /// Rust omits an absent optional field, the TypeScript copy writes an explicit null. Same value in
 /// two spellings, so both sides are read through one.
@@ -118,10 +118,15 @@ test('the generated vectors still carry the rows that are hard to keep aligned',
     // The new origin was never measured: a sizeless write row reads as zero bytes to the
     // free-space gate, so the engine refuses the reversal outright.
     ['update/target/renamed/source_only', (vector) => vector.reversed === null, 'refuses an unmeasured origin'],
+    ['update/target/measured/both_sides', (vector) => vector.reversed?.prior?.kind === 'file'
+      && vector.reversed.prior.hash === vector.op.hash && vector.reversed.hash !== vector.op.hash, 'swaps both file digests'],
+    ['update/target/symlink/both_sides', (vector) => vector.reversed?.prior?.kind === 'symlink'
+      && vector.reversed.prior.link === vector.op.link && vector.reversed.link !== vector.op.link, 'swaps both link targets'],
     // A link publishes no content and is measured on neither side, so it stays sizeless.
     ['update/source/symlink/unmeasured', (vector) => vector.reversed?.link != null && vector.reversed.size == null, 'keeps the link and no size'],
     ['delete/target/measured/unmeasured', (vector) => vector.reversed?.action === 'copy', 'a delete reverses into a copy'],
-    ['copy/source/measured/both_sides', (vector) => !!vector.reversed?.hash && vector.reversed.hash === vector.op.hash, 'keeps the digest for a reversed deletion'],
+    ['copy/source/measured/both_sides', (vector) => !!vector.reversed?.hash && vector.reversed.hash === vector.op.hash
+      && vector.reversed.mtime_ms === vector.op.mtime_ms, 'keeps the digest and timestamp for a reversed deletion'],
     ['copy/source/symlink/unmeasured', (vector) => !!vector.reversed?.link && vector.reversed.link === vector.op.link, 'keeps the target of a reversed link deletion'],
     ['conflict/source/measured/both_sides', (vector) => vector.reversed === null, 'a report never reverses'],
     // No counterpart on the other side: this is the row whose `metas` entry is elided on the wire.

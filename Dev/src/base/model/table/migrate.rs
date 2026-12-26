@@ -277,6 +277,7 @@ fn migrate_entry(entry: LegacyEntry) -> std::io::Result<ObservedEntry> {
                 identity,
                 file_system_id: entry.file_id,
                 mode: entry.mode,
+                transferred_digest: None,
                 previous_identities,
             }))
         }

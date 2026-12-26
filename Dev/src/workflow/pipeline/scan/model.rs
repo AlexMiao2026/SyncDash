@@ -46,6 +46,7 @@ impl PendingFile {
             identity,
             file_system_id: self.file_id,
             mode: self.mode,
+            transferred_digest: None,
             previous_identities: Vec::new(),
         })
     }

@@ -37,6 +37,7 @@ mod apply_capability_tests {
 
     fn target_write() -> Op {
         Op {
+            prior: None,
             side: Side::Target,
             action: Action::Delete,
             path: "old.txt".into(),

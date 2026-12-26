@@ -71,6 +71,7 @@ pub(super) fn file_with_metadata(
         },
         file_system_id: None,
         mode: None,
+        transferred_digest: None,
         previous_identities: Vec::new(),
     })
 }

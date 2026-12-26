@@ -24,6 +24,7 @@ fn tmproot(tag: &str) -> PathBuf {
 
 fn op(action: Action, path: &str) -> Op {
     Op {
+        prior: None,
         side: Side::Target,
         action,
         path: path.into(),

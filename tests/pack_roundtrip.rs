@@ -61,6 +61,7 @@ fn plan_of(target_root: &str, ops: Vec<Op>) -> Plan {
 
 fn copy_op(rel: &str) -> Op {
     Op {
+        prior: None,
         side: Side::Target,
         action: Action::Copy,
         path: rel.into(),
@@ -151,7 +152,7 @@ fn body(seed: u32, len: usize) -> Vec<u8> {
         .collect()
 }
 
-fn compare_plan(src: &Path, tgt: &Path, rigor: &str) -> Plan {
+fn compare_job(src: &Path, tgt: &Path, rigor: &str) -> syncdash::run::CompareOutcome {
     let job = syncdash::job::Job {
         source: src.to_string_lossy().into_owned(),
         targets: vec![tgt.to_string_lossy().into_owned()],
@@ -162,7 +163,6 @@ fn compare_plan(src: &Path, tgt: &Path, rigor: &str) -> Plan {
     let selected = job.select_target(0).unwrap();
     syncdash::run::local::compare_job_detailed(&selected, &syncdash::obs::progress::RunCtx::null())
         .unwrap()
-        .plan
 }
 
 /// Pack `rel` as a delta against the copy the target already holds.
@@ -223,7 +223,7 @@ fn whole_pack_refuses_content_that_changed_after_compare() {
     let out = tmp("pkg-stale-whole-evidence").join("p.tar");
     let original = body(17, 256 * 1024);
     write(&src, "big.bin", &original);
-    let plan = compare_plan(&src, &tgt, "paranoid");
+    let plan = compare_job(&src, &tgt, "paranoid").plan;
     assert!(plan.ops[0]
         .hash
         .as_deref()
@@ -247,7 +247,7 @@ fn metadata_only_pack_refuses_timestamp_drift_after_compare() {
     let tgt = tmp("tgt-stale-metadata-evidence");
     let out = tmp("pkg-stale-metadata-evidence").join("p.tar");
     write(&src, "same-size.bin", b"before");
-    let plan = compare_plan(&src, &tgt, "quick");
+    let plan = compare_job(&src, &tgt, "quick").plan;
     assert!(plan.ops[0].hash.is_none());
 
     write(&src, "same-size.bin", b"after!");
@@ -280,7 +280,21 @@ fn delta_pack_refuses_sampled_content_that_changed_after_compare() {
     current[sampled_middle..sampled_middle + 1_000].fill(0x5A);
     write(&src, "big.bin", &current);
     write(&tgt, "big.bin", &old);
-    let plan = compare_plan(&src, &tgt, "standard");
+    let compared = compare_job(&src, &tgt, "standard");
+    // A peer can still supply an ordinary sampled plan. Local Compare promotes
+    // both sides of a replacement to whole-file proofs before authorizing it.
+    let plan = syncdash::pipeline::compare::compare(
+        &compared.source,
+        &compared.target,
+        &compared.plan.header.mode,
+        None,
+        false,
+        &compared.compare_options,
+    );
+    assert!(compared.plan.ops[0]
+        .hash
+        .as_deref()
+        .is_some_and(syncdash::model::digest::is_blake3_hex));
     assert!(plan.ops[0]
         .hash
         .as_deref()
@@ -289,9 +303,21 @@ fn delta_pack_refuses_sampled_content_that_changed_after_compare() {
     let relative = syncdash::foundation::path::RootRelativePath::try_from("big.bin").unwrap();
     let base = syncdash::fs::chunk::chunk_file(&target_root, &relative).unwrap();
 
+    let peer_chunks = [("big.bin".to_string(), base)].into_iter().collect();
+    let path = src.join("big.bin");
+    let mtime = filetime::FileTime::from_last_modification_time(&std::fs::metadata(&path).unwrap());
+    current[1024 * 1024] ^= 0xFF;
+    write(&src, "big.bin", &current);
+    filetime::set_file_mtime(&path, mtime).unwrap();
+    let error = match pack::pack(&compared.plan, &src, &out, Some(&peer_chunks)) {
+        Ok(_) => panic!("a change outside the samples must invalidate a fully checked update"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("content changed after Compare"));
+
     current[10] ^= 0xFF;
     write(&src, "big.bin", &current);
-    let peer_chunks = [("big.bin".to_string(), base)].into_iter().collect();
+    filetime::set_file_mtime(&path, mtime).unwrap();
 
     let error = match pack::pack(&plan, &src, &out, Some(&peer_chunks)) {
         Ok(_) => panic!("changed sampled evidence must not be packaged"),

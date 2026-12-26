@@ -5,6 +5,8 @@ use crate::model::plan::{Action, Op, Plan, Side};
 use crate::model::table::TableKind;
 use crate::run::{e2e, local};
 
+mod protection;
+
 struct Fixture {
     job: Job,
     source: Arc<MemVfs>,
@@ -13,10 +15,9 @@ struct Fixture {
 
 impl Fixture {
     fn new(tag: &str) -> Self {
-        let directory = std::env::temp_dir().join(format!(
-            "syncdash-refresh-{tag}-{}",
-            getrandom::u64().unwrap()
-        ));
+        // Hash-cache keys survive a test process, including for in-memory roots.
+        let tag = format!("{tag}-{}", getrandom::u64().unwrap());
+        let directory = std::env::temp_dir().join(format!("syncdash-refresh-{tag}"));
         std::fs::create_dir(&directory).unwrap();
         Self {
             job: Job {
@@ -283,6 +284,7 @@ fn unread_subtrees_and_name_collisions_cannot_establish_agreement() {
         &mut compared.source,
         &compared.target,
         None,
+        &Default::default(),
     );
     let rows: Vec<_> = compared
         .source
@@ -307,6 +309,7 @@ fn failed_target_refresh_leaves_the_archive_unchanged_and_reports_the_side() {
         &(fixture.source.clone() as Arc<dyn Vfs>),
         &crate::run::scan_opts(&fixture.job),
         &ctx,
+        &Default::default(),
         |_| Err(io::Error::new(
             io::ErrorKind::ConnectionReset,
             "disconnected"

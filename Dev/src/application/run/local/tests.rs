@@ -436,6 +436,7 @@ fn a_capability_shortfall_reaches_the_write_lane_while_health_still_refuses_befo
         .unwrap()
         .plan;
     let symlink = Op {
+        prior: None,
         side: crate::model::plan::Side::Target,
         action: Action::Copy,
         path: "link".into(),

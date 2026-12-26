@@ -77,6 +77,7 @@ fn a_hashless_comparison_is_still_judged_on_size_and_mtime() {
 #[test]
 fn a_reversed_symlink_op_keeps_the_fields_that_decide_how_it_is_written() {
     let source_operation = Op {
+        prior: None,
         side: Side::Target,
         action: Action::Update,
         path: "bin/node".into(),
@@ -118,6 +119,7 @@ fn a_reversed_symlink_op_keeps_the_fields_that_decide_how_it_is_written() {
 #[test]
 fn a_reversed_content_update_carries_its_new_origins_measured_size() {
     let onto_target = Op {
+        prior: None,
         side: Side::Target,
         action: Action::Update,
         path: "report.bin".into(),
@@ -163,6 +165,7 @@ fn a_reversed_content_update_carries_its_new_origins_measured_size() {
 #[test]
 fn a_reversed_content_update_without_its_origin_measurement_is_refused() {
     let onto_target = Op {
+        prior: None,
         side: Side::Target,
         action: Action::Update,
         path: "report.bin".into(),
@@ -188,6 +191,7 @@ fn a_reversed_content_update_without_its_origin_measurement_is_refused() {
 #[test]
 fn reverse_op_semantics() {
     let copy = Op {
+        prior: None,
         side: Side::Target,
         action: Action::Copy,
         path: "x".into(),
@@ -201,8 +205,10 @@ fn reverse_op_semantics() {
     };
     let r = reverse_op(&copy, &RowMeta::default()).unwrap();
     assert_eq!((r.side, r.action), (Side::Source, Action::Delete));
+    assert_eq!(r.mtime_ms, copy.mtime_ms);
 
     let del = Op {
+        prior: None,
         side: Side::Target,
         action: Action::Delete,
         path: "x".into(),
@@ -218,6 +224,7 @@ fn reverse_op_semantics() {
     assert_eq!((r.side, r.action), (Side::Source, Action::Copy));
 
     let upd = Op {
+        prior: None,
         side: Side::Target,
         action: Action::Update,
         path: "x".into(),
@@ -243,6 +250,7 @@ fn reverse_op_semantics() {
     assert_eq!((r.side, r.action), (Side::Source, Action::Update));
 
     let mv = Op {
+        prior: None,
         side: Side::Target,
         action: Action::Move,
         path: "b".into(),
@@ -412,6 +420,7 @@ fn evidence_follows_move_naming_on_each_side() {
 #[test]
 fn only_a_row_that_rebuilds_its_own_evidence_may_have_it_elided() {
     let measured = |side: Side, size, mtime_ms| Op {
+        prior: None,
         side,
         action: Action::Copy,
         path: "a.bin".into(),

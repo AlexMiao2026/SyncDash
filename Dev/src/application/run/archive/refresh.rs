@@ -24,6 +24,7 @@ pub(crate) fn refresh_archive_with(
     sv: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     opt: &scan::ScanOptions,
     ctx: &crate::obs::progress::RunCtx,
+    published: &crate::pipeline::apply::PublishedCopies,
     scan_target: impl FnOnce(&scan::ScanOptions) -> std::io::Result<TableArtifact>,
 ) -> bool {
     let Some(arch_path) = &job.archive else {
@@ -100,7 +101,7 @@ pub(crate) fn refresh_archive_with(
             Some(old) if old.header.evidence == snap.header.evidence => Some(old),
             _ => None,
         };
-        reconcile(job, plan, &mut snap, &target, usable);
+        reconcile(job, plan, &mut snap, &target, usable, published);
         snap.header.root = binding;
         pp.checkpoint()?;
         write_archive_to(

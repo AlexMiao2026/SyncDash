@@ -24,6 +24,12 @@ impl ReadStream for LocalRead {
     fn block_size(&self) -> usize {
         1024 * 1024
     }
+
+    fn resume_at(&mut self, offset: u64) -> VfsResult<()> {
+        use std::io::Seek;
+        self.file.seek(std::io::SeekFrom::Start(offset))?;
+        Ok(())
+    }
 }
 pub(super) struct LocalStaged {
     root: LocalRoot,
@@ -96,6 +102,22 @@ impl LocalStaged {
 }
 
 impl WriteStaged for LocalStaged {
+    fn partial_stage(&self) -> VfsResult<super::super::PartialStage> {
+        let (name, id) = self
+            .staged
+            .as_ref()
+            .expect("stage after commit")
+            .partial_identity()?;
+        super::super::PartialStage::from_temp(name, Some(id))
+    }
+
+    fn retain_partial(&mut self, retain: bool) {
+        self.staged
+            .as_mut()
+            .expect("stage after commit")
+            .retain_partial(retain);
+    }
+
     fn write(&mut self, buf: &[u8]) -> VfsResult<()> {
         let s = self.staged.as_mut().expect("write after commit");
         s.write_all_from(&mut &buf[..])?;

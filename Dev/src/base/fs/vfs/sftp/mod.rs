@@ -227,6 +227,14 @@ pub(super) fn map_sftp_err(what: &str, e: russh_sftp::client::error::Error) -> V
 
 impl Vfs for SftpBackend {
     fn caps(&self) -> VfsCaps {
+        // Windows OpenSSH can acknowledge chmod but return the same synthetic
+        // permissions for both files. A drive-rooted namespace cannot promise
+        // POSIX modes. Neither an SSH alias nor the client OS identifies it.
+        let root = self
+            .conn
+            .get()
+            .map_or(self.connector.spec.root.as_str(), |c| &c.root_abs);
+        let drive = super::spec::looks_like_drive_path(root.trim_start_matches('/'));
         VfsCaps {
             protocol: "sftp",
             mtime_precision_ms: 1000, // v3 attributes carry whole seconds
@@ -245,7 +253,7 @@ impl Vfs for SftpBackend {
             durable_namespace: Support::Unknown,
             ranged_read: Support::Yes, // seekable file handles → real sampled evidence
             write_at: Support::No,     // staged writes are sequential; delta is a both-local affair
-            unix_mode: Support::Yes,
+            unix_mode: if drive { Support::No } else { Support::Yes },
             symlink: Support::Yes,
             file_id: Support::No,
             free_space: Support::No, // statvfs corrupts sessions on some servers (FFS finding); never asked
@@ -253,8 +261,11 @@ impl Vfs for SftpBackend {
             medium: super::Medium::NetworkShare,
             local_trash: false,
             case_sensitivity: CaseSense::Unknown,
-            // The server may well be Windows OpenSSH; the banner does not prove it either way.
-            name_rules: super::NameRules::Unknown,
+            name_rules: if drive {
+                super::NameRules::Windows
+            } else {
+                super::NameRules::Unknown
+            },
             max_parallel_streams: 4,
         }
     }
@@ -448,6 +459,39 @@ impl Vfs for SftpBackend {
             fsync_supported: conn.extensions.fsync.yes(),
             hint: hint.clone(),
             committed: false,
+            retain_partial: false,
+        }))
+    }
+
+    fn reopen_write(
+        &self,
+        rel: &str,
+        hint: &WriteHint,
+        stage: &super::PartialStage,
+        offset: u64,
+        overlap: &[u8],
+    ) -> VfsResult<Box<dyn WriteStaged>> {
+        let conn = self.conn()?;
+        if let Some(ms) = hint.mtime_ms {
+            seconds(ms)?;
+        }
+        let tmp_rel = stage.relative(rel, false)?.as_str().to_owned();
+        let tmp_abs = self.abs(&tmp_rel);
+        let (upload, sftp, file) = resume::Upload::restart(conn, &tmp_abs, offset, overlap)?;
+        Ok(Box::new(SftpStaged {
+            connection: conn.clone(),
+            sftp,
+            upload,
+            verified_session: Arc::default(),
+            tmp_rel,
+            abandoned: self.abandoned.clone(),
+            tmp_abs,
+            dst_abs: self.abs(rel),
+            file: Some(file),
+            fsync_supported: conn.extensions.fsync.yes(),
+            hint: hint.clone(),
+            committed: false,
+            retain_partial: true,
         }))
     }
 
@@ -517,6 +561,11 @@ impl Vfs for SftpBackend {
     }
 
     fn set_mode(&self, rel: &str, mode: u32) -> VfsResult<()> {
+        if self.caps().unix_mode == Support::No {
+            return Err(VfsError::unsupported(
+                "a Windows drive cannot preserve Unix permissions",
+            ));
+        }
         let sftp = self.conn()?.session()?;
         let p = self.abs(rel);
         let attrs = FileAttributes {
@@ -669,6 +718,25 @@ mod tests {
         assert_eq!(c.exclusive_entry_rename, Support::Unknown);
         assert_eq!(c.free_space, Support::No);
         assert!(c.ranged_read.yes());
+    }
+
+    #[test]
+    fn windows_drive_roots_do_not_claim_to_preserve_unix_permissions() {
+        use crate::fs::vfs::NameRules;
+        for phrase in ["ssh://cloud/D:/data", "sftp://ben@host/c:/"] {
+            let backend = backend(phrase);
+            assert_eq!(backend.caps().unix_mode, Support::No);
+            assert_eq!(backend.caps().name_rules, NameRules::Windows);
+            assert_eq!(
+                backend.set_mode("x", 0o755).unwrap_err().kind,
+                VfsErrorKind::Unsupported
+            );
+        }
+        for phrase in ["ssh://win/data", "sftp://ben@host/c:other"] {
+            let caps = backend(phrase).caps();
+            assert_eq!(caps.unix_mode, Support::Yes);
+            assert_eq!(caps.name_rules, NameRules::Unknown);
+        }
     }
 
     #[test]

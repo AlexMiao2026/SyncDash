@@ -43,27 +43,42 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
 - **Sync history.** The archive binds an ordered root pair and case policy. Refresh compares
   both post-Apply snapshots. Deferred differences and edit-versus-delete conflicts can keep
   their last common generation. Conflicts and ambiguous names cannot establish a new agreement.
-- **Live SSH recovery.** `fs/vfs/sftp/connection.rs` serializes reconnects per root and
-  replaces the failed channel only after validating the endpoint, capabilities and live lease.
-  Apply cancellation and loss of the other root's lease interrupt pending reconnects.
-  `resume.rs` bounds queued upload data by the protocol write window and seeks downloads
-  to the delivered offset. Apply rechecks the full stage, source and Update predecessor
-  before preservation. A later channel change invalidates publication on that channel.
-  Compare and control reads revalidate any prefix already delivered. The backend never
-  automatically repeats a namespace mutation.
+- **Mutation evidence.** The plan records each Update or Chmod predecessor. For the
+  local execution lane, including SFTP, `run/local/protection.rs` promotes the bytes
+  at risk to full hashes. Reversing an Update swaps the two proofs in Rust and the
+  TypeScript preview. Apply rechecks the predecessor twice. Older results remain
+  viewable and cannot authorize a replacement without the necessary evidence.
+  After successful publication, the archive may retain the stream digest alongside a
+  sample or size and mtime. It can veto a destructive action on a later Compare.
+  If verification contradicts a cache-enabled scan, discard that plan and repeat
+  both scans once without reuse. A second disagreement stops Compare. A failed
+  copy can evict a disproved cache entry, never populate it from a failed stream.
+- **Live SSH recovery.** `fs/vfs/sftp/connection.rs` serializes reconnects per root.
+  Only an Apply monitored for cancellation and ownership loss can retry transient
+  failures indefinitely. Delay caps at 30 seconds. Each new channel must validate the
+  endpoint, capabilities, root and active lease. `resume.rs` seeks reads and bounds
+  queued writes. Control reads revalidate delivered prefixes. No ambiguous namespace
+  mutation is replayed, and a channel change after verification blocks publication.
 
   ```text
-  copy -> interrupted I/O -> reconnect -> validate root and lease
-           |                              |
-           +-- private stage and offset --+-> continue -> verify -> preserve -> publish
+  Compare -> authorized Apply -> both leases -> private stage -> verify -> preserve -> publish
+                                      |             ^               |
+                                saved receipt -----+        retire receipt first
   ```
 
-- **Interrupted SFTP writes.** Finish both root leases before reporting Apply success.
-  After workers and heartbeat stop, failed release can leave a machine-local record in
-  `pending-releases/`. Its lookup binds the VFS identity and the immutable claim. The next
-  authorized acquisition checks the latest ledger generation and the local record before
-  cleaning only named private stages and publishing the owner-specific release. Compare
-  never consumes this record. An expired heartbeat cannot authorize recovery.
+- **Process restart.** `fs/lock/owner.rs` creates a local write-ahead receipt before
+  publishing a claim on either root of an SSH pair. Recovery requires the latest
+  matching generation and the OS file lock released by the former process. A failed
+  remote release after workers stop can also leave an exact `pending-releases/`
+  record. Compare consumes neither record. A stale heartbeat cannot grant ownership.
+- **Transfer checkpoints.** `pipeline/apply/execute/checkpoint/` binds a local receipt
+  in `sftp-recovery/` to both endpoint and ledger identities, direction, path and
+  observed inputs. Eligible copies and updates start at 1 MiB. A receipt names only
+  a random sibling of the planned path. Reopening a local stage also requires the
+  same single-link file identity. Reconstruct the copy hash from the prefix, verify
+  the stage and source, then retire the receipt before any preservation or publication.
+  A published hard link must never be reopened as a writable partial. The normal
+  fresh Compare, review, Run Scope and Apply gates remain in force after restart.
 - **Evidence.** `features/compare/evidence` retains both snapshots, the plan and Compare options.
   Its disk index maps each random 128-bit `result_id` to immutable evidence and tracks the latest
   result per `(job_id, config_revision, target_index)`. File sizes use bytes. Use the result's

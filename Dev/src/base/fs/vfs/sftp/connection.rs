@@ -59,8 +59,12 @@ pub(super) struct Connection {
     pub root_abs: String,
 }
 
-const BACKOFF_MS: [u64; 4] = [250, 1000, 2500, 5000];
-pub(super) const MAX_REOPENS: usize = 4;
+const BACKOFF_MS: [u64; 7] = [250, 1000, 2500, 5000, 10_000, 20_000, 30_000];
+const UNMONITORED_ATTEMPTS: usize = 4;
+
+fn delay_ms(reopens: usize, attempt: usize) -> u64 {
+    BACKOFF_MS[reopens.saturating_add(attempt).min(BACKOFF_MS.len() - 1)]
+}
 
 impl Connection {
     pub fn new(connector: Connector, rt: Arc<tokio::runtime::Runtime>) -> VfsResult<Self> {
@@ -93,24 +97,30 @@ impl Connection {
         mut request: impl FnMut(&Arc<SftpSession>) -> VfsResult<T>,
     ) -> VfsResult<T> {
         let mut session = self.session()?;
-        for _ in 0..MAX_REOPENS {
+        let mut reopens = 0;
+        loop {
             match request(&session) {
                 Ok(out) => return Ok(out),
-                Err(error) => session = self.recover(&session, error)?,
+                Err(error) => session = self.recover(&session, error, reopens)?,
             }
+            reopens += 1;
         }
-        request(&session)
     }
 
     pub fn recover(
         &self,
         failed: &Arc<SftpSession>,
         error: VfsError,
+        reopens: usize,
     ) -> VfsResult<Arc<SftpSession>> {
         if error.kind != VfsErrorKind::Transient {
             return Err(error);
         }
         let mut state = self.state.lock().unwrap();
+        let monitored = state.guard.as_ref().is_some_and(|g| g.stop.monitored());
+        if !monitored && reopens >= UNMONITORED_ATTEMPTS {
+            return Err(error);
+        }
         let current = state.live()?;
         if !Arc::ptr_eq(&current.sftp, failed) {
             return Ok(current.sftp.clone());
@@ -118,17 +128,20 @@ impl Connection {
         // Reap the previous private SSH child before opening any existing temp by name.
         // On exhaustion this terminal error also prevents another worker starting a retry storm.
         state.current = Err((error.kind, error.detail));
-        for (index, delay) in BACKOFF_MS.iter().enumerate() {
-            crate::log_warn!(
-                "sftp",
-                "SSH connection interrupted. Reconnecting (attempt {}/{})",
-                index + 1,
-                BACKOFF_MS.len()
-            );
+        let mut attempt = 0;
+        while monitored || attempt < UNMONITORED_ATTEMPTS {
+            let delay = delay_ms(reopens, attempt);
+            attempt += 1;
+            if attempt <= BACKOFF_MS.len() || attempt % 10 == 0 {
+                crate::log_warn!(
+                    "sftp",
+                    "SSH connection interrupted. Reconnecting in {delay} ms (attempt {attempt})"
+                );
+            }
             let guard = state.guard.as_ref();
             let replacement = self.rt.block_on(async {
                 let attempt = async {
-                    tokio::time::sleep(Duration::from_millis(*delay)).await;
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
                     tokio::time::timeout(self.timeout, self.replacement(guard))
                         .await
                         .map_err(|_| {
@@ -138,7 +151,7 @@ impl Connection {
                 if let Some(guard) = guard {
                     tokio::select! {
                         biased;
-                        _ = guard.stop.0.notified() => Err(VfsError::new(VfsErrorKind::Io,
+                        _ = guard.stop.wake.notified() => Err(VfsError::new(VfsErrorKind::Io,
                             "Apply stopped during SSH reconnect")),
                         result = attempt => result,
                     }
@@ -148,6 +161,7 @@ impl Connection {
             });
             match replacement {
                 Ok(next) => {
+                    crate::log_info!("sftp", "SSH reconnected after {attempt} attempt(s)");
                     let session = next.sftp.clone();
                     state.current = Ok(next);
                     return Ok(session);
@@ -220,4 +234,17 @@ async fn verify_lease(conn: &Conn, guard: &ReconnectGuard) -> VfsResult<()> {
         return Err(lost());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backoff_caps_even_when_handshakes_succeed_but_requests_keep_failing() {
+        assert_eq!(delay_ms(0, 0), 250);
+        assert_eq!(delay_ms(0, UNMONITORED_ATTEMPTS), 10_000);
+        assert_eq!(delay_ms(3, 3), 30_000);
+        assert_eq!(delay_ms(usize::MAX, 1000), 30_000);
+    }
 }

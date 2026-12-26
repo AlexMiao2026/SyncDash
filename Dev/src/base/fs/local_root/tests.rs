@@ -394,3 +394,54 @@ fn a_read_only_directory_is_removed_without_becoming_a_recursive_delete() {
 
     let _ = std::fs::remove_dir_all(root_path);
 }
+
+#[test]
+fn a_reopened_stage_must_be_the_same_private_single_link_sibling() {
+    let dir = test_directory("reopen-stage");
+    let root = LocalRoot::open(dir.clone()).unwrap();
+    let destination = path("file.bin");
+    let mut file = root.create_staged(&destination).unwrap();
+    file.write_all(b"prefix").unwrap();
+    let (temp, identity) = file.partial_identity().unwrap();
+    let temporary = path(temp);
+    file.retain_partial(true);
+    drop(file);
+
+    let reopen = || root.reopen_staged(&destination, &temporary, identity, 6);
+    assert!(root
+        .reopen_staged(&destination, &temporary, identity, 5)
+        .is_err());
+    assert!(root
+        .reopen_staged(
+            &destination,
+            &path(&format!("other/{}", temporary.as_str())),
+            identity,
+            6
+        )
+        .is_err());
+    std::fs::hard_link(dir.join(temporary.as_str()), dir.join("alias")).unwrap();
+    assert!(reopen().is_err());
+    std::fs::remove_file(dir.join("alias")).unwrap();
+    std::fs::rename(dir.join(temporary.as_str()), dir.join("original")).unwrap();
+    std::fs::write(dir.join(temporary.as_str()), b"prefix").unwrap();
+    assert!(reopen().is_err());
+    std::fs::remove_file(dir.join(temporary.as_str())).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("original", dir.join(temporary.as_str())).unwrap();
+        assert!(reopen().is_err());
+        std::fs::remove_file(dir.join(temporary.as_str())).unwrap();
+    }
+    std::fs::rename(dir.join("original"), dir.join(temporary.as_str())).unwrap();
+    let mut file = reopen().unwrap();
+    file.write_all(b"suffix").unwrap();
+    file.seal(true).unwrap();
+    file.commit_noreplace().unwrap();
+    assert_eq!(
+        std::fs::read(dir.join("file.bin")).unwrap(),
+        b"prefixsuffix"
+    );
+    std::fs::remove_file(dir.join("file.bin")).unwrap();
+    drop(root);
+    std::fs::remove_dir(dir).unwrap();
+}

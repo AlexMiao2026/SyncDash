@@ -157,7 +157,6 @@ impl LocalDirectory {
         capability_fs::open(&self.handle, Path::new(name), &options)
     }
 
-    #[cfg(windows)]
     pub(super) fn open_read_write(&self, name: &OsStr) -> std::io::Result<std::fs::File> {
         let mut options = OpenOptions::new();
         options.read(true).write(true).follow(FollowSymlinks::No);

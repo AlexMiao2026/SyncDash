@@ -1,5 +1,5 @@
-//! Reopen only an in-flight copy. Offsets live with the file handles, never in
-//! Compare evidence. A resumed copy must still pass Apply's full integrity checks.
+//! Reopen a copy using a bounded in-flight window or a verified persistent
+//! stage. Neither can publish without Apply's complete integrity checks.
 
 use std::collections::VecDeque;
 use std::io::{self, SeekFrom};
@@ -9,8 +9,8 @@ use russh_sftp::client::{fs::File, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
-use super::super::block_with_timeout;
-use super::connection::{Connection, MAX_REOPENS};
+use super::super::{block_with_timeout, OVERLAP};
+use super::connection::Connection;
 use super::{map_sftp_err, meta_of, ReadStream, VfsEntryKind, VfsError, VfsErrorKind, VfsResult};
 
 fn refused(reason: &str) -> VfsError {
@@ -122,9 +122,9 @@ impl SftpRead {
         }))
     }
 
-    fn reopen(&mut self, error: VfsError) -> VfsResult<()> {
+    fn reopen(&mut self, error: VfsError, reopens: usize) -> VfsResult<()> {
         let conn = &self.connection;
-        conn.recover(&self.session, error)?;
+        conn.recover(&self.session, error, reopens)?;
         let (session, file) = conn.read(|session| {
             let mut file = block_with_timeout(
                 conn.rt.handle(),
@@ -203,7 +203,8 @@ impl io::Read for SftpRead {
         if buf.is_empty() {
             return Ok(0);
         }
-        for attempt in 0..=MAX_REOPENS {
+        let mut reopens = 0;
+        loop {
             let conn = &self.connection;
             let result =
                 block_with_timeout(conn.rt.handle(), conn.timeout, "SFTP read", None, async {
@@ -222,17 +223,38 @@ impl io::Read for SftpRead {
                     }
                     return Ok(n);
                 }
-                Err(error) if attempt < MAX_REOPENS => self.reopen(error)?,
-                Err(error) => return Err(error.into()),
+                Err(error) => self.reopen(error, reopens)?,
             }
+            reopens += 1;
         }
-        unreachable!()
     }
 }
 
 impl ReadStream for SftpRead {
     fn block_size(&self) -> usize {
         480 * 1024
+    }
+
+    fn resume_at(&mut self, offset: u64) -> VfsResult<()> {
+        if self.offset != 0 || !self.original.is_some_and(|(size, _)| offset <= size) {
+            return Err(refused("invalid source offset"));
+        }
+        let conn = &self.connection;
+        block_with_timeout(
+            conn.rt.handle(),
+            conn.timeout,
+            "seek transfer source",
+            None,
+            async {
+                self.file
+                    .seek(SeekFrom::Start(offset))
+                    .await
+                    .map_err(stream_error)
+            },
+        )?;
+        self.offset = offset;
+        self.resumed = true;
+        Ok(())
     }
 
     fn resumed(&self) -> bool {
@@ -270,7 +292,6 @@ pub(super) async fn check_parents(session: &SftpSession, root: &str, path: &str)
 // This avoids forcing an expensive remote fsync at every checkpoint.
 const PACKET: usize = 256 * 1024;
 const OUTSTANDING: usize = super::handshake::IN_FLIGHT_WRITES * PACKET;
-const OVERLAP: usize = 64 * 1024;
 
 #[derive(Default)]
 pub(super) struct Upload {
@@ -324,11 +345,36 @@ impl Upload {
         failed: &Arc<SftpSession>,
         path: &str,
         error: VfsError,
+        reopens: usize,
     ) -> VfsResult<(Arc<SftpSession>, File)> {
         if !self.enabled {
             return Err(error);
         }
-        conn.recover(failed, error)?;
+        conn.recover(failed, error, reopens)?;
+        self.reconcile(conn, path)
+    }
+
+    pub fn restart(
+        conn: &Connection,
+        path: &str,
+        offset: u64,
+        overlap: &[u8],
+    ) -> VfsResult<(Self, Arc<SftpSession>, File)> {
+        if overlap.len() as u64 != offset.min(OVERLAP as u64) {
+            return Err(refused("invalid restart overlap"));
+        }
+        let mut upload = Self {
+            enabled: true,
+            resumed: true,
+            start: offset - overlap.len() as u64,
+            confirmed: offset,
+            pending: overlap.iter().copied().collect(),
+        };
+        let (session, file) = upload.reconcile(conn, path)?;
+        Ok((upload, session, file))
+    }
+
+    fn reconcile(&mut self, conn: &Connection, path: &str) -> VfsResult<(Arc<SftpSession>, File)> {
         let (session, file, offset) = conn.read(|session| {
             let (mut file, length, received) = block_with_timeout(
                 conn.rt.handle(),

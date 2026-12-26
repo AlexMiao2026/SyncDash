@@ -207,6 +207,12 @@ pub(super) fn verified_lease_records(
     let anchor_bytes = verified_record(vfs, LOCK_NAME, anchor)?;
     let path = claim_name(&claim.ledger_id, claim.generation);
     let claim_bytes = verified_record(vfs, &path, claim)?;
+    // Claims remain in the immutable ledger after release. Presence alone
+    // cannot prove an old owner still has exclusive permission to mutate.
+    let released = release_name(&claim.ledger_id, claim.generation, &claim.owner_id);
+    if vfs.stat(&released)?.is_some() {
+        return Err(invalid_lock("root lease has already been released"));
+    }
     Ok([(LOCK_NAME.to_owned(), anchor_bytes), (path, claim_bytes)])
 }
 

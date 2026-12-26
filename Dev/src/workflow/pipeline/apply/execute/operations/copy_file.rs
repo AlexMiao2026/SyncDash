@@ -1,99 +1,52 @@
 //! Copy and Update through delta-aware or generic staged publication.
 //! A resumed stream must agree with the source and the staged bytes before preservation.
 
+mod stream;
+
 use std::io;
 use std::sync::atomic::Ordering;
 
-use crate::fs::vfs::{VMeta, Vfs, VfsEntryKind};
+use crate::fs::vfs::VfsEntryKind;
 use crate::model::plan::{Action, Op, Side};
 use crate::obs::progress::PhaseProgress;
 use crate::pipeline::scan::digest::SampledDigestBuilder;
 
+use super::super::checkpoint::Inputs;
 use super::super::delta::stage_delta_update;
 use super::super::destination;
-use super::super::file_transaction::{
-    apply_commit_report, evidence_hash, relative_path, READ_CHUNK,
-};
+use super::super::file_transaction::{apply_commit_report, relative_path, READ_CHUNK};
 use super::super::preservation::preserve;
 use super::super::schedule::Shared;
 
-/// A changed sample invalidates Compare. Only the full stream hash can verify a staged write.
-fn check_sample(op: &Op, sample: Option<SampledDigestBuilder>) -> std::io::Result<()> {
-    if let Some(sample) = sample {
-        let digest = format!("~{}", sample.finish());
-        if op.hash.as_ref() != Some(&digest) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("copy source sample changed after Compare: {}", op.path),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn planned_mtime_matches(source: &dyn Vfs, op: &Op, raw_ms: i64) -> bool {
-    let Some(planned_ms) = op.mtime_ms else {
-        return true;
-    };
-    if planned_ms == raw_ms {
-        return true;
-    }
-    // Compare reports corrected times for rounded filesystems. Accept only the exact
-    // recorded correction, never a general tolerance window after a disconnect.
-    let corrections = if let Some(root) = source.local_root() {
-        let identity = crate::store::localid::LocalScanStateIdentity::for_root(root.display_path());
-        crate::store::mtimefix::load_local(&identity)
-    } else {
-        crate::store::mtimefix::load_by_key(&source.identity())
-    };
-    corrections
-        .get(&op.path)
-        .is_some_and(|entry| entry.ondisk_ms == raw_ms && entry.intended_ms == planned_ms)
-}
-
-fn recheck_resumed_source(
-    sh: &Shared<'_>,
+/// Never update the cache from an unverified transfer. A conflicting cached
+/// row must be forgotten or a fresh Compare can repeat this failure forever.
+fn check_source(
+    source: &dyn crate::fs::vfs::Vfs,
     op: &Op,
-    before: Option<&VMeta>,
-    stream_hash: &str,
-    pp: &PhaseProgress<'_>,
+    sample: Option<SampledDigestBuilder>,
+    full: Option<&str>,
 ) -> io::Result<()> {
-    let (_, source) = sh.exec_other(&op.side);
-    let changed = || {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "copy source changed during transfer, run Compare again: {}",
-                op.path
-            ),
-        )
+    let Some(expected) = op.hash.as_deref() else {
+        return Ok(());
     };
-    let before = before.ok_or_else(changed)?;
-    let stable = || -> io::Result<bool> {
-        Ok(source
-            .stat(&op.path)?
-            .is_some_and(|now| destination::same_entry(before, &now)))
+    let kind = if let Some(digest) = crate::model::digest::verifiable_digest(expected) {
+        if full == Some(digest) {
+            return Ok(());
+        }
+        "content"
+    } else {
+        if sample.is_some_and(|builder| {
+            builder.finish().as_str() == crate::model::digest::digest_body(expected)
+        }) {
+            return Ok(());
+        }
+        "sample"
     };
-    if before.kind != VfsEntryKind::File
-        || op.size.is_some_and(|size| size != before.size)
-        || !planned_mtime_matches(source.as_ref(), op, before.mtime_ms)
-        || !stable()?
-    {
-        return Err(changed());
-    }
-    // A full Compare digest already authenticated the entire stream. A matching sample
-    // or length alone would allow bytes from two different versions to be spliced.
-    if op
-        .hash
-        .as_deref()
-        .and_then(crate::model::digest::verifiable_digest)
-        .is_none()
-        && (evidence_hash(sh, source.as_ref(), &op.path, before.size, false, pp)? != stream_hash
-            || !stable()?)
-    {
-        return Err(changed());
-    }
-    Ok(())
+    crate::store::hashcache::discard_disproved(source, &op.path, expected);
+    Err(io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("copy source {kind} changed after Compare: {}", op.path),
+    ))
 }
 
 pub(in crate::pipeline::apply::execute) fn execute(
@@ -105,13 +58,19 @@ pub(in crate::pipeline::apply::execute) fn execute(
 
     let (exec, other) = sh.exec_other(&op.side);
     let predecessor = destination::predecessor(sh, exec.as_ref(), op)?;
+    let resumable = exec.caps().protocol == "sftp" || other.caps().protocol == "sftp";
+    let predecessor_digest = predecessor
+        .as_ref()
+        .map(|before| destination::check_prior(sh, exec.as_ref(), op, before, resumable, pp))
+        .transpose()?
+        .flatten();
     if let Some(parent) = crate::foundation::path::parent(&op.path) {
         sh.ensure_dir(&op.side, exec, parent)?;
     }
     // symlink op: create the link itself, don't copy content (a link is metadata; atomic writes don't apply)
     if let Some(target) = &op.link {
         if let Some(before) = &predecessor {
-            destination::recheck(exec.as_ref(), op, before)?;
+            destination::check_prior(sh, exec.as_ref(), op, before, false, pp)?;
             preserve(sh, op, exec, "overwritten", None, None, pp)?;
         }
         sh.check_before_mutation()?;
@@ -119,20 +78,26 @@ pub(in crate::pipeline::apply::execute) fn execute(
     }
 
     // Keep the original source observation across any reconnect in either direction.
-    let resumable = exec.caps().protocol == "sftp" || other.caps().protocol == "sftp";
     let live_meta = if resumable || op.size.is_none() || op.mtime_ms.is_none() {
         other.stat(&op.path)?
     } else {
         None
     };
     if resumable
-        && !live_meta
-            .as_ref()
-            .is_some_and(|meta| meta.kind == VfsEntryKind::File)
+        && !live_meta.as_ref().is_some_and(|meta| {
+            meta.kind == VfsEntryKind::File
+                && op.size.is_none_or(|size| size == meta.size)
+                && destination::planned_mtime_matches(
+                    other.as_ref(),
+                    &op.path,
+                    op.mtime_ms,
+                    meta.mtime_ms,
+                )
+        })
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("copy source is no longer a regular file: {}", op.path),
+            format!("copy source changed after Compare: {}", op.path),
         ));
     }
     let planned_size = match op.size {
@@ -175,7 +140,6 @@ pub(in crate::pipeline::apply::execute) fn execute(
                     sample.as_mut(),
                     || sh.checkpoint(pp),
                 )? {
-                    check_sample(op, sample)?;
                     pp.revise_total_bytes(planned_size, delta.output_size);
                     if op.size.is_some() && delta.output_size != planned_size {
                         return Err(std::io::Error::new(
@@ -186,15 +150,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
                                     ),
                                 ));
                     }
-                    if op.hash.as_ref().is_some_and(|expected| {
-                        crate::model::digest::verifiable_digest(expected)
-                            .is_some_and(|full| full != delta.output_hash)
-                    }) {
-                        return Err(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            format!("copy source content changed after compare: {}", op.path),
-                        ));
-                    }
+                    check_source(other.as_ref(), op, sample, Some(&delta.output_hash))?;
                     sh.delta_saved.fetch_add(
                         delta.output_size.saturating_sub(delta.written_bytes),
                         Ordering::Relaxed,
@@ -237,7 +193,14 @@ pub(in crate::pipeline::apply::execute) fn execute(
                     if sh.opt.fsync {
                         staged.sync_file()?;
                     }
-                    destination::recheck(exec.as_ref(), op, before)?;
+                    destination::recheck_update(
+                        sh,
+                        exec.as_ref(),
+                        op,
+                        before,
+                        predecessor_digest.as_deref(),
+                        pp,
+                    )?;
                     preserve(
                         sh,
                         op,
@@ -249,6 +212,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
                     )?;
                     sh.check_before_mutation()?;
                     staged.commit_noreplace()?;
+                    sh.record_copy(op, delta.output_size, &delta.output_hash)?;
                     if let Some(want) = intended {
                         let metadata = eroot.metadata_path(&relative)?;
                         let got =
@@ -290,132 +254,48 @@ pub(in crate::pipeline::apply::execute) fn execute(
         mtime_ms: intended,
         mode: op.mode,
     };
-    // An Update carries the incoming digest only. Reopening the original destination after
-    // a disconnect cannot establish what it held before the transfer.
-    let predecessor_digest = if resumable {
-        predecessor
-            .as_ref()
-            .map(|before| evidence_hash(sh, exec.as_ref(), &op.path, before.size, false, pp))
-            .transpose()?
-    } else {
-        None
-    };
-    sh.check_before_mutation()?;
-    let mut w = exec.open_write(&op.path, &hint)?;
-    w.enable_resume();
-    let mut src_stream = other.open_transfer_read(&op.path)?;
-    let block = src_stream
-        .block_size()
-        .max(w.block_size())
-        .clamp(64 * 1024, 8 * 1024 * 1024);
-    let mut buf = vec![0u8; block];
     let expected_full_hash = op
         .hash
         .as_deref()
         .and_then(crate::model::digest::verifiable_digest);
-    let mut hasher = if resumable || sh.opt.verify || expected_full_hash.is_some() {
-        Some(blake3::Hasher::new())
-    } else {
-        None
-    };
-    let mut copied = 0u64;
-    loop {
-        sh.checkpoint(pp)?;
-        let n = std::io::Read::read(&mut src_stream, &mut buf)?;
-        if n == 0 {
-            break;
-        }
-        w.write(&buf[..n])?;
-        if let Some(h) = hasher.as_mut() {
-            h.update(&buf[..n]);
-        }
-        if let Some(sample) = sample.as_mut() {
-            sample.update(copied, &buf[..n]);
-        }
-        copied += n as u64;
-        pp.add_bytes(n as u64, &op.path);
+    let hasher =
+        if resumable || sh.opt.verify || sh.published.is_some() || expected_full_hash.is_some() {
+            Some(blake3::Hasher::new())
+        } else {
+            None
+        };
+    let transfer = Inputs {
+        hint: &hint,
+        source: live_meta.as_ref(),
+        before: predecessor.as_ref(),
+        prior_digest: predecessor_digest.as_deref(),
+        hasher,
+        sample,
     }
-    if (resumable || op.size.is_some()) && copied != planned_size {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!(
-                "copy source changed size after compare: expected {planned_size}, read {copied}"
-            ),
-        ));
-    }
-    pp.revise_total_bytes(planned_size, copied);
-    check_sample(op, sample)?;
-    let copied_hash = hasher.map(|hasher| hasher.finalize().to_hex().to_string());
-    if let Some(expected) = expected_full_hash {
-        if copied_hash.as_deref() != Some(expected) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("copy source content changed after compare: {}", op.path),
-            ));
-        }
-    }
-    sh.checkpoint(pp)?;
-    w.seal(sh.opt.fsync)?;
-
-    // Length reconciliation (FFS's finalize check — it has caught corrupt
-    // transfers in the wild): what the backend holds must equal what we sent
-    let staged_len = w.staged_len()?;
-    if staged_len != copied {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("staged file holds {staged_len} bytes but the copy stream carried {copied}"),
-        ));
-    }
-
-    // Verification runs on the staged file: readback vs the copy stream — a failure never becomes the final file
-    let mut resumed = src_stream.resumed() || w.resumed();
-    drop(src_stream);
-    if sh.opt.verify || resumed {
-        let expect = copied_hash.as_deref().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing copy stream hash for verification",
-            )
-        })?;
-        let mut rs = w.open_staged_read()?;
-        let mut hh = blake3::Hasher::new();
-        loop {
-            sh.checkpoint(pp)?;
-            let n = std::io::Read::read(&mut rs, &mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hh.update(&buf[..n]);
-        }
-        // The first reconnect can also happen while opening or reading the staged file.
-        resumed |= rs.resumed() || w.resumed();
-        drop(rs);
-        let got = hh.finalize().to_hex().to_string();
-        if got != expect {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("write verify failed: staged readback {got} != copy stream {expect}"),
-            ));
-        }
-        if resumed {
-            recheck_resumed_source(sh, op, live_meta.as_ref(), expect, pp)?;
-        }
-    }
-
+    .open(sh, op, pp)?;
+    let stream::Verified {
+        writer: w,
+        copied,
+        copied_hash,
+    } = stream::verify(
+        transfer,
+        sh,
+        op,
+        pp,
+        live_meta.as_ref(),
+        planned_size,
+        resumable,
+    )?;
     // Archive the old file at the last moment before commit, so the window is a single rename
     if let Some(before) = &predecessor {
-        if resumed {
-            destination::recheck_resumed_update(
-                sh,
-                exec.as_ref(),
-                op,
-                before,
-                predecessor_digest.as_deref(),
-                pp,
-            )?;
-        } else {
-            destination::recheck(exec.as_ref(), op, before)?;
-        }
+        destination::recheck_update(
+            sh,
+            exec.as_ref(),
+            op,
+            before,
+            predecessor_digest.as_deref(),
+            pp,
+        )?;
         let relative = relative_path(&op.path)?;
         let newer = other_local.map(|root| (root, &relative));
         preserve(sh, op, exec, "overwritten", newer, Some(w.as_ref()), pp)?;
@@ -423,5 +303,9 @@ pub(in crate::pipeline::apply::execute) fn execute(
     sh.check_before_mutation()?;
     let report = w.commit_noreplace()?;
 
-    apply_commit_report(sh, op, intended, report, pp)
+    apply_commit_report(sh, op, intended, report, pp)?;
+    if let Some(hash) = copied_hash {
+        sh.record_copy(op, copied, &hash)?;
+    }
+    Ok(())
 }

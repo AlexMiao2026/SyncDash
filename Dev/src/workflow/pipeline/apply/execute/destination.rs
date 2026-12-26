@@ -7,8 +7,33 @@ use std::sync::atomic::Ordering;
 use super::file_transaction::evidence_hash;
 use super::schedule::Shared;
 use crate::fs::vfs::{VMeta, Vfs, VfsEntryKind};
-use crate::model::plan::{Action, Op, Side};
+use crate::model::plan::{Action, Op, PriorEntry, Side};
 use crate::obs::progress::PhaseProgress;
+
+pub(super) fn planned_mtime_matches(
+    source: &dyn Vfs,
+    path: &str,
+    intended: Option<i64>,
+    raw_ms: i64,
+) -> bool {
+    let Some(planned_ms) = intended else {
+        return true;
+    };
+    if planned_ms == raw_ms {
+        return true;
+    }
+    // Compare reports corrected times for rounded filesystems. Accept only the exact
+    // recorded correction, never a general tolerance window after a disconnect.
+    let corrections = if let Some(root) = source.local_root() {
+        let identity = crate::store::localid::LocalScanStateIdentity::for_root(root.display_path());
+        crate::store::mtimefix::load_local(&identity)
+    } else {
+        crate::store::mtimefix::load_by_key(&source.identity())
+    };
+    corrections
+        .get(path)
+        .is_some_and(|entry| entry.ondisk_ms == raw_ms && entry.intended_ms == planned_ms)
+}
 
 fn changed(op: &Op) -> io::Error {
     io::Error::new(
@@ -66,9 +91,62 @@ pub(super) fn recheck(exec: &dyn Vfs, op: &Op, before: &VMeta) -> io::Result<()>
     Ok(())
 }
 
-/// SFTP exposes whole seconds and no file ID. A same-size edit during a disconnect can
-/// match every metadata field, so a resumed Update also needs the original file digest.
-pub(super) fn recheck_resumed_update(
+/// Reject post-Compare changes *before* writing a stage. Keep the full digest
+/// for the last check, even if no disconnect occurs and metadata stays equal.
+pub(super) fn check_prior(
+    sh: &Shared<'_>,
+    exec: &dyn Vfs,
+    op: &Op,
+    before: &VMeta,
+    resumable: bool,
+    pp: &PhaseProgress<'_>,
+) -> io::Result<Option<String>> {
+    let expected = match op.prior.as_deref() {
+        Some(PriorEntry::Symlink { link }) => {
+            if before.kind != VfsEntryKind::Symlink || exec.read_link(&op.path)? != *link {
+                return Err(changed(op));
+            }
+            recheck(exec, op, before)?;
+            return Ok(None);
+        }
+        Some(PriorEntry::File {
+            size,
+            mtime_ms,
+            mode,
+            file_id,
+            hash,
+        }) => {
+            if before.kind != VfsEntryKind::File
+                || before.size != *size
+                || (mode.is_some() && before.mode != *mode)
+                || (file_id.is_some() && before.file_id != *file_id)
+                || !planned_mtime_matches(exec, &op.path, Some(*mtime_ms), before.mtime_ms)
+            {
+                return Err(changed(op));
+            }
+            hash.as_deref()
+        }
+        None if !resumable || before.kind != VfsEntryKind::File => {
+            recheck(exec, op, before)?;
+            return Ok(None);
+        }
+        None => None,
+    };
+    let sampled = expected.is_some_and(crate::model::digest::is_sampled_digest);
+    let hash = evidence_hash(sh, exec, &op.path, before.size, sampled, pp)?;
+    if expected.is_some_and(|expected| expected != hash) {
+        return Err(changed(op));
+    }
+    let full = if sampled {
+        evidence_hash(sh, exec, &op.path, before.size, false, pp)?
+    } else {
+        hash
+    };
+    recheck(exec, op, before)?;
+    Ok(Some(full))
+}
+
+pub(super) fn recheck_update(
     sh: &Shared<'_>,
     exec: &dyn Vfs,
     op: &Op,
@@ -76,7 +154,9 @@ pub(super) fn recheck_resumed_update(
     digest: Option<&str>,
     pp: &PhaseProgress<'_>,
 ) -> io::Result<()> {
-    let expected = digest.ok_or_else(|| changed(op))?;
+    let Some(expected) = digest else {
+        return recheck(exec, op, before);
+    };
     recheck(exec, op, before)?;
     if evidence_hash(sh, exec, &op.path, before.size, false, pp)? != expected {
         return Err(changed(op));
@@ -98,7 +178,12 @@ pub(super) fn check_delete(
             return Err(changed(op));
         }
     } else {
-        if before.kind != VfsEntryKind::File || op.size.is_some_and(|size| size != before.size) {
+        // A desktop reversal can turn a metadata-only Copy into a removal.
+        // Its measured timestamp must still describe the surviving file.
+        if before.kind != VfsEntryKind::File
+            || op.size.is_some_and(|size| size != before.size)
+            || !planned_mtime_matches(exec, &op.path, op.mtime_ms, before.mtime_ms)
+        {
             return Err(changed(op));
         }
         if let Some(expected) = &op.hash {

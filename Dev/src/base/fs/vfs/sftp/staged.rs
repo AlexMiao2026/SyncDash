@@ -9,7 +9,7 @@ use crate::fs::vfs::{block_with_timeout, CommitReport, ReadStream, WriteHint, Wr
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::FileAttributes;
 
-use super::connection::{Connection, MAX_REOPENS};
+use super::connection::Connection;
 use super::resume::{stream_error, ReadPurpose, SessionPin, SftpRead, Upload};
 use super::{attrs_none, map_sftp_err};
 
@@ -33,6 +33,7 @@ pub(super) struct SftpStaged {
     pub(super) fsync_supported: bool,
     pub(super) hint: WriteHint,
     pub(super) committed: bool,
+    pub(super) retain_partial: bool,
 }
 
 impl SftpStaged {
@@ -173,11 +174,11 @@ impl SftpStaged {
         Ok(report)
     }
 
-    fn resume(&mut self, error: VfsError) -> VfsResult<()> {
+    fn resume(&mut self, error: VfsError, reopens: usize) -> VfsResult<()> {
         self.file.take();
         let (session, file) =
             self.upload
-                .reopen(&self.connection, &self.sftp, &self.tmp_abs, error)?;
+                .reopen(&self.connection, &self.sftp, &self.tmp_abs, error, reopens)?;
         self.sftp = session;
         self.file = Some(file);
         Ok(())
@@ -187,6 +188,14 @@ impl SftpStaged {
 impl WriteStaged for SftpStaged {
     fn enable_resume(&mut self) {
         self.upload.enabled = true;
+    }
+
+    fn partial_stage(&self) -> VfsResult<super::super::PartialStage> {
+        super::super::PartialStage::from_temp(&self.tmp_rel, None)
+    }
+
+    fn retain_partial(&mut self, retain: bool) {
+        self.retain_partial = retain;
     }
 
     fn check_publish_session(&self) -> VfsResult<()> {
@@ -206,7 +215,7 @@ impl WriteStaged for SftpStaged {
         let file = self.file.as_mut().expect("write after seal");
         match self.upload.write(&self.connection, file, buf) {
             Ok(()) => Ok(()),
-            Err(error) => self.resume(error),
+            Err(error) => self.resume(error, 0),
         }
     }
 
@@ -249,12 +258,11 @@ impl WriteStaged for SftpStaged {
             );
             match result {
                 Ok(()) => self.upload.confirm(),
-                Err(error) if retries < MAX_REOPENS => {
+                Err(error) => {
                     drop(file);
+                    self.resume(error, retries)?;
                     retries += 1;
-                    self.resume(error)?;
                 }
-                Err(error) => return Err(error),
             }
         }
         Ok(())
@@ -311,6 +319,9 @@ impl Drop for SftpStaged {
                     .connection
                     .rt
                     .block_on(async { tokio::time::timeout(d, f.shutdown()).await });
+            }
+            if self.retain_partial {
+                return;
             }
             let Ok(s) = self.connection.session() else {
                 self.remember_abandoned_stage();

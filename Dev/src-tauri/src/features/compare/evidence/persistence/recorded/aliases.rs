@@ -118,6 +118,7 @@ impl<'a> Aliases<'a> {
         };
         (
             Op {
+                prior: None,
                 path: self.path(&op.path),
                 from: op.from.as_deref().map(|p| self.path(p)),
                 side: op.side.clone(),

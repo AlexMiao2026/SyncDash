@@ -14,6 +14,7 @@ mod fixtures {
     /// keep agreeing about what an operation looks like, so they build it from one place.
     pub(super) fn operation(action: Action, side: Side, path: &str) -> Op {
         Op {
+            prior: None,
             side,
             action,
             path: path.into(),

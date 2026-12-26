@@ -3,15 +3,15 @@
 // Never edit Dev/typescript/core/types/generated/ by hand.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scratch as createScratch, removeScratch } from "./testing/scratch.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const genDir = join(repoRoot, "Dev", "typescript", "core", "types", "generated");
 const checkOnly = process.argv.includes("--check");
-const scratch = checkOnly ? mkdtempSync(join(tmpdir(), "syncdash-types-")) : null;
+const scratch = checkOnly ? createScratch("SyncDash", "syncdash-types-") : null;
 const outputDir = scratch
   ? join(scratch, "Dev", "typescript", "core", "types", "generated")
   : genDir;
@@ -87,5 +87,5 @@ try {
     console.log(`done: ${files.length} types, ${touched} needed sanitizing.`);
   }
 } finally {
-  if (scratch) rmSync(scratch, { recursive: true, force: true });
+  if (scratch) removeScratch(scratch);
 }

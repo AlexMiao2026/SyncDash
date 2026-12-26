@@ -17,6 +17,9 @@
 //! - an mtime that fails to stick is reported by `CommitReport`, not treated as a failed copy.
 
 mod absence;
+mod partial;
+pub use partial::PartialStage;
+pub(crate) use partial::OVERLAP;
 pub mod error;
 pub mod spec;
 
@@ -315,6 +318,12 @@ pub struct CommitReport {
 /// FTP ≈ 64 KiB, local 1 MiB) and the engine sizes its buffers accordingly.
 pub trait ReadStream: std::io::Read + Send {
     fn block_size(&self) -> usize;
+    /// Only transfer readers may skip a prefix authenticated by Apply.
+    fn resume_at(&mut self, _offset: u64) -> VfsResult<()> {
+        Err(VfsError::unsupported(
+            "seeking a partial transfer is unavailable",
+        ))
+    }
     /// Apply must reconcile a source reopened partway through the copy.
     fn resumed(&self) -> bool {
         false
@@ -325,11 +334,17 @@ pub trait ReadStream: std::io::Read + Send {
 /// name (based on `foundation::names::TEMP_PREFIX` — never a `~` prefix, some FTP
 /// servers silently rewrite those) and only `commit` makes it visible.
 ///
-/// Drop contract: a `WriteStaged` dropped without commit removes its temp file.
-/// An interruption at any point leaves no debris and an untouched destination.
+/// Drop removes an uncommitted temp unless Apply has explicitly retained it
+/// under a durable checkpoint. Publication always requires a separate commit.
 pub trait WriteStaged: Send {
     /// Opt in only from a copy lane that verifies recovered content before commit.
     fn enable_resume(&mut self) {}
+    fn partial_stage(&self) -> VfsResult<PartialStage> {
+        Err(VfsError::unsupported(
+            "durable transfer staging is unavailable",
+        ))
+    }
+    fn retain_partial(&mut self, _retain: bool) {}
     /// Reject a late reconnect before moving the predecessor out of the way.
     fn check_publish_session(&self) -> VfsResult<()> {
         Ok(())
@@ -367,11 +382,26 @@ pub trait WriteStaged: Send {
 /// One reconnect can be in flight per root. A stop requested during ordinary
 /// I/O also prevents the next retry from starting during teardown.
 #[derive(Default, Debug)]
-pub struct ReconnectStop(tokio::sync::Notify);
+pub struct ReconnectStop {
+    wake: tokio::sync::Notify,
+    monitored: std::sync::atomic::AtomicBool,
+}
 
 impl ReconnectStop {
+    /// Only a live Apply with a cancellation watcher can wait out a long outage.
+    pub(crate) fn monitor(&self) {
+        self.monitored
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    fn monitored(&self) -> bool {
+        self.monitored.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub(crate) fn request(&self) {
-        self.0.notify_one();
+        self.monitored
+            .store(false, std::sync::atomic::Ordering::Release);
+        self.wake.notify_one();
     }
 }
 
@@ -451,6 +481,19 @@ pub trait Vfs: Send + Sync {
     // -------- write side --------
     fn mkdir_all(&self, rel: &str) -> VfsResult<()>;
     fn open_write(&self, rel: &str, hint: &WriteHint) -> VfsResult<Box<dyn WriteStaged>>;
+    /// Reopen an existing private stage without creation or truncation.
+    fn reopen_write(
+        &self,
+        _rel: &str,
+        _hint: &WriteHint,
+        _stage: &PartialStage,
+        _offset: u64,
+        _overlap: &[u8],
+    ) -> VfsResult<Box<dyn WriteStaged>> {
+        Err(VfsError::unsupported(
+            "durable transfer resume is unavailable",
+        ))
+    }
     /// Pure rename inside the root. Overwrite behavior is whatever
     /// `caps().rename_overwrite` declares; the engine clears the target first when
     /// it needs the overwrite semantics.

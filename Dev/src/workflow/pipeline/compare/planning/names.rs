@@ -164,6 +164,7 @@ pub(super) fn validate_backend_legality(
 
     for (side, path, reason) in unknown_rule_notes {
         operations.push(Op {
+            prior: None,
             side,
             action: Action::Note,
             path,

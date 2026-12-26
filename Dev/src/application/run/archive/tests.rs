@@ -254,6 +254,7 @@ fn archive_write_failure_is_reported_to_the_run() {
         &source,
         &crate::run::scan_opts(&job),
         &ctx,
+        &Default::default(),
         |options| crate::pipeline::scan::scan_root(
             &target,
             options,
@@ -294,6 +295,7 @@ fn cancelled_refresh_is_not_reported_as_an_archive_error() {
         &source,
         &crate::run::scan_opts(&job),
         &ctx,
+        &Default::default(),
         |options| crate::pipeline::scan::scan_root(
             &target,
             options,
@@ -355,6 +357,7 @@ fn cancellation_at_the_archive_boundary_reaches_the_run_outcome() {
         &source,
         &crate::run::scan_opts(&job),
         &ctx,
+        &Default::default(),
         |options| crate::pipeline::scan::scan_root(
             &target,
             options,

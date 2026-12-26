@@ -2,7 +2,7 @@
 //!
 //! L1 rather than inside `pipeline::scan` because it is persistent on-disk state with its own
 //! lifetime, keyed by root and outliving any single run — the same reason `trash` and `version`
-//! live here. `scan` is its only writer today, but nothing about the format is scan's business.
+//! live here. Scans publish observations. Apply can remove a digest that a copy disproved.
 //!
 //! Best-effort throughout: a cache that cannot be read or written costs speed, never correctness.
 //! Every entry is re-validated against the file's current size and mtime before it is trusted.
@@ -82,6 +82,35 @@ fn rewrite_map(file: &Path, binding: &[u8], map: &HashCache) -> std::io::Result<
         serde_json::to_writer(&mut *writer, &row).map_err(std::io::Error::other)?;
         writer.write_all(b"\n")
     })
+}
+
+/// A source can be edited without changing its size or timestamp. Once a
+/// transfer disproves its cached digest, the next scan must read that path.
+/// Never install bytes from the failed transfer or discard a newer observation.
+pub(crate) fn discard_disproved(source: &dyn crate::fs::vfs::Vfs, path: &str, expected: &str) {
+    let (file, binding) = if let Some(root) = source.local_root() {
+        let id = super::localid::LocalScanStateIdentity::for_root(root.display_path());
+        if !id.persistent_reuse() {
+            return;
+        }
+        (TABLE.local_file(id.cache_key()), id.binding().to_vec())
+    } else {
+        let key = source.identity();
+        (
+            TABLE.logical_file(&key),
+            super::scan_state::binding::logical_binding(&key),
+        )
+    };
+    let Some((mut map, _)) = TABLE.read_best_effort(&file, &binding) else {
+        return;
+    };
+    if map
+        .get(path)
+        .is_some_and(|row| row.identity.plan_hash().as_deref() == Some(expected))
+    {
+        map.remove(path);
+        super::scan_state::reporting::report_write(&file, rewrite_map(&file, &binding, &map));
+    }
 }
 
 fn merge_entries(map: &mut HashCache, entries: &[ObservedEntry]) {
@@ -211,6 +240,7 @@ mod tests {
             }),
             file_system_id: None,
             mode: None,
+            transferred_digest: None,
             previous_identities: Vec::new(),
         })
     }

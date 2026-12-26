@@ -136,5 +136,22 @@ pub fn apply_vfs(
     options: &ApplyOptions,
     context: &RunCtx,
 ) -> ApplyOutcome {
-    coordination::execute(ops, source, target, options, context)
+    coordination::execute(ops, source, target, options, context, None)
+}
+
+/// Only committed copies from this invocation contribute a full digest to
+/// archive refresh. Partial, rejected and unselected rows cannot seed history.
+pub(crate) type PublishedCopies =
+    std::collections::HashMap<String, (u64, Option<i64>, crate::model::digest::Blake3Digest)>;
+
+pub(crate) fn apply_for_archive(
+    ops: &[Op],
+    source: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
+    target: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
+    options: &ApplyOptions,
+    context: &RunCtx,
+) -> (ApplyOutcome, PublishedCopies) {
+    let copies = std::sync::Mutex::new(PublishedCopies::new());
+    let outcome = coordination::execute(ops, source, target, options, context, Some(&copies));
+    (outcome, copies.into_inner().unwrap())
 }

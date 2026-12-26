@@ -95,7 +95,42 @@ impl Side {
 #[derive(Serialize, Deserialize, Clone, Debug, ts_rs::TS)]
 #[cfg_attr(feature = "export-types", ts(export))]
 #[ts(export_to = "../Dev/typescript/core/types/generated/")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PriorEntry {
+    File {
+        #[ts(type = "number")]
+        size: u64,
+        #[ts(type = "number")]
+        mtime_ms: i64,
+        mode: Option<u32>,
+        file_id: Option<String>,
+        hash: Option<String>,
+    },
+    Symlink {
+        link: String,
+    },
+}
+
+impl PriorEntry {
+    pub fn file(file: &crate::model::table::ObservedFile) -> Self {
+        Self::File {
+            size: file.size,
+            mtime_ms: file.mtime_ms,
+            mode: file.mode,
+            file_id: file.file_system_id.clone(),
+            hash: file.identity.plan_hash(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, ts_rs::TS)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
 pub struct Op {
+    /// Compare-time predecessor. Older retained plans remain readable.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub prior: Option<Box<PriorEntry>>,
     pub side: Side,
     pub action: Action,
     pub path: String,
@@ -373,6 +408,7 @@ mod tests {
 
     fn op(action: Action, path: &str) -> Op {
         Op {
+            prior: None,
             side: Side::Target,
             action,
             path: path.into(),

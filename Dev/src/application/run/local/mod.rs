@@ -8,6 +8,7 @@
 mod apply;
 mod compare;
 mod execute;
+mod protection;
 
 pub use apply::{
     apply_job_guarded_with, apply_job_guarded_with_classified, apply_requirements, apply_resolved,

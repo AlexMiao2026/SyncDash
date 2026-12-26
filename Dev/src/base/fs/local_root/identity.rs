@@ -42,17 +42,20 @@ pub(super) struct FileIdentity {
 }
 
 #[cfg(unix)]
-pub(super) fn file_identity(file: &std::fs::File) -> std::io::Result<FileIdentity> {
+pub(super) fn file_details(file: &std::fs::File) -> std::io::Result<(FileIdentity, u64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = file.metadata()?;
-    Ok(FileIdentity {
-        device: metadata.dev(),
-        file: metadata.ino(),
-    })
+    Ok((
+        FileIdentity {
+            device: metadata.dev(),
+            file: metadata.ino(),
+        },
+        metadata.nlink(),
+    ))
 }
 
 #[cfg(windows)]
-pub(super) fn file_identity(file: &std::fs::File) -> std::io::Result<FileIdentity> {
+pub(super) fn file_details(file: &std::fs::File) -> std::io::Result<(FileIdentity, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
@@ -63,16 +66,24 @@ pub(super) fn file_identity(file: &std::fs::File) -> std::io::Result<FileIdentit
     if result == 0 {
         return Err(std::io::Error::last_os_error());
     }
-    Ok(FileIdentity {
-        device: u64::from(information.dwVolumeSerialNumber),
-        file: (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
-    })
+    Ok((
+        FileIdentity {
+            device: u64::from(information.dwVolumeSerialNumber),
+            file: (u64::from(information.nFileIndexHigh) << 32)
+                | u64::from(information.nFileIndexLow),
+        },
+        u64::from(information.nNumberOfLinks),
+    ))
 }
 
 #[cfg(not(any(unix, windows)))]
-pub(super) fn file_identity(_file: &std::fs::File) -> std::io::Result<FileIdentity> {
+pub(super) fn file_details(_file: &std::fs::File) -> std::io::Result<(FileIdentity, u64)> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "stable directory identity is unavailable on this platform",
     ))
+}
+
+pub(super) fn file_identity(file: &std::fs::File) -> std::io::Result<FileIdentity> {
+    Ok(file_details(file)?.0)
 }

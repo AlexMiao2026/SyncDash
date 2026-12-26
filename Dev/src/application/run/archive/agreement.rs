@@ -41,6 +41,7 @@ pub(super) fn reconcile(
     source: &mut TableArtifact,
     target: &TableArtifact,
     previous: Option<&TableArtifact>,
+    published: &crate::pipeline::apply::PublishedCopies,
 ) {
     let options = job.compare_opts();
     let ci = options.case_insensitive;
@@ -101,7 +102,25 @@ pub(super) fn reconcile(
                 return false;
             }
             if !unread.covers_key(key) && agreed(left, right, window, escalate) {
-                rows.push(left.clone());
+                let mut entry = left.clone();
+                if let Some(file) = entry.as_file_mut() {
+                    use crate::model::table::FileIdentityObservation;
+                    let transfer = published
+                        .get(file.path.as_str())
+                        .or_else(|| published.get(right.path().as_str()));
+                    if let Some((size, mtime, hash)) = transfer {
+                        if matches!(
+                            file.identity,
+                            FileIdentityObservation::SizeAndMtime
+                                | FileIdentityObservation::SampledBlake3 { .. }
+                        ) && *size == file.size
+                            && mtime.is_none_or(|t| t == file.mtime_ms || t == right.mtime_ms())
+                        {
+                            file.transferred_digest = Some(hash.clone());
+                        }
+                    }
+                }
+                rows.push(entry);
                 return false;
             }
         }

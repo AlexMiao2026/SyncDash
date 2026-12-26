@@ -188,6 +188,10 @@ pub struct ObservedFile {
     pub file_system_id: Option<String>,
     #[serde(deserialize_with = "deserialize_required_option")]
     pub mode: Option<u32>,
+    /// Full digest of a published copy. A sampled or metadata-only archive
+    /// may use it to veto a destructive operation, never to authorize one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transferred_digest: Option<Blake3Digest>,
     pub previous_identities: Vec<FileIdentityObservation>,
 }
 
@@ -430,6 +434,19 @@ impl TableArtifact {
                 continue;
             };
             validate_current_identity(self.header.evidence, file)?;
+            if file.transferred_digest.is_some()
+                && (self.header.kind != TableKind::Archive
+                    || !matches!(
+                        file.identity,
+                        FileIdentityObservation::SampledBlake3 { .. }
+                            | FileIdentityObservation::SizeAndMtime
+                    ))
+            {
+                return Err(table_error(format!(
+                    "unexpected archive transfer digest for {:?}",
+                    file.path.as_str()
+                )));
+            }
             if file.previous_identities.len() > ARCHIVE_GENERATIONS {
                 return Err(table_error(format!(
                     "file {:?} carries {} historic identities; the maximum is {ARCHIVE_GENERATIONS}",
@@ -514,6 +531,15 @@ pub fn roll_generations(fresh: &mut [ObservedEntry], old: &[ObservedEntry]) {
         let Some(old_file) = previous.get(fresh_file.path.as_str()) else {
             continue;
         };
+        if fresh_file.transferred_digest.is_none()
+            && old_file.identity == fresh_file.identity
+            && old_file.size == fresh_file.size
+            && (old_file.identity.is_digest() || old_file.mtime_ms == fresh_file.mtime_ms)
+        {
+            fresh_file
+                .transferred_digest
+                .clone_from(&old_file.transferred_digest);
+        }
         if old_file.identity.is_digest() && old_file.identity == fresh_file.identity {
             fresh_file.previous_identities = old_file.previous_identities.clone();
             continue;
@@ -544,6 +570,7 @@ mod tests {
             identity,
             file_system_id: None,
             mode: None,
+            transferred_digest: None,
             previous_identities: Vec::new(),
         })
     }

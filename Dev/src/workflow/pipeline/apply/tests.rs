@@ -12,6 +12,7 @@ mod stale;
 
 fn copy_op(path: &str, size: usize) -> Op {
     Op {
+        prior: None,
         side: Side::Target,
         action: Action::Copy,
         path: path.to_owned(),

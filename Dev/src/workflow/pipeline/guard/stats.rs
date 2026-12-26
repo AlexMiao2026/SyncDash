@@ -55,6 +55,7 @@ mod tests {
 
     fn op(side: Side, action: Action, path: &str, size: Option<u64>) -> Op {
         Op {
+            prior: None,
             side,
             action,
             path: path.into(),

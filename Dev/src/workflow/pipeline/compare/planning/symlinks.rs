@@ -18,6 +18,7 @@ pub(super) fn plan(
     let link_operation = |side: Side, action: Action, entry: &ObservedEntry, reason: &str| {
         let symlink = observed_symlink(entry);
         Op {
+            prior: None,
             side,
             action,
             path: symlink.path.as_str().to_owned(),
@@ -46,12 +47,19 @@ pub(super) fn plan(
             Some(target_entry) => {
                 if observed_symlink(source_entry).target != observed_symlink(target_entry).target {
                     match mode {
-                        "mirror" => operations.push(link_operation(
-                            Side::Target,
-                            Action::Update,
-                            source_entry,
-                            "symlink-differs-master-wins",
-                        )),
+                        "mirror" => {
+                            let mut update = link_operation(
+                                Side::Target,
+                                Action::Update,
+                                source_entry,
+                                "symlink-differs-master-wins",
+                            );
+                            update.prior =
+                                Some(Box::new(crate::model::plan::PriorEntry::Symlink {
+                                    link: observed_symlink(target_entry).target.clone(),
+                                }));
+                            operations.push(update);
+                        }
                         "sync" => operations.push(link_operation(
                             Side::Target,
                             Action::Conflict,

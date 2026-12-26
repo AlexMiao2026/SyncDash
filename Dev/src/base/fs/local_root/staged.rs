@@ -25,6 +25,7 @@ impl LocalStagedFile {
                         destination_name,
                         file: Some(file),
                         committed: false,
+                        retain_partial: false,
                         sync_parent_on_commit: false,
                     })
                 }
@@ -32,6 +33,24 @@ impl LocalStagedFile {
                 Err(error) => return Err(error),
             }
         }
+    }
+
+    pub(crate) fn retain_partial(&mut self, retain: bool) {
+        self.retain_partial = retain;
+    }
+
+    pub(crate) fn partial_identity(&self) -> std::io::Result<(&str, (u64, u64))> {
+        let file = self
+            .file
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("stage already sealed"))?;
+        let (id, links) = super::identity::file_details(file)?;
+        if links != 1 {
+            return Err(std::io::Error::other(
+                "partial file has additional hard links",
+            ));
+        }
+        Ok((self.temporary_name.as_str(), (id.device, id.file)))
     }
 
     pub fn staged_len(&self) -> std::io::Result<u64> {
@@ -173,9 +192,58 @@ impl Write for LocalStagedFile {
 
 impl Drop for LocalStagedFile {
     fn drop(&mut self) {
-        if !self.committed {
+        if !self.committed && !self.retain_partial {
             self.file.take();
             let _ = self.parent.remove_file(self.temporary_name.as_os_str());
         }
+    }
+}
+
+impl super::LocalRoot {
+    pub(crate) fn reopen_staged(
+        &self,
+        destination: &crate::foundation::path::RootRelativePath,
+        temporary: &crate::foundation::path::RootRelativePath,
+        expected: (u64, u64),
+        offset: u64,
+    ) -> std::io::Result<LocalStagedFile> {
+        let (parent, destination_name) = self.open_parent(destination)?;
+        let (directory, temporary_name) = super::split_parent(temporary.as_str());
+        if directory != super::split_parent(destination.as_str()).0
+            || temporary_name == destination_name
+            || !temporary_name
+                .as_str()
+                .strip_prefix(TEMP_PREFIX)
+                .and_then(|name| name.strip_prefix("stage."))
+                .is_some_and(|token| {
+                    crate::foundation::token::is_lower_hex(
+                        token,
+                        crate::foundation::token::TOKEN_HEX_LEN,
+                    )
+                })
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid local staging path",
+            ));
+        }
+        let mut file = parent.open_read_write(temporary_name.as_os_str())?;
+        let (id, links) = super::identity::file_details(&file)?;
+        if (id.device, id.file) != expected || links != 1 || file.metadata()?.len() != offset {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "partial file changed before reopening",
+            ));
+        }
+        file.seek(std::io::SeekFrom::Start(offset))?;
+        Ok(LocalStagedFile {
+            parent,
+            temporary_name,
+            destination_name,
+            file: Some(file),
+            committed: false,
+            retain_partial: true,
+            sync_parent_on_commit: false,
+        })
     }
 }

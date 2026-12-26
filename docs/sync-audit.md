@@ -37,7 +37,52 @@ Both sides used new temporary folders. The job registry, cache, trash and archiv
 For the disconnect tests, only the SSH subprocess serving the active SFTP transfer was terminated.
 The Tailscale connection and SSH server stayed online.
 
-### Automatic reconnect during Apply
+### Restart, longer outages and competing edits
+
+The follow-up used a five-second request timeout and the shared Rust engine in a Mac
+CLI test build. Process interruption killed only that CLI. Outage injection terminated
+only its private OpenSSH child and selected replacement connections. A fresh CLI
+process ran Compare and explicitly authorized Apply after each process interruption.
+Independent SHA-256 checks and a final empty Compare covered each completed transfer.
+
+| Case | Observation |
+|---|---|
+| 32 MiB upload and 24 MiB download | A fresh Apply continued at the observed lengths of 5,241,856 and 3,174,400 bytes. A dry run left each stage and both ownership receipts intact. |
+| Two process kills during a 32 MiB download | A competing process was refused while the first owner was paused. Each restart used the current stage length, first 4,198,400 and then 9,523,200 bytes. |
+| Simultaneous upload and download | One interrupted Apply left two distinct receipts. A fresh process resumed the 32 MiB upload at byte 14,680,064 and the 30 MiB download at byte 1,126,400. Both hashes matched. No stage or receipt remained and Compare was empty. |
+| Interrupted updates over existing files | An 18 MiB upload resumed at 3,668,992 bytes and a 17 MiB download at 5,324,800. The previous version stayed visible during interruption. Each original retained in trash matched its pre-transfer hash. |
+| Extended outage during a 16 MiB upload | Fourteen successive replacement connections were stopped over 285.73 seconds. Attempt 15 succeeded in the same Apply and resumed at byte 4,194,304. |
+| Restart followed by an outage during a 128 MiB download | A new process resumed at byte 33,587,200. Six more SSH connections were interrupted. Attempt 7 resumed the same Apply at byte 58,982,400. Both hosts computed SHA-256 `9dfacd72416391f5e09ce7e7bc140204f59c344b2da445a4ac6560395042e9bf`. |
+| Changed source inside a confirmed prefix | After a process kill the Windows source changed at byte 1,048,576, with size and timestamp restored. The resumed download was rejected before publication. Retiring the invalid receipt prevented the next authorized run from repeatedly adopting the same prefix. |
+| Invalid checkpoints | Changes to an upload prefix, a download prefix, the local receipt or the source stopped adoption. Suspect files stayed untouched. A newly authorized transfer could finish. |
+| Same-size edits with the original timestamp | After Compare, the test changed a byte at 1 MiB outside the sampled regions. Both directions and an interrupted upload preserved both versions and the archive. The next standard Compare reported one conflict in all three cases. |
+| Destination edited while the process was stopped | The Windows edit followed a 4,455,424-byte upload prefix. The Mac edit followed a 4,198,400-byte download prefix. Both kept size and timestamp. A fresh Compare reported a conflict, and applying an unrelated file left the two versions and the staged prefix byte-for-byte intact in each case. |
+| Conflict retention | A Fast Windows edit, a Balanced Mac edit and delete-versus-edit in both directions each remained one conflict after an unrelated file synchronized. The timestamp-preserving edits retained their SHA-256 digests. |
+| Disproved scan cache | A same-size, same-time edit at byte zero reproduced a repeated Compare error. A single uncached retry recovered the conflict. In both directions a 6 MiB first copy also rejected a stale digest. After invalidation, the next Apply succeeded with matching hashes and left the rejected stage untouched. |
+| Windows drive permissions | A live SFTP test exposed successful chmod replies without the requested Unix mode change. Drive-rooted paths now use Windows naming rules and omit Unix mode propagation. The SFTP conformance and pipeline checks passed after the fix. |
+
+Native Windows tests also exposed an open receipt handle blocking the next atomic
+progress update. Closing that handle before replacement fixed the access error.
+With the current Rust changes applied to an isolated Git export of `fa0dab9`, Windows
+passed 88 focused library tests, 39 `apply_ops` tests and 16 `pack_roundtrip` tests.
+The [cache and conflict regressions](../Dev/src/application/run/archive/tests/refresh_cases/protection.rs)
+exercise both sampled and whole-file digests.
+
+The [checkpoint](../Dev/src/workflow/pipeline/apply/execute/checkpoint/mod.rs) and
+[owner record](../Dev/src/base/fs/lock/owner.rs) serve different purposes. A checkpoint
+can resume bytes only under fresh authority. The owner record can release a prior claim
+only after the corresponding process has stopped. Losing either proof cannot authorize
+a replacement. The [isolated SSH fixture](../Dev/src/application/run/e2e/openssh/checkpoint.rs)
+also exercises cooperative cancellation, reopened backends and a damaged partial.
+During a resumed download it closes four replacement connections before SSH
+negotiation and checks that a fifth connection completes the file.
+
+The local handoff suite passed 1,012 cases and checked 72 generated types.
+It skipped 15 opt-in tests, including the two SSH checks run separately above.
+The desktop persistence tests reopen both current and legacy comparisons for
+review and reject their expired execution authority. All 24 browser tests passed.
+
+### Earlier automatic reconnect checks
 
 The Mac used the existing `ssh://win` route and a six-second request timeout. Each case
 kept the original Apply process alive. A Windows file watcher identified the private upload
@@ -54,15 +99,16 @@ checks, zero leftover stages, an empty Compare and an unchanged archive during t
 | Existing Windows file, 24 MiB update | Windows reported 10,485,760 staged bytes. Apply resumed at exactly that offset. The replacement and the original retained in the Windows root's trash each matched their respective SHA-256 digests. |
 | Concurrent Windows edit, 24 MiB update | After interruption the test changed the destination without changing its length or modification time. The resumed upload detected the different destination digest before preservation. Both edits survived. The next Compare reported one `both-changed` conflict. |
 
-[Connection recovery](../Dev/src/base/fs/vfs/sftp/connection.rs) uses four attempts with
-delays of 250 ms, 1 s, 2.5 s and 5 s. Each attempt also has the configured timeout.
+[Connection recovery](../Dev/src/base/fs/vfs/sftp/connection.rs) now backs off through
+250 ms, 1 s, 2.5 s, 5 s, 10 s, 20 s and 30 s. Each attempt has its own timeout.
+A monitored Apply can keep retrying at the cap. Unmonitored recovery retains the four-attempt limit.
 [Upload recovery](../Dev/src/base/fs/vfs/sftp/resume.rs) retains up to eight 256 KiB
 requests plus a 64 KiB overlap between write calls. It checks the retained bytes before
 continuing. The current input buffer can also be outstanding during a failed write.
 A resumed copy always reads back the stage. If Compare lacks a full digest, Apply
 also reads the source again to reject mixed versions. These checks use extra bandwidth.
-Updates on an SSH pair read the previous destination once before transfer and repeat
-that check after an interruption. [Apply regression tests](../Dev/src/workflow/pipeline/apply/tests/stale/resume.rs)
+The current local execution lane checks the prior destination against full Compare
+evidence before transfer and again before preservation on every Update. [Apply regression tests](../Dev/src/workflow/pipeline/apply/tests/stale/resume.rs)
 cover changed sources, same-metadata destination edits and required verification.
 
 ### Earlier cross-process recovery and conflict checks
@@ -82,7 +128,7 @@ These cases predate automatic reconnect. A new CLI process performed each retry.
 writer for that endpoint and claim. [Regression tests](../Dev/src/base/fs/lock/pending/tests.rs)
 cover corrupt records, changed owners, competing writers, lost acknowledgments and staging path checks.
 
-## Local regression checks
+## Earlier local regression checks
 
 The separate macOS loopback fixture used temporary keys, an isolated configuration,
 a loopback listener and the installed OpenSSH client and SFTP server.
@@ -103,19 +149,20 @@ a loopback listener and the installed OpenSSH client and SFTP server.
 - Upgrade both ends of a `peer://` job together. A conventional `ssh://` server needs SFTP
   v3, write access for leases and `hardlink@openssh.com`. Uploads with default durability also
   require `fsync@openssh.com`. SFTP free space is unknown, which can prevent unattended Apply.
-- Update plans do not contain a full prior destination digest. A same-kind edit made after
-  Compare but before staging can escape detection. Replaced data goes to trash or version
-  history. Run Compare again if another program has been writing. Sampled evidence can miss
-  edits outside sampled windows. Choose full evidence when that matters.
+- Full verification of prospective changes costs extra reads. Unchanged-looking files can
+  still escape a quick or sampled scan. Earlier archives and files that never transferred
+  may lack a full publication digest. Choose Paranoid when every byte must be compared.
+  Preserve the original history when switching between app versions.
 - An SSH account and hostname do not uniquely identify a disk. DNS aliases, bind mounts,
   changed server storage and a misdirected peer pull mount can still refer to unexpected data.
   Keep mounts distinct and use required root markers where possible. Check actual server access
   with `syncdash cred test` before reviewing a new job.
-- Resume offsets live only in the running Apply. After retry exhaustion, cancellation or exit,
-  a new Apply restarts an unfinished file from byte zero. There is no whole-job rollback.
-  Inaccessible private stages can remain. A process killed before it saves a pending release,
-  or a lost local record, can still require manual lock investigation. Previously discarded
-  conflict history cannot be reconstructed from a surviving file alone.
-- The real Windows test exercised its OpenSSH server. Native SyncDash execution on Windows,
-  installed desktop behavior, public cloud servers, live `peer://` execution and WAN performance
+- Recovery covers individual regular copies and updates of at least 1 MiB on SSH and
+  local/SSH pairs. A missing stage restarts the transfer. Invalid inputs stop the attempt
+  and can leave hidden files for inspection. Lost ownership records may require manual
+  lock investigation. A process exit still requires a fresh Compare and authorized Apply.
+  There is no whole-job rollback. Previously discarded history cannot be reconstructed.
+- Live transfers used the Mac as the SSH client and Windows as the OpenSSH server.
+  Windows also ran native Rust tests in an isolated Git snapshot. A live Windows SSH client,
+  the installed desktop UI, public cloud servers, live `peer://` execution and WAN performance
   remain unverified. No installation, deployment or personal file synchronization was performed.

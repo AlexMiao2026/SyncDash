@@ -66,7 +66,15 @@ pub fn preflight_resolved(
         ));
         return verdict;
     }
-    crate::pipeline::guard::run_all_vfs(ops, source, target, &plan.header, &job.guards())
+    let mut verdict =
+        crate::pipeline::guard::run_all_vfs(ops, source, target, &plan.header, &job.guards());
+    if let Some(op) = ops.iter().find(|op| !super::protection::guarded(op)) {
+        verdict.blockers.push(format!(
+            "missing or incomplete replacement evidence for '{}'. Run Compare again",
+            op.path
+        ));
+    }
+    verdict
 }
 
 fn root_label(vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>) -> String {
@@ -202,7 +210,15 @@ pub fn apply_resolved_classified(
         let out = super::super::refused_by_preflight(ctx, &verdict.blockers, ops.len());
         return super::super::ApplyExecution::rejected(out.finish(ctx, t0));
     }
-    let ap = apply::apply_vfs(ops, sv, tv, &job.apply_opts(trash, verbose), ctx);
+    let opts = job.apply_opts(trash, verbose);
+    let (ap, published) = if job.mode == "sync" && job.archive.is_some() {
+        apply::apply_for_archive(ops, sv, tv, &opts, ctx)
+    } else {
+        (
+            apply::apply_vfs(ops, sv, tv, &opts, ctx),
+            Default::default(),
+        )
+    };
     let mut out = ApplyOutcome {
         cancelled: ctx.ctl.cancelled(),
         ..ap
@@ -215,6 +231,7 @@ pub fn apply_resolved_classified(
             sv,
             &super::super::effective_scan_opts(job, sv, tv),
             ctx,
+            &published,
             |options| {
                 crate::pipeline::scan::scan_root(
                     tv,

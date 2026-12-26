@@ -150,13 +150,20 @@ Enter `ssh://[user@]host[:port]/absolute/path` in **Source** or **Target**. The 
 
 The SSH network timeout defaults to 20 seconds. Set `|timeout=60` for a slower link (1–86400 seconds). Use a new archive and Compare again after redirecting a host alias. Keep each root distinct even when different names or mounts reach the same storage.
 
-For Windows OpenSSH, use the drive letter exposed by SFTP, for example `ssh://win/C:/Data/Photos`. Use forward slashes. The same folder can be the source or target.
+For Windows OpenSSH, use a drive path such as `ssh://win/C:/Data/Photos`. Use forward slashes. Either side can be the source. SyncDash uses Windows filename rules for drive paths and skips Unix permission propagation there.
 
-**Automatic resume.** During Apply, `ssh://` and `sftp://` file copies and updates can recover in the same run. Keep SyncDash open. Each lost connection gets up to four reconnect attempts with increasing delays. The log shows each attempt and the byte offset where the transfer continued. Downloads seek to the next unread byte. Uploads check the private staging file and continue at the verified remote length. Any resumed copy requires full staged verification, even with `verify_writes = false`.
+**While Apply is running**, keep SyncDash open. After both roots are locked, interrupted `ssh://` and `sftp://` transfers retry transient failures automatically. The delay starts at 250 ms and reaches 30 seconds between attempts. There is no attempt limit while Apply owns both leases. You can cancel while waiting. Initial connections and Compare still have bounded retries. Progress logs show the resumed byte offset.
 
-SyncDash stops if the endpoint, lease or required file evidence changes. It never automatically repeats a rename, deletion or publication with an uncertain outcome. Check both versions and run Compare again if a file changed during the outage.
+**After cancellation or restart**, reconnect from the same machine and account. Run a fresh **Compare**, review the remaining changes and choose **Apply**. Saved results remain available for inspection. They cannot start writes after a restart.
 
-**If Apply stops or the app closes**, restore connectivity from the same machine and account, run Compare again and review the remaining changes before Apply. Offsets are held in memory. A new Apply starts an unfinished file from byte zero. If the failed session could not release its SFTP lock, the next authorized Apply checks the local pending release against the remote ledger and finishes that exact owner's cleanup. Compare alone leaves the ledger and staging files untouched. Keep the local SyncDash data directory intact. A missing receipt or mismatched owner cannot unlock a folder.
+- For regular copies and updates of at least 1 MiB between a local folder and an SSH folder, or two SSH folders, Apply checks for a saved private staging file. Keep the SyncDash data directory and the private staging files intact until recovery finishes.
+- Apply checks the job's roots, leases, file evidence and staged bytes before continuing at the verified length. It reads the entire stage before publication, even with `verify_writes = false`. Recovery can require additional reads across the network. Smaller files start over.
+- A changed source, destination or partial can stop recovery. Review the reported path and compare again. A rejected partial can remain hidden for inspection. SyncDash never retries a rename, deletion or publication whose outcome is uncertain.
+- A matching local owner receipt can release an interrupted process's exact claim on the next authorized Apply. A running owner, an unrecognized lease or a missing receipt prevents takeover. Compare alone leaves the locks and staging files untouched.
+
+**Conflict protection.** Before replacing an existing file, Compare obtains full content evidence for both versions. Apply checks the destination before staging and again before preserving the original. Reversing the direction swaps the evidence. A newly synchronized file can also carry a full digest in its sync archive. This lets a later Compare catch edits outside sampled regions before an overwrite or deletion, even if the file size and timestamp were restored. If a verification read contradicts a cached digest, Compare repeats once with fresh reads. If a copy disproves the source digest, run Compare again to read the changed file.
+
+Quick and sampled scans can still miss changes to otherwise identical-looking files. Reversing a new Copy to a deletion uses the evidence gathered for that Copy. Choose Paranoid when you need a full content comparison before reversing it.
 
 When a file is edited on one side and deleted on the other, applying unrelated changes keeps that conflict visible. Resolve it by choosing the file contents to keep on both sides or removing the file from both. Compare again to verify the choice.
 

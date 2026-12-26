@@ -52,6 +52,7 @@ pub(super) fn apply(
                 && source_file.mode != target_file.mode
             {
                 operations.push(Op {
+                    prior: None,
                     side: Side::Target,
                     action: Action::Chmod,
                     path: target_file.path.as_str().to_owned(),

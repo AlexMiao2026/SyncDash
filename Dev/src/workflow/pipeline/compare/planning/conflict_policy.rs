@@ -72,6 +72,7 @@ pub(super) fn resolve(
         if options.conflict == ConflictPolicy::Copy {
             let kept = conflict_name(loser.path.as_str(), loser_host, now);
             resolutions.push(Op {
+                prior: None,
                 side: loser_side.clone(),
                 action: Action::Move,
                 path: kept,
@@ -85,6 +86,7 @@ pub(super) fn resolve(
             });
         }
         resolutions.push(Op {
+            prior: None,
             side: loser_side,
             action: Action::Update,
             path: loser.path.as_str().to_owned(),
@@ -131,6 +133,7 @@ pub(super) fn resolve(
             let doomed = copies.len() - limit;
             for path in copies.into_iter().take(doomed) {
                 operations.push(Op {
+                    prior: None,
                     side: if is_target {
                         Side::Target
                     } else {

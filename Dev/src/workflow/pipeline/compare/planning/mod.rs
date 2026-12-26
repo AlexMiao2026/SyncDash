@@ -64,6 +64,7 @@ pub fn compare(
 
     for d in s_dups {
         ops.push(Op {
+            prior: None,
             side: Side::Source,
             action: Action::Note,
             path: d,
@@ -78,6 +79,7 @@ pub fn compare(
     }
     for d in t_dups {
         ops.push(Op {
+            prior: None,
             side: Side::Target,
             action: Action::Note,
             path: d,
@@ -106,6 +108,7 @@ pub fn compare(
                         // here, and "I could not look" is exactly that case.
                         if evidence_missing(se, te) {
                             ops.push(Op {
+                                prior: None,
                                 side: Side::Target,
                                 action: Action::Conflict,
                                 path: observed_path(te),
@@ -130,6 +133,7 @@ pub fn compare(
                             };
                             // The update writes onto a file that already exists on target: open it with target's own spelling, don't rewrite the other side's form
                             ops.push(Op {
+                                prior: None,
                                 side: Side::Target,
                                 action: Action::Update,
                                 path: observed_path(te),
@@ -160,6 +164,7 @@ pub fn compare(
                     };
                     let reason = move_reason(base, &m);
                     ops.push(Op {
+                        prior: None,
                         side: Side::Target,
                         action: Action::Move,
                         path: m.to,
@@ -192,6 +197,7 @@ pub fn compare(
                     // up. The directory outliving its contents is the safe half of that trade.
                     if source_entry.is_none() && !unread.encloses_unread(te.path().as_str()) {
                         ops.push(Op {
+                            prior: None,
                             side: Side::Target,
                             action: Action::DeleteDir,
                             path: observed_path(te),
@@ -231,6 +237,7 @@ pub fn compare(
                             // the archive generations nor the mtime tiebreak below are standing on
                             // anything.
                             ops.push(Op {
+                                prior: None,
                                 side: Side::Target,
                                 action: Action::Conflict,
                                 path: observed_path(se),
@@ -258,6 +265,7 @@ pub fn compare(
                             let tg = generation_of(te, r, win);
                             let push_to_source = |ops: &mut Vec<Op>, why: &str| {
                                 ops.push(Op {
+                                    prior: None,
                                     side: Side::Source,
                                     action: Action::Update,
                                     path: observed_path(se),
@@ -272,6 +280,7 @@ pub fn compare(
                             };
                             let push_to_target = |ops: &mut Vec<Op>, why: &str| {
                                 ops.push(Op {
+                                    prior: None,
                                     side: Side::Target,
                                     action: Action::Update,
                                     path: observed_path(te),
@@ -297,6 +306,7 @@ pub fn compare(
                                 }
                                 // Concurrent edits and disputed samples both need conflict handling.
                                 _ => ops.push(Op {
+                                    prior: None,
                                     side: Side::Target,
                                     action: Action::Conflict,
                                     path: observed_path(se),
@@ -312,6 +322,7 @@ pub fn compare(
                         } else if resolve_newer {
                             if observed_file(se).mtime_ms >= observed_file(te).mtime_ms {
                                 ops.push(Op {
+                                    prior: None,
                                     side: Side::Target,
                                     action: Action::Update,
                                     path: observed_path(te),
@@ -325,6 +336,7 @@ pub fn compare(
                                 });
                             } else {
                                 ops.push(Op {
+                                    prior: None,
                                     side: Side::Source,
                                     action: Action::Update,
                                     path: observed_path(se),
@@ -339,6 +351,7 @@ pub fn compare(
                             }
                         } else {
                             ops.push(Op {
+                                prior: None,
                                 side: Side::Target,
                                 action: Action::Conflict,
                                 path: observed_path(se),
@@ -359,6 +372,7 @@ pub fn compare(
                                     del_on_source.push(se);
                                 } else {
                                     ops.push(Op {
+                                        prior: None,
                                         side: Side::Target,
                                         action: Action::Conflict,
                                         path: observed_path(se),
@@ -388,6 +402,7 @@ pub fn compare(
                             del_on_target.push(te);
                         } else {
                             ops.push(Op {
+                                prior: None,
                                 side: Side::Target,
                                 action: Action::Conflict,
                                 path: observed_path(te),
@@ -416,6 +431,7 @@ pub fn compare(
                     };
                     let reason = move_reason(base, &m);
                     ops.push(Op {
+                        prior: None,
                         side: Side::Target,
                         action: Action::Move,
                         path: m.to,
@@ -437,6 +453,7 @@ pub fn compare(
                     };
                     let reason = move_reason(base, &m);
                     ops.push(Op {
+                        prior: None,
                         side: Side::Source,
                         action: Action::Move,
                         path: m.to,
@@ -493,6 +510,7 @@ pub fn compare(
                     if let FileIdentityObservation::FullBlake3 { digest } = &file.identity {
                         if let Some(&other) = t_only.get(digest.as_str()) {
                             ops.push(Op {
+                                prior: None,
                                 side: Side::Target,
                                 action: Action::Note,
                                 path: file.path.as_str().to_owned(),
@@ -544,25 +562,33 @@ pub fn compare(
 
     conflict_policy::resolve(source, target, copts, &s_files, &t_files, &mut ops);
 
+    // Bind the losing entry to the immutable plan, including operations
+    // introduced by conflict resolution and retention.
+    for op in &mut ops {
+        if op.link.is_some()
+            || !matches!(op.action, Action::Update | Action::Chmod | Action::Delete)
+        {
+            continue;
+        }
+        let files = match op.side {
+            Side::Source => &s_files,
+            Side::Target => &t_files,
+        };
+        let key = crate::foundation::text::norm_key(&op.path, ci);
+        if let Some(entry) = files.get(&key) {
+            let file = observed_file(entry);
+            if op.action == Action::Delete {
+                op.hash = file.identity.plan_hash();
+                op.size = Some(file.size);
+            } else {
+                op.prior = Some(Box::new(crate::model::plan::PriorEntry::file(file)));
+            }
+        }
+    }
     drop((s_files, t_files));
     names::validate_backend_legality(source, target, &mut ops);
 
-    ops.sort_by(|a, b| {
-        a.action
-            .plan_rank()
-            .cmp(&b.action.plan_rank())
-            .then_with(|| {
-                if a.action == Action::DeleteDir {
-                    b.path
-                        .matches('/')
-                        .count()
-                        .cmp(&a.path.matches('/').count())
-                } else {
-                    a.path.cmp(&b.path)
-                }
-            })
-    });
-
+    order_operations(&mut ops);
     let conflict_count = ops.iter().filter(|o| o.action == Action::Conflict).count() as u64;
     Plan {
         header: PlanHeader {
@@ -595,4 +621,22 @@ pub fn compare(
         },
         ops,
     }
+}
+
+pub(crate) fn order_operations(ops: &mut [Op]) {
+    ops.sort_by(|a, b| {
+        a.action
+            .plan_rank()
+            .cmp(&b.action.plan_rank())
+            .then_with(|| {
+                if a.action == Action::DeleteDir {
+                    b.path
+                        .matches('/')
+                        .count()
+                        .cmp(&a.path.matches('/').count())
+                } else {
+                    a.path.cmp(&b.path)
+                }
+            })
+    });
 }

@@ -72,6 +72,7 @@ pub struct LocalStagedFile {
     destination_name: EntryName,
     file: Option<std::fs::File>,
     committed: bool,
+    retain_partial: bool,
     sync_parent_on_commit: bool,
 }
 

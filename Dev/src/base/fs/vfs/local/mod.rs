@@ -222,6 +222,34 @@ impl Vfs for LocalVfs {
         )))
     }
 
+    fn reopen_write(
+        &self,
+        rel: &str,
+        hint: &WriteHint,
+        stage: &super::PartialStage,
+        offset: u64,
+        _overlap: &[u8],
+    ) -> VfsResult<Box<dyn WriteStaged>> {
+        let destination = relative_path(rel)?;
+        let temp = stage.relative(rel, true)?;
+        let staged = self
+            .root
+            .reopen_staged(&destination, &temp, stage.local_identity()?, offset)
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::InvalidData {
+                    super::VfsError::new(super::VfsErrorKind::Protocol, error.to_string())
+                } else {
+                    error.into()
+                }
+            })?;
+        Ok(Box::new(LocalStaged::new(
+            self.root.clone(),
+            staged,
+            destination,
+            hint.clone(),
+        )))
+    }
+
     fn rename(&self, from_rel: &str, to_rel: &str) -> VfsResult<()> {
         Ok(self
             .root

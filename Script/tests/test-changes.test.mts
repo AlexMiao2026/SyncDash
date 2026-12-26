@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { readChanges, sameFileId } from '../testing/changes.mts';
+import { scratch, removeScratch } from '../testing/scratch.mjs';
 
 const exported = '#[cfg_attr(feature = "export-types", ts(export))]\n';
 const matrix = 'docs/testing-matrix.json';
@@ -23,13 +23,8 @@ test('a missing Windows volume ID still requires the exact nonzero file ID', () 
 });
 
 function repository(t: TestContext) {
-  const parent = realpathSync(tmpdir());
-  const cwd = mkdtempSync(join(parent, 'syncdash-git-'));
-  t.after(() => {
-    assert.equal(realpathSync(cwd), cwd);
-    assert.equal(dirname(cwd), parent);
-    rmSync(cwd, { recursive: true });
-  });
+  const cwd = scratch('SyncDash', 'syncdash-git-');
+  t.after(() => removeScratch(cwd));
   // A caller running inside a Git hook may have exported its own index or worktree.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
   const git = (...args: string[]) => execFileSync('git', [

@@ -33,7 +33,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::plan::{Action, Op, Plan, Side};
+use crate::model::plan::{Action, Op, Plan, PriorEntry, Side};
 use crate::model::table::{ObservedEntry, ObservedEntryKind, ObservedFile, TableArtifact};
 
 use super::matching::{files_equal, map_of, mtime_outside_window, EntryIndex, UnreadScope};
@@ -361,34 +361,62 @@ pub fn reverse_op(operation: &Op, metadata: &RowMeta) -> Option<Op> {
             side: opposite_side,
             action: Action::Delete,
             from: None,
-            mtime_ms: None,
             reason,
             ..operation.clone()
         }),
-        // The other side's content wins, so the row no longer describes *this* side's bytes: the
-        // new origin is the side that was about to be written, and its measured size is what the
-        // reversed row will write. A symlink op keeps its absent size — it publishes a link, not
-        // content, and is never measured on either side. `hash` and `mtime_ms` belonged to the
-        // side that just lost; `copy_file` re-stats the origin for the mtime it needs.
+        // The retained origin becomes the entry that must survive until
+        // publication. Swap both content proofs, including link targets.
         Action::Update => {
-            let size = if operation.link.is_some() {
-                None
-            } else {
-                let new_origin = match operation.side {
-                    Side::Source => metadata.src,
-                    Side::Target => metadata.dst,
-                };
-                Some(new_origin?.size)
-            };
-            Some(Op {
+            let mut reversed = Op {
                 side: opposite_side,
                 from: None,
-                size,
                 mtime_ms: None,
                 hash: None,
                 reason,
                 ..operation.clone()
-            })
+            };
+            if let Some(link) = &operation.link {
+                reversed.size = None;
+                if let Some(prior) = operation.prior.as_deref() {
+                    let PriorEntry::Symlink { link: old } = prior else {
+                        return None;
+                    };
+                    reversed.link = Some(old.clone());
+                    reversed.prior = Some(Box::new(PriorEntry::Symlink { link: link.clone() }));
+                }
+            } else {
+                let origin = match operation.side {
+                    Side::Source => metadata.src,
+                    Side::Target => metadata.dst,
+                }?;
+                reversed.size = Some(origin.size);
+                if let Some(prior) = operation.prior.as_deref() {
+                    let PriorEntry::File {
+                        size,
+                        mtime_ms,
+                        hash,
+                        mode,
+                        ..
+                    } = prior
+                    else {
+                        return None;
+                    };
+                    if *size != origin.size || *mtime_ms != origin.mtime_ms {
+                        return None;
+                    }
+                    reversed.prior = Some(Box::new(PriorEntry::File {
+                        size: operation.size?,
+                        mtime_ms: operation.mtime_ms?,
+                        hash: operation.hash.clone(),
+                        mode: operation.mode,
+                        file_id: None,
+                    }));
+                    reversed.hash = hash.clone();
+                    reversed.mtime_ms = Some(*mtime_ms);
+                    reversed.mode = operation.mode.and(*mode);
+                }
+            }
+            Some(reversed)
         }
         Action::Delete => Some(Op {
             side: opposite_side,

@@ -93,9 +93,26 @@ pub fn compare_resolved(
     tv: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     ctx: &crate::obs::progress::RunCtx,
 ) -> std::io::Result<CompareOutcome> {
-    use crate::model::event::Phase;
     super::super::roots::check_resolved_pair(sv.as_ref(), tv.as_ref())?;
-    let opt = super::super::effective_scan_opts(job, sv, tv);
+    let mut opt = super::super::effective_scan_opts(job, sv, tv);
+    loop {
+        if let Some(outcome) = compare_once(job, sv, tv, ctx, &opt)? {
+            return Ok(outcome);
+        }
+        opt.use_cache = false;
+    }
+}
+
+/// Only a contradicted cached digest can request a second scan. Drop both
+/// snapshots first so the retry never retains two trees' worth of stale rows.
+fn compare_once(
+    job: &Job,
+    sv: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
+    tv: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
+    ctx: &crate::obs::progress::RunCtx,
+    opt: &scan::ScanOptions,
+) -> std::io::Result<Option<CompareOutcome>> {
+    use crate::model::event::Phase;
     // When a share is not mounted, its path often looks like an empty directory,
     // and comparing as usual yields a plan that either "wipes the other side" or "re-sends everything".
     let mut v = crate::pipeline::guard::Verdict::default();
@@ -129,8 +146,8 @@ pub fn compare_resolved(
     };
     let (mut s, mut t) = schedule_scans(
         same_local_volume,
-        || scan::scan_root(sv, &opt, ctx, Phase::ScanSource),
-        || scan::scan_root(tv, &opt, ctx, Phase::ScanTarget),
+        || scan::scan_root(sv, opt, ctx, Phase::ScanSource),
+        || scan::scan_root(tv, opt, ctx, Phase::ScanTarget),
     )?;
     // The consented degradations ride on the snapshot itself — a table must say how its
     // evidence was gathered
@@ -151,8 +168,8 @@ pub fn compare_resolved(
             n.degraded = lines_for("target");
         }
     }
-    let archive = super::super::load_comparison_archive(job, &opt, &s.header, &t.header, ctx)?;
-    // compare itself is sub-second CPU work: report the phase boundary only, no internal counting
+    let archive = super::super::load_comparison_archive(job, opt, &s.header, &t.header, ctx)?;
+    // Escalation and full-file checks extend the totals as work is discovered.
     let pp = crate::obs::progress::PhaseProgress::begin(
         ctx,
         Phase::Compare,
@@ -168,7 +185,7 @@ pub fn compare_resolved(
     // mtimes fall outside the effective window above may not simply be ruled identical (the knob
     // can turn this off)
     let rr = job.rigor_resolved();
-    let plan = if rr.sampled && rr.escalate {
+    let mut plan = if rr.sampled && rr.escalate {
         escalate_sampled_disagreements(
             job,
             plan,
@@ -186,13 +203,36 @@ pub fn compare_resolved(
     } else {
         plan
     };
+    if let Some(path) = super::protection::strengthen(
+        &mut plan,
+        archive.as_ref(),
+        &copts,
+        sv.as_ref(),
+        tv.as_ref(),
+        opt.use_cache,
+        &pp,
+    )? {
+        if !opt.use_cache {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("content changed during Compare, run Compare again: {path}"),
+            ));
+        }
+        pp.finish()?;
+        ctx.log(
+            crate::model::event::LogLevel::Warn,
+            "compare",
+            format!("content disagrees with cached evidence for {path}. Repeating Compare without cached hashes."),
+        );
+        return Ok(None);
+    }
     pp.finish()?;
-    Ok(CompareOutcome {
+    Ok(Some(CompareOutcome {
         plan,
         source: s,
         target: t,
         compare_options: copts,
-    })
+    }))
 }
 
 /// One side of an escalation: the snapshot whose evidence is corrected, together with the backend
@@ -241,41 +281,6 @@ pub(super) fn escalate_sampled_disagreements(
         .max(source.caps().mtime_precision_ms as i64)
         .max(target.caps().mtime_precision_ms as i64);
 
-    const MAX_READ_CHUNK: usize = 8 * 1024 * 1024;
-
-    fn full_hash(
-        vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
-        side: &str,
-        rel: &str,
-        pp: &crate::obs::progress::PhaseProgress<'_>,
-    ) -> std::io::Result<Blake3Digest> {
-        use std::io::Read;
-        pp.checkpoint()?;
-        let mut stream = vfs.open_read(rel).map_err(|error| {
-            let error: std::io::Error = error.into();
-            std::io::Error::new(
-                error.kind(),
-                format!("cannot fully verify {side} '{rel}': open failed: {error}"),
-            )
-        })?;
-        let mut h = blake3::Hasher::new();
-        let mut buf = vec![0u8; stream.block_size().clamp(64 * 1024, MAX_READ_CHUNK)];
-        loop {
-            pp.checkpoint()?;
-            let n = stream.read(&mut buf).map_err(|error| {
-                std::io::Error::new(
-                    error.kind(),
-                    format!("cannot fully verify {side} '{rel}': read failed: {error}"),
-                )
-            })?;
-            if n == 0 {
-                break;
-            }
-            h.update(&buf[..n]);
-            pp.add_bytes(n as u64, rel);
-        }
-        Ok(Blake3Digest::from_hash(h.finalize()))
-    }
     let target_by_path: std::collections::HashMap<&str, (usize, &ObservedFile)> = t
         .entries
         .iter()
@@ -337,8 +342,8 @@ pub(super) fn escalate_sampled_disagreements(
                 Blake3Digest,
                 Option<Op>,
             )> {
-                let hs = full_hash(source, Side::Source.as_str(), se.path.as_str(), pp)?;
-                let ht = full_hash(target, Side::Target.as_str(), te.path.as_str(), pp)?;
+                let hs = super::protection::full_hash(source.as_ref(), Side::Source.as_str(), se.path.as_str(), se.size, None, pp)?;
+                let ht = super::protection::full_hash(target.as_ref(), Side::Target.as_str(), te.path.as_str(), te.size, None, pp)?;
                 let op = if hs == ht {
                     None
                 } else {
@@ -347,6 +352,7 @@ pub(super) fn escalate_sampled_disagreements(
                     match job.mode.as_str() {
                         // mirror: source wins unconditionally
                         "mirror" => Some(Op {
+                            prior: None,
                             side: Side::Target,
                             action: Action::Update,
                             path: se.path.as_str().to_owned(),
@@ -360,6 +366,7 @@ pub(super) fn escalate_sampled_disagreements(
                         }),
                         // sync: both sides differ in content with no attribution → report the conflict honestly, a human rules
                         "sync" => Some(Op {
+                            prior: None,
                             side: Side::Target,
                             action: Action::Conflict,
                             path: se.path.as_str().to_owned(),
@@ -375,6 +382,7 @@ pub(super) fn escalate_sampled_disagreements(
                         _ => {
                             if se.mtime_ms > te.mtime_ms.saturating_add(slack_ms) {
                                 Some(Op {
+                                    prior: None,
                                     side: Side::Target,
                                     action: Action::Update,
                                     path: se.path.as_str().to_owned(),
@@ -402,7 +410,7 @@ pub(super) fn escalate_sampled_disagreements(
     // stronger full hash, keep it there so every later evidence view reaches the same verdict as
     // the plan instead of re-reading the obsolete sampled digest.
     let mut extra = Vec::new();
-    for (source_index, target_index, source_hash, target_hash, operation) in escalated {
+    for (source_index, target_index, source_hash, target_hash, mut operation) in escalated {
         s.entries[source_index].as_file_mut().unwrap().identity =
             FileIdentityObservation::FullBlake3 {
                 digest: source_hash,
@@ -411,6 +419,10 @@ pub(super) fn escalate_sampled_disagreements(
             FileIdentityObservation::FullBlake3 {
                 digest: target_hash,
             };
+        if let Some(op) = operation.as_mut().filter(|op| op.action == Action::Update) {
+            let old = t.entries[target_index].as_file().unwrap();
+            op.prior = Some(Box::new(crate::model::plan::PriorEntry::file(old)));
+        }
         if let Some(operation) = operation {
             extra.push(operation);
         }

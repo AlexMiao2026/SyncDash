@@ -18,6 +18,7 @@ use crate::obs::progress::{PhaseProgress, RunCtx};
 
 /// Execution environment shared by the worker threads. All counters are atomic and writers sit behind locks — a worker only borrows &Shared.
 pub(in crate::pipeline::apply) struct Shared<'a> {
+    pub(in crate::pipeline::apply) published: Option<&'a Mutex<super::super::PublishedCopies>>,
     pub(in crate::pipeline::apply) opt: &'a ApplyOptions,
     pub(in crate::pipeline::apply) ctx: &'a RunCtx,
     pub(in crate::pipeline::apply) lease: &'a ApplyLeaseGuard,
@@ -52,6 +53,18 @@ pub(in crate::pipeline::apply) struct Shared<'a> {
 }
 
 impl<'a> Shared<'a> {
+    pub(super) fn record_copy(&self, op: &Op, size: u64, hash: &str) -> std::io::Result<()> {
+        if let Some(copies) = self.published {
+            let digest = crate::model::digest::Blake3Digest::try_from(hash)
+                .map_err(std::io::Error::other)?;
+            copies
+                .lock()
+                .unwrap()
+                .insert(op.path.clone(), (size, op.mtime_ms, digest));
+        }
+        Ok(())
+    }
+
     pub(in crate::pipeline::apply) fn checkpoint(
         &self,
         pp: &PhaseProgress<'_>,

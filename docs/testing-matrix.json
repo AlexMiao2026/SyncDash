@@ -3,6 +3,8 @@
   "example_counts_at": "9c1de05",
   "requires_impact_review": ["shared", "delivery", "frontend-delivery"],
   "additive_checks": [
+    {"paths": ["Dev/src/base/fs/lock/owner.rs", "Dev/src/base/fs/vfs/partial.rs", "Dev/src/workflow/pipeline/apply/execute/checkpoint/", "Dev/src/workflow/pipeline/apply/execute/operations/copy_file/", "Dev/src/application/run/e2e/openssh/"], "floor": 3, "add": [], "separate": ["loopback-ssh", "live-sftp"]},
+    {"paths": ["Dev/src/application/run/local/protection.rs", "Dev/src/application/run/archive/agreement.rs", "Dev/src/workflow/pipeline/apply/execute/destination.rs"], "floor": 3, "add": []},
     {"paths": ["Dev/src-tauri/src/ipc/", "Dev/typescript/core/infrastructure/tauri/", "Dev/src-tauri/permissions/", "Dev/src-tauri/capabilities/"], "floor": 2, "add": ["desktop:ipc::tests::", "audit:ipc-capabilities", "typecheck"]},
     {"paths": ["Dev/src/base/model/event.rs", "Dev/src/base/model/plan.rs", "Dev/src/application/run/history/model.rs", "Dev/src/application/run/history/relocation.rs", "Dev/src/application/job/model.rs", "Dev/src/application/job/persistence/types.rs", "Dev/src/services/store/settings.rs", "Dev/src/workflow/pipeline/compare/evidence.rs", "Dev/src-tauri/src/contracts/", "Dev/src-tauri/src/features/autoscan/model.rs", "Dev/src-tauri/src/features/operations/lifecycle/model.rs", "Dev/typescript/core/types/generated/"], "floor": 2, "add": ["bindings", "typecheck"]},
     {"paths": ["Dev/typescript/", "tsconfig.json"], "floor": 1, "add": ["typecheck"]},
@@ -21,6 +23,7 @@
     "milestone": {"floor": 3}
   },
   "examples": [
+    {"files": ["Dev/src/workflow/pipeline/apply/execute/checkpoint/record.rs"], "stage": "handoff", "level": 3, "require": ["full", "lint:core"], "separate": ["loopback-ssh", "live-sftp"]},
     {"files": ["README.md"], "stage": "handoff", "level": 0, "cases": 0, "require": ["review"]},
     {"files": ["Dev/typescript/core/domain/runs/logs.ts"], "stage": "handoff", "level": 1, "cases": 4, "require": ["ui:log-parsing", "typecheck"], "exclude": ["integration:apply_ops"]},
     {"files": ["Dev/src/application/run/history/migration.rs"], "stage": "handoff", "level": 2, "cases": 38, "require": ["integration:apply_ops#ledger_", "ui:log-parsing"], "exclude": ["integration:apply_ops"]},

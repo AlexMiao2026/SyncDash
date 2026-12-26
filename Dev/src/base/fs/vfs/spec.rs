@@ -271,7 +271,7 @@ pub fn parse(raw: &str) -> RootSpec {
     RootSpec::Local(PathBuf::from(s))
 }
 
-fn looks_like_drive_path(s: &str) -> bool {
+pub(super) fn looks_like_drive_path(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() >= 2
         && b[0].is_ascii_alphabetic()

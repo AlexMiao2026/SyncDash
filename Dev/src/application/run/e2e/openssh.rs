@@ -1,10 +1,13 @@
 //! Run the system OpenSSH client against a loopback-only server with disposable keys.
 //! The fixture accepts only the freshly generated client key and only the SFTP subsystem.
 
+mod checkpoint;
+
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use russh::server::{self, Auth, Msg, Session};
@@ -117,7 +120,8 @@ fn openssh_loopback() {
     // Only the last accepted socket is interrupted. Keep the listener alive so
     // recovery has to open and authenticate a different OpenSSH connection.
     let latest = Arc::new(std::sync::Mutex::new(None::<std::net::TcpStream>));
-    let disconnect = || {
+    let accepted = latest.clone();
+    let disconnect = move || {
         latest
             .lock()
             .unwrap()
@@ -126,9 +130,17 @@ fn openssh_loopback() {
             .shutdown(std::net::Shutdown::Both)
             .unwrap()
     };
-    let accepted = latest.clone();
+    let rejects = Arc::new(AtomicUsize::new(0));
+    let remaining = rejects.clone();
     runtime.spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
+            // Close exactly the selected handshakes before any SSH negotiation.
+            if remaining
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                continue;
+            }
             let socket = socket.into_std().unwrap();
             *accepted.lock().unwrap() = Some(socket.try_clone().unwrap());
             let socket = tokio::net::TcpStream::from_std(socket).unwrap();
@@ -251,6 +263,17 @@ fn openssh_loopback() {
         .iter()
         .any(|reason| reason.contains("SSH host")));
 
+    let outage = {
+        let interrupt = disconnect.clone();
+        let rejects = rejects.clone();
+        move || {
+            // Exhaust the old four-attempt budget during a resumed Apply.
+            rejects.store(4, Ordering::Release);
+            interrupt();
+        }
+    };
+    checkpoint::exercise(&base, &open, Arc::new(outage));
+    assert_eq!(rejects.load(Ordering::Acquire), 0);
     exercise_reconnect(&base, &open, &disconnect);
 
     let cancelled = open(&base).unwrap();

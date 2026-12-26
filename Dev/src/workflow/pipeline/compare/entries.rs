@@ -23,6 +23,7 @@ pub(super) fn push_unpaired_file(
         (action, reason)
     };
     operations.push(Op {
+        prior: None,
         side,
         action,
         path: file.path.as_str().to_owned(),

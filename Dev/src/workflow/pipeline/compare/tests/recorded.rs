@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use super::super::evidence::{evidence_with_identical_rows, identical_page, row_meta, RowMeta};
 use super::super::{compare, CompareOptions};
-use crate::model::plan::{Action, Op, PlanHeader};
+use crate::model::plan::{Action, Op, PlanHeader, PriorEntry, Side};
 use crate::model::table::{ObservedEntry, TableArtifact, TableHeader};
 use crate::pipeline::guard::stats::{stat_plan, PlanStats};
 
@@ -100,6 +100,23 @@ fn replay(name: &str, newly_blocked: u64) -> PlanStats {
                 original.action = Action::Conflict;
                 original.reason = "evidence-unavailable (content unreadable on one side)".into();
                 blocked += 1;
+            }
+            Action::Update | Action::Chmod => {
+                // The old plan lacks the predecessor. Check every new field
+                // against the saved losing-side snapshot, never the new plan.
+                assert!(original.prior.is_none());
+                let observed = match original.side {
+                    Side::Source => &source,
+                    Side::Target => &target,
+                };
+                let file = file_at(observed, &original.path);
+                original.prior = Some(Box::new(PriorEntry::File {
+                    size: file.size,
+                    mtime_ms: file.mtime_ms,
+                    hash: file.identity.plan_hash(),
+                    file_id: file.file_system_id.clone(),
+                    mode: file.mode,
+                }));
             }
             Action::Delete => {
                 // These older plans omitted the digest guarding the removal.

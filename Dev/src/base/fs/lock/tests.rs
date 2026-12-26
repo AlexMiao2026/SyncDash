@@ -80,6 +80,18 @@ fn reconnect_records_retain_published_bytes_and_reject_a_different_owner() {
 }
 
 #[test]
+fn a_released_claim_no_longer_authorizes_writes_to_the_same_live_connection() {
+    let vfs = memory_root("released-owner");
+    let mut guard = RootLock::acquire_vfs(&vfs).unwrap();
+    release_claim(&vfs, &guard.claim).unwrap();
+    let next = RootLock::acquire_vfs(&vfs).unwrap();
+    assert!(!guard.verify_lease_identity());
+    assert!(guard.lease_lost());
+    guard.finish().unwrap();
+    assert!(next.verify_lease_identity());
+}
+
+#[test]
 fn concurrent_contenders_publish_exactly_one_initial_claim() {
     let vfs = memory_root("lock-race");
     let outcomes = contend(&vfs, 12);

@@ -205,6 +205,9 @@ fn failure(stderr: &str, fallback: VfsError) -> VfsError {
     } else if message.contains("connection refused")
         || message.contains("timed out")
         || message.contains("no route to host")
+        || message.contains("network is unreachable")
+        || message.contains("connection reset")
+        || message.contains("connection closed")
     {
         VfsError::new(
             VfsErrorKind::Transient,

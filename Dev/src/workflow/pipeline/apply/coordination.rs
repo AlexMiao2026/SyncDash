@@ -20,6 +20,7 @@ pub(super) fn execute(
     target: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     opt: &ApplyOptions,
     ctx: &RunCtx,
+    published: Option<&Mutex<super::PublishedCopies>>,
 ) -> ApplyOutcome {
     let validation = super::validation::validate_operation_paths(ops).and_then(|recreations| {
         super::validation::validate_operation_name_rules(
@@ -122,7 +123,19 @@ pub(super) fn execute(
     // timestamp remains visible during Pause but never authorizes stale takeover. Backends without
     // exclusive staged-file publication are blocked by capability preflight and fail closed here too.
     let lease_guard = {
-        let mut ls = match crate::fs::lock::RootLock::acquire_vfs(source) {
+        let recovery = match super::lease::recovery_store(source.as_ref(), target.as_ref()) {
+            Ok(root) => root,
+            Err(error) => {
+                pp.error("", "prepare-recovery", "", &error.to_string());
+                pp.fail();
+                return ApplyOutcome {
+                    skipped: ops.len() as u64,
+                    errors: 1,
+                    ..Default::default()
+                };
+            }
+        };
+        let mut ls = match crate::fs::lock::RootLock::acquire_for_apply(source, recovery.as_ref()) {
             Ok(l) => l,
             Err(e) => {
                 crate::log_error!("apply", "cannot lock source root: {e}");
@@ -135,7 +148,7 @@ pub(super) fn execute(
                 };
             }
         };
-        let lt = match crate::fs::lock::RootLock::acquire_vfs(target) {
+        let lt = match crate::fs::lock::RootLock::acquire_for_apply(target, recovery.as_ref()) {
             Ok(l) => l,
             Err(e) => {
                 crate::log_error!("apply", "cannot lock target root: {e}");
@@ -170,6 +183,7 @@ pub(super) fn execute(
     };
 
     let sh = Shared {
+        published,
         opt,
         ctx,
         lease: &lease_guard,

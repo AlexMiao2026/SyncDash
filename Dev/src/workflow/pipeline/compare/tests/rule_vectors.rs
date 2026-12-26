@@ -21,7 +21,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::model::plan::{Action, Op, Side};
+use crate::model::plan::{Action, Op, PriorEntry, Side};
 use crate::pipeline::compare::evidence::{reverse_op, row_meta, side_paths, RowMeta, SideMeta};
 
 /// One case, evaluated here and replayed against TypeScript.
@@ -175,7 +175,29 @@ fn vectors() -> Vec<RuleVector> {
         for side in [Side::Source, Side::Target] {
             for profile in &PROFILES {
                 for (metadata_name, metadata) in metadata_cases() {
+                    let prior = match (action, profile.name, metadata_name) {
+                        (Action::Update, "measured", "both_sides") => {
+                            let old = if side == Side::Source {
+                                metadata.src
+                            } else {
+                                metadata.dst
+                            }
+                            .unwrap();
+                            Some(Box::new(PriorEntry::File {
+                                size: old.size,
+                                mtime_ms: old.mtime_ms,
+                                file_id: None,
+                                mode: Some(0o600),
+                                hash: Some("d".repeat(64)),
+                            }))
+                        }
+                        (Action::Update, "symlink", "both_sides") => {
+                            Some(Box::new(PriorEntry::Symlink { link: "old".into() }))
+                        }
+                        _ => None,
+                    };
                     let operation = Op {
+                        prior,
                         side: side.clone(),
                         action: action.clone(),
                         path: profile.path.to_owned(),

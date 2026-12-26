@@ -70,25 +70,40 @@ function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOper
     case 'copy':
       // The delete still acts on the measured entry, including its digest or link target.
       reversedOperation = {
-        ...operation, side, action: 'delete', from: null, mtime_ms: null, reason,
+        ...operation, side, action: 'delete', from: null, reason,
       };
       break;
     case 'update': {
-      // The other side's content wins, so the row no longer describes this side's bytes: the new
-      // origin is the side that was about to be written. A symlink op publishes a link rather than
-      // content and is measured on neither side, so it keeps its absent size.
-      let size: number | null = null;
-      if (operation.link == null) {
-        const newOrigin = operation.side === 'source' ? metadata.src : metadata.dst;
-        if (!newOrigin) {
+      const prior = operation.prior;
+      if (operation.link != null) {
+        if (prior && prior.kind !== 'symlink') {
           reversedOperation = null;
           break;
         }
-        size = newOrigin.size;
+        reversedOperation = {
+          ...operation, side, from: null, size: null, mtime_ms: null, hash: null, reason,
+          ...(prior && { link: prior.link, prior: { kind: 'symlink', link: operation.link } }),
+        };
+        break;
+      }
+      const origin = operation.side === 'source' ? metadata.src : metadata.dst;
+      if (!origin || (prior && (prior.kind !== 'file' || prior.size !== origin.size
+          || prior.mtime_ms !== origin.mtime_ms || operation.size == null || operation.mtime_ms == null))) {
+        reversedOperation = null;
+        break;
       }
       reversedOperation = {
-        ...operation, side, from: null, size, mtime_ms: null, hash: null, reason,
+        ...operation, side, from: null, size: origin.size, mtime_ms: null, hash: null, reason,
       };
+      if (prior?.kind === 'file' && operation.size != null && operation.mtime_ms != null) {
+        reversedOperation.prior = {
+          kind: 'file', size: operation.size, mtime_ms: operation.mtime_ms, file_id: null,
+          hash: operation.hash ?? null, mode: operation.mode ?? null,
+        };
+        reversedOperation.hash = prior.hash;
+        reversedOperation.mtime_ms = prior.mtime_ms;
+        reversedOperation.mode = operation.mode == null ? null : prior.mode;
+      }
       break;
     }
     case 'delete':

@@ -4,11 +4,12 @@
 //! generation-specific claim name with an atomic no-replace commit; release is a separate,
 //! owner-specific immutable record. No guard updates or deletes a shared claim, so an old guard
 //! cannot touch or release a later owner's lease.
-//! After an interrupted SFTP run, only a local record made by the stopped owner
-//! can authorize finishing that exact release on a subsequent Apply.
+//! A stopped owner's exact local release receipt, or its unlocked write-ahead
+//! receipt after process death, can finish the matching lease on a later Apply.
 
 mod artifact;
 mod ledger;
+mod owner;
 mod pending;
 mod record_store;
 
@@ -19,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
 
+use crate::fs::local_root::LocalRoot;
 use crate::fs::vfs::error::VfsErrorKind;
 use crate::fs::vfs::{ReconnectGuard, Vfs};
 
@@ -50,6 +52,7 @@ pub struct RootLock {
     pub(crate) reconnect_stop: Arc<crate::fs::vfs::ReconnectStop>,
     heartbeat: Option<std::thread::JoinHandle<()>>,
     pending: Option<pending::PendingReleases>,
+    receipt: Option<owner::Receipt>,
 }
 
 impl RootLock {
@@ -61,12 +64,36 @@ impl RootLock {
         vfs: &Arc<dyn Vfs>,
         pending: Option<pending::PendingReleases>,
     ) -> std::io::Result<Self> {
+        Self::acquire_inner(vfs, pending, None)
+    }
+
+    pub(crate) fn acquire_for_apply(
+        vfs: &Arc<dyn Vfs>,
+        store: Option<&LocalRoot>,
+    ) -> std::io::Result<Self> {
+        Self::acquire_inner(vfs, pending::PendingReleases::for_root(vfs), store)
+    }
+
+    pub(crate) fn recovery(&self) -> Option<(&LocalRoot, &str)> {
+        Some((&self.receipt.as_ref()?.root, &self.anchor.ledger_id))
+    }
+
+    fn acquire_inner(
+        vfs: &Arc<dyn Vfs>,
+        pending: Option<pending::PendingReleases>,
+        store: Option<&LocalRoot>,
+    ) -> std::io::Result<Self> {
         let anchor = ensure_anchor(vfs)?;
-        let claim = loop {
+        let (claim, receipt) = loop {
             let state = inspect_ledger(vfs, &anchor)?;
             if let (Some(store), Some(latest)) = (&pending, &state.latest) {
                 if store.complete(vfs, &anchor, latest, state.latest_released)? {
                     // Another contender may already have acquired the next generation.
+                    continue;
+                }
+            }
+            if let (Some(root), Some(latest)) = (store, &state.latest) {
+                if owner::Receipt::recover(root, vfs, &anchor, latest, state.latest_released)? {
                     continue;
                 }
             }
@@ -91,22 +118,29 @@ impl RootLock {
                 started_ms: crate::foundation::time::now_ms(),
             };
             let path = claim_name(&anchor.ledger_id, generation);
+            let receipt = store
+                .map(|root| owner::Receipt::create(root, vfs.as_ref(), &candidate))
+                .transpose()?;
             match publish_record(vfs, &path, &candidate) {
-                Ok(()) => break candidate,
+                Ok(()) => break (candidate, receipt),
                 Err(publish_error) => {
                     let after = inspect_ledger(vfs, &anchor).map_err(|error| {
                         // An unacknowledged exclusive claim may already be visible. No
                         // operation will run under this candidate once we return an error.
                         pending::defer(pending.as_ref(), vfs, &candidate, error)
                     })?;
-                    match after.latest {
+                    if after.latest.as_ref() != Some(&candidate) || after.latest_released {
+                        if let Some(receipt) = receipt {
+                            receipt.retire();
+                        }
+                    } else {
                         // A backend may report a durability/transport error after the atomic
                         // namespace operation already succeeded. The immutable body identifies
                         // our own claim exactly, so continue as its owner instead of orphaning a
                         // live generation and reporting ourselves as the contender.
-                        Some(ref winner) if winner == &candidate && !after.latest_released => {
-                            break candidate;
-                        }
+                        break (candidate, receipt);
+                    }
+                    match after.latest {
                         Some(ref winner) if !after.latest_released => {
                             return Err(occupied_error(vfs, winner));
                         }
@@ -131,6 +165,9 @@ impl RootLock {
             Ok(records) => records,
             Err(error) => {
                 pending::release(pending.as_ref(), vfs, &anchor, &claim)?;
+                if let Some(receipt) = receipt {
+                    receipt.retire();
+                }
                 return Err(error);
             }
         };
@@ -196,6 +233,7 @@ impl RootLock {
             reconnect_stop,
             heartbeat: Some(heartbeat),
             pending,
+            receipt,
         })
     }
 
@@ -221,12 +259,20 @@ impl RootLock {
         let Some(stop) = self.heartbeat_stop.take() else {
             return Ok(());
         };
+        // The heartbeat itself can be waiting for the network under the connection mutex.
+        // Wake it before joining or attempting a release on the same connection.
+        self.reconnect_stop.request();
         let _ = stop.send(());
         if let Some(heartbeat) = self.heartbeat.take() {
             let _ = heartbeat.join();
         }
         let result = pending::release(self.pending.as_ref(), &self.vfs, &self.anchor, &self.claim);
         self.vfs.set_reconnect_guard(None);
+        if result.is_ok() {
+            if let Some(receipt) = self.receipt.take() {
+                receipt.retire();
+            }
+        }
         result
     }
 }

@@ -6,6 +6,7 @@ use crate::model::plan::{Action, Op, Side};
 
 fn copy_to_target() -> Op {
     Op {
+        prior: None,
         side: Side::Target,
         action: Action::Copy,
         path: "file.txt".into(),

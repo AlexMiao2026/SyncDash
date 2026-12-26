@@ -157,6 +157,39 @@ fn identical_review_and_plan_survive_hot_reads_and_cold_restore() {
 }
 
 #[test]
+fn current_and_legacy_update_proofs_restore_for_review_only() {
+    use syncdash::model::plan::{Action, Plan, PriorEntry};
+
+    for legacy in [false, true] {
+        let directory = TestDirectory::new("stored-update");
+        let mut result = recordings(1);
+        let identity = result.owner.identity.clone();
+        let op = &mut std::sync::Arc::make_mut(&mut result.plan.operations)[0];
+        assert_eq!(op.action, Action::Update);
+        if legacy {
+            op.prior = None;
+        } else {
+            let Some(PriorEntry::File { hash, .. }) = op.prior.as_deref_mut() else {
+                panic!("missing predecessor");
+            };
+            *hash = Some("a".repeat(64));
+            op.hash = Some("b".repeat(64));
+        }
+        let expected = serde_json::to_value(&*op).unwrap();
+        result.plan_digest = Plan::digest_parts(&result.plan.header, &result.plan.operations);
+        publish(&open(&directory), result);
+
+        let repository = open(&directory);
+        let retained = repository.require_exact(&identity).unwrap();
+        assert_eq!(
+            serde_json::to_value(&retained.plan().ops[0]).unwrap(),
+            expected
+        );
+        assert!(repository.get_fresh_exact(&identity).is_err());
+    }
+}
+
+#[test]
 fn durable_result_restores_after_restart_but_execution_is_expired() {
     let directory = TestDirectory::new("restart");
     let result = identity("job-a", 0, "revision-a", 1);

@@ -256,6 +256,7 @@ mod tests {
             .0
             * 2;
         let forward_source_write = Op {
+            prior: None,
             side: Side::Source,
             action: Action::Update,
             path: "big.bin".into(),
