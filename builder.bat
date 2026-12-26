@@ -25,8 +25,8 @@ if not exist "%BUILDER_ROOT%\builder_general.bat" (
 exit /b %errorlevel%
 
 :find_builder
-if exist "%SEARCH_ROOT%\0_devControl\builder\builder_general.bat" (
-    set "BUILDER_ROOT=%SEARCH_ROOT%\0_devControl\builder"
+if exist "%SEARCH_ROOT%\Rust_Tauri\builder_app\engine\builder_general.bat" (
+    set "BUILDER_ROOT=%SEARCH_ROOT%\Rust_Tauri\builder_app\engine"
     exit /b 0
 )
 for %%I in ("%SEARCH_ROOT%\..") do set "PARENT_ROOT=%%~fI"

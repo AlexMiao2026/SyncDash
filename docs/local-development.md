@@ -98,7 +98,7 @@ and builds.
 
 ## Builder
 
-Use the repository Builder for project builds, development launches, optimized artifacts, installers, and running built artifacts. Before any Builder or maintenance action, read `../../0_devControl/builder/skills/builder-workflow/SKILL.md` on macOS or Windows.
+Use the repository Builder for project builds, development launches, optimized artifacts, installers, and running built artifacts. Before any Builder or maintenance action, read `../../Rust_Tauri/builder_app/engine/skills/builder-workflow/SKILL.md` on macOS or Windows.
 
 ```bash
 ./builder.command info

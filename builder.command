@@ -7,8 +7,8 @@ builder_root=${BUILDER_HOME:-}
 if [ -z "$builder_root" ]; then
   search_root=$project_root
   while :; do
-    if [ -x "$search_root/0_devControl/builder/builder_general.command" ]; then
-      builder_root=$search_root/0_devControl/builder
+    if [ -x "$search_root/Rust_Tauri/builder_app/engine/builder_general.command" ]; then
+      builder_root=$search_root/Rust_Tauri/builder_app/engine
       break
     fi
     parent_root=$(dirname -- "$search_root")
