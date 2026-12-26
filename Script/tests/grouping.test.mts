@@ -63,6 +63,10 @@ function members(layout: PlanLayout, folderPath: string): number[] {
   return layout.displayOrder.slice(node.start, node.end);
 }
 
+function directMembers(layout: PlanLayout, node: FolderNode): number[] {
+  return layout.displayOrder.slice(node.start, node.start + node.directCount);
+}
+
 function rowTags(result: PlanDto, rows: RowSpec[]): string[] {
   return rows.map((row) => (
     typeof row === 'number'
@@ -113,14 +117,14 @@ test('recursive layout synthesizes every intermediate folder while root files st
   );
 
   const root = folder(layout, '');
-  assert.deepEqual(root.directIndices, [0], 'the Root Level pseudo-folder owns root files only');
+  assert.deepEqual(directMembers(layout, root), [0], 'the Root Level pseudo-folder owns root files only');
   assert.deepEqual(root.children, [], 'top-level real folders are siblings, not children of Root Level');
   assert.deepEqual(members(layout, ''), [0]);
-  assert.deepEqual(folder(layout, 'docs').directIndices, [1]);
-  assert.deepEqual(folder(layout, 'docs/api').directIndices, []);
-  assert.deepEqual(folder(layout, 'docs/api/v1').directIndices, [2]);
-  assert.deepEqual(folder(layout, 'docs/api/v2').directIndices, [3]);
-  assert.deepEqual(folder(layout, 'src/internal').directIndices, [4]);
+  assert.deepEqual(directMembers(layout, folder(layout, 'docs')), [1]);
+  assert.deepEqual(directMembers(layout, folder(layout, 'docs/api')), []);
+  assert.deepEqual(directMembers(layout, folder(layout, 'docs/api/v1')), [2]);
+  assert.deepEqual(directMembers(layout, folder(layout, 'docs/api/v2')), [3]);
+  assert.deepEqual(directMembers(layout, folder(layout, 'src/internal')), [4]);
   assertPermutation(layout.displayOrder, [0, 1, 2, 3, 4]);
 
   assert.deepEqual(rowTags(result, flattenLayout(layout, new Set())), [
@@ -190,9 +194,9 @@ test('folder intervals aggregate descendants without copying them into every anc
   const folderABC = folder(layout, 'a/b/c');
   const sibling = folder(layout, 'sibling');
 
-  assert.deepEqual(folderA.directIndices, [0]);
-  assert.deepEqual(folderAB.directIndices, [1, 2]);
-  assert.deepEqual(folderABC.directIndices, [3]);
+  assert.deepEqual(directMembers(layout, folderA), [0]);
+  assert.deepEqual(directMembers(layout, folderAB), [1, 2]);
+  assert.deepEqual(directMembers(layout, folderABC), [3]);
   assert.deepEqual(members(layout, 'a'), [0, 1, 2, 3]);
   assert.deepEqual(members(layout, 'a/b'), [1, 2, 3]);
   assert.deepEqual(members(layout, 'a/b/c'), [3]);
@@ -289,7 +293,7 @@ test('a cross-directory move is grouped by its destination path, not by a side-s
   assert.ok(folderPaths.includes('new/deep'));
   assert.ok(!folderPaths.includes('old'));
   assert.ok(!folderPaths.includes('old/place'));
-  assert.deepEqual(folder(layout, 'new/deep').directIndices, [0]);
+  assert.deepEqual(directMembers(layout, folder(layout, 'new/deep')), [0]);
   assert.deepEqual(members(layout, 'new'), [0]);
   assertPermutation(layout.displayOrder, [0, 1]);
 });
@@ -306,8 +310,8 @@ test('delete_dir is a distinct self row inside the folder its checkbox controls'
   assert.equal(folderPaths.filter((folderPath) => folderPath === 'a').length, 1);
   assert.equal(folderPaths.filter((folderPath) => folderPath === 'a/b').length, 1);
   assert.ok(!folderPaths.includes(''), 'a top-level directory operation is not a root-file row');
-  assert.deepEqual(folder(layout, 'a').directIndices, [2], 'delete_dir a belongs to the a folder itself');
-  assert.deepEqual(folder(layout, 'a/b').directIndices, [0, 1], 'delete_dir a/b and its child share the a/b subtree');
+  assert.deepEqual(directMembers(layout, folder(layout, 'a')), [2], 'delete_dir a belongs to the a folder itself');
+  assert.deepEqual(directMembers(layout, folder(layout, 'a/b')), [0, 1], 'delete_dir a/b and its child share the a/b subtree');
   assert.deepEqual(folder(layout, 'a').children.map((node) => node.path), ['a/b']);
   assert.deepEqual(members(layout, 'a'), [2, 0, 1]);
   assert.deepEqual(members(layout, 'a/b'), [0, 1]);

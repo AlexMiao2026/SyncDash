@@ -219,8 +219,8 @@ fn escalation_honors_cancellation_before_reopening_files() {
 fn escalation_rechecks_nonlocal_vfs_roots_instead_of_skipping_them() {
     let source = MemVfs::new("escalate-vfs-source").without(|caps| caps.max_parallel_streams = 1);
     let target = MemVfs::new("escalate-vfs-target").without(|caps| caps.max_parallel_streams = 1);
-    source.seed_bytes("suspect.bin", b"src!", 10_000);
-    target.seed_bytes("suspect.bin", b"tgt!", 0);
+    source.seed_bytes("suspect.bin", b"src!", i64::MAX);
+    target.seed_bytes("suspect.bin", b"tgt!", i64::MIN);
     let source = Arc::new(source) as Arc<dyn Vfs>;
     let target = Arc::new(target) as Arc<dyn Vfs>;
     let opt = scan::ScanOptions {

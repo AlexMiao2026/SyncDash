@@ -66,6 +66,7 @@ export interface RunState {
   currentPath: string;
   stages: ProgressStage[];
   errors: ProgressIssue[];
+  warningCount: number;
   summary: RunSummaryEvent | null;
   closeAfterStop: boolean;
 }
@@ -85,9 +86,15 @@ export function newRunState(runId = -1, startedAtMs = 0): RunState {
     currentPath: '',
     stages: [],
     errors: [],
+    warningCount: 0,
     summary: null,
     closeAfterStop: false,
   };
+}
+
+export function recordProgressIssue(state: RunState, issue: ProgressIssue): void {
+  state.errors.push(issue);
+  if (issue.warning) state.warningCount += 1;
 }
 
 export function progressClockRunning(state: RunState): boolean {

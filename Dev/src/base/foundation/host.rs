@@ -39,12 +39,11 @@ mod tests {
 
     #[test]
     fn the_running_host_is_one_of_the_declared_three() {
-        // The value is a compile-time routing fact; this pins that it stays consistent with the
-        // portable predicates other code may still use.
-        match HostOs::CURRENT {
-            HostOs::Windows => assert!(cfg!(windows)),
-            HostOs::MacOs => assert!(cfg!(target_os = "macos")),
-            HostOs::Linux => assert!(cfg!(target_os = "linux")),
-        }
+        let routed_os = match HostOs::CURRENT {
+            HostOs::Windows => "windows",
+            HostOs::MacOs => "macos",
+            HostOs::Linux => "linux",
+        };
+        assert_eq!(routed_os, std::env::consts::OS);
     }
 }

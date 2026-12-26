@@ -60,6 +60,38 @@ fn finish_bootstrap(trigger: &mut WatchTrigger, current: WatchPosition) {
 }
 
 #[test]
+fn worker_deadline_is_quiet_while_idle_or_waiting_for_verification() {
+    let mut trigger = WatchTrigger::new(RigorPolicy::Quick, config(100, 512));
+    assert_eq!(trigger.work_deadline_ms(), None);
+    trigger.arm(position("a", 1)).unwrap();
+    assert_eq!(trigger.work_deadline_ms(), Some(0));
+    let bootstrap = trigger.next_work(0).unwrap().unwrap();
+    assert_eq!(trigger.work_deadline_ms(), None);
+    trigger.complete_success(bootstrap.id, |_| Ok(())).unwrap();
+    assert_eq!(trigger.work_deadline_ms(), None);
+
+    for index in 2..=3 {
+        trigger
+            .observe(
+                ChangeBatch {
+                    through: position("a", index),
+                    changed_paths: vec![changed("take.wav")],
+                    invalidation: None,
+                },
+                index * 10,
+            )
+            .unwrap();
+        assert_eq!(trigger.work_deadline_ms(), Some(index * 10 + 100));
+    }
+    assert!(trigger.next_work(129).unwrap().is_none());
+    let ticket = trigger.next_work(130).unwrap().unwrap();
+    assert_eq!(trigger.work_deadline_ms(), None);
+    trigger.complete_failure(ticket.id).unwrap();
+    assert_eq!(trigger.work_deadline_ms(), Some(0));
+    assert!(trigger.next_work(130).unwrap().is_some());
+}
+
+#[test]
 fn watcher_must_be_armed_before_bootstrap_can_start() {
     let mut trigger = WatchTrigger::new(RigorPolicy::Quick, config(100, 512));
     assert_eq!(trigger.next_work(0), Err(WatchStateError::NotArmed));

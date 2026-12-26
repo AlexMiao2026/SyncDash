@@ -2,10 +2,11 @@
 
 use syncdash::model::plan::{Action, Plan, PLAN_SCHEMA};
 use syncdash::model::table::{TableArtifact, TableKind, TABLE_SCHEMA};
+use syncdash::pipeline::compare::evidence::{self, IdenticalIndex};
 
 use crate::contracts::compare::CompareIdentity;
 
-use super::super::model::result::CompareResultVersion;
+use super::super::model::result::CompareResultArtifact;
 use super::error::invalid_data;
 use super::{DIGEST_HEX_LENGTH, RESULT_ID_HEX_LENGTH};
 
@@ -22,7 +23,10 @@ fn attests_unread(claimed: &[String], snapshot: &TableArtifact) -> bool {
             .all(|(claimed, observed)| claimed == observed.as_str())
 }
 
-pub(super) fn validate_compare_result(version: &CompareResultVersion) -> std::io::Result<()> {
+pub(super) fn validate_compare_result(
+    version: &CompareResultArtifact,
+    identical_rows: Option<&mut IdenticalIndex>,
+) -> std::io::Result<()> {
     validate_identity(&version.identity)?;
     validate_digest(&version.plan_digest, "Compare plan digest")?;
     let plan_header = &version.plan.header;
@@ -82,12 +86,26 @@ pub(super) fn validate_compare_result(version: &CompareResultVersion) -> std::io
             "retained Compare options are outside their valid range",
         ));
     }
-    let evidence = syncdash::pipeline::compare::evidence::evidence_for_operations(
-        &version.source,
-        &version.target,
-        operations,
-        &version.compare_options,
-    );
+    // Only a hot result needs the projection. Startup, forget and orphan checks validate the
+    // same measurements without allocating one path per identical file.
+    let evidence = match identical_rows {
+        Some(rows) => {
+            let (evidence, identical) = evidence::evidence_with_identical_rows(
+                &version.source,
+                &version.target,
+                operations,
+                &version.compare_options,
+            );
+            *rows = identical;
+            evidence
+        }
+        None => evidence::evidence_for_operations(
+            &version.source,
+            &version.target,
+            operations,
+            &version.compare_options,
+        ),
+    };
     if evidence.identical_count != version.plan.identical_count
         || evidence.identical_bytes != version.plan.identical_bytes
     {

@@ -13,6 +13,7 @@ struct RunEventStore {
     purpose: Option<RunEventPurposeDto>,
     next_sequence: u64,
     events: VecDeque<RunEventDto>,
+    diagnostics: usize,
 }
 
 #[derive(Default)]
@@ -30,6 +31,7 @@ impl RunEventRepository {
             store.run_id = Some(run_id);
             store.purpose = Some(purpose);
             store.events.clear();
+            store.diagnostics = 0;
         }
         store.next_sequence = store.next_sequence.saturating_add(1);
         let event = RunEventDto {
@@ -40,8 +42,20 @@ impl RunEventRepository {
         };
         compact_for(&mut store.events, &event.ev);
         if replayable(&event.ev) {
+            if diagnostic(&event.ev) {
+                if store.diagnostics == MAX_REPLAY_DIAGNOSTICS {
+                    // Phase compaction never removes diagnostics. Evict just the oldest one.
+                    let oldest = store
+                        .events
+                        .iter()
+                        .position(|item| diagnostic(&item.ev))
+                        .expect("the replay buffer contains its counted diagnostics");
+                    store.events.remove(oldest);
+                } else {
+                    store.diagnostics += 1;
+                }
+            }
             store.events.push_back(event.clone());
-            trim_diagnostics(&mut store.events);
         }
         event
     }
@@ -111,20 +125,33 @@ fn diagnostic(ev: &ProgressEvent) -> bool {
     )
 }
 
-fn trim_diagnostics(events: &mut VecDeque<RunEventDto>) {
-    while events.iter().filter(|event| diagnostic(&event.ev)).count() > MAX_REPLAY_DIAGNOSTICS {
-        let Some(index) = events.iter().position(|event| diagnostic(&event.ev)) else {
-            break;
-        };
-        events.remove(index);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use syncdash::model::event::{Phase, ProgressEvent};
 
     use super::*;
+
+    #[test]
+    fn diagnostic_limit_preserves_control_events_and_resets_per_run() {
+        let repository = RunEventRepository::default();
+        let purpose = RunEventPurposeDto::Apply;
+        repository.record(1, purpose, ProgressEvent::Paused { ts_ms: 1 });
+        let warning = |ts_ms| ProgressEvent::Log {
+            ts_ms,
+            level: syncdash::model::event::LogLevel::Warn,
+            scope: "apply".into(),
+            message: "unread".into(),
+        };
+        for timestamp in 0..(MAX_REPLAY_DIAGNOSTICS as u64 + 3) {
+            repository.record(1, purpose, warning(timestamp));
+        }
+        let replay = repository.replay(purpose, 0);
+        assert_eq!(replay.len(), MAX_REPLAY_DIAGNOSTICS + 1);
+        assert!(matches!(replay[0].ev, ProgressEvent::Paused { .. }));
+        assert!(matches!(replay[1].ev, ProgressEvent::Log { ts_ms: 3, .. }));
+        repository.record(2, purpose, warning(1));
+        assert_eq!(repository.replay(purpose, 0).len(), 1);
+    }
 
     #[test]
     fn replay_during_a_second_pause_preserves_cumulative_time() {

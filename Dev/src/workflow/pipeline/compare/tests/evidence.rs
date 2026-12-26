@@ -498,3 +498,113 @@ fn identical_rows_report_drift_against_the_window_the_comparison_used() {
         "a minute-precision backend treats 30 s as the same instant, and the row must say so"
     );
 }
+
+#[test]
+fn retained_pages_keep_normalized_order_first_spelling_and_unread_scope() {
+    use super::super::evidence::evidence_with_identical_rows;
+
+    // Compare can also receive in-memory inputs whose byte order differs from both scan
+    // order and key order. The first spelling wins even if its twin sorts earlier by bytes.
+    let source = snap_unread(
+        "macos",
+        vec![
+            file("z.wav", "Z"),
+            file("b.wav", "B"),
+            file_with_metadata("Café.wav", "C", 10, i64::MAX),
+            file("a.wav", "A"),
+            file("B.wav", "duplicate"),
+            file("cafe\u{0301}.wav", "duplicate"),
+            file("Hidden/x", "X"),
+            file("ß.wav", "S"),
+        ],
+        &["hidden"],
+    );
+    let target = snap(
+        "windows",
+        vec![
+            file("SS.wav", "S"),
+            file("A.wav", "A"),
+            file_with_metadata("CAFE\u{0301}.WAV", "C", 10, i64::MIN),
+            file("Z.wav", "Z"),
+            file("B.wav", "B"),
+            file("HIDDEN/x", "X"),
+        ],
+    );
+    let options = CompareOptions::default();
+    let plan = compare(&source, &target, "mirror", None, false, &options);
+    assert_eq!(
+        actions(&plan),
+        [("note", "B.wav"), ("note", "cafe\u{0301}.wav")]
+    );
+    let (facts, index) = evidence_with_identical_rows(&source, &target, &plan.ops, &options);
+    let (total, rows) = index.page("", 0, usize::MAX);
+    assert_eq!(total, 5);
+    assert_eq!((facts.identical_count, facts.identical_bytes), (5, 14));
+    assert_eq!(facts.metas[1].src.unwrap().mtime_ms, i64::MAX);
+    assert!(rows[2].mtime_outside_window);
+    assert_eq!(
+        rows.iter().map(|row| row.path.as_str()).collect::<Vec<_>>(),
+        ["a.wav", "b.wav", "Café.wav", "ß.wav", "z.wav"]
+    );
+    for (query, offset, limit) in [
+        ("", 1, 2),
+        ("   ", usize::MAX, usize::MAX),
+        ("", 2, usize::MAX),
+        ("", 0, 0),
+        ("  CAFÉ ", 0, 1),
+        ("wav", 2, 2),
+        ("missing", 1, 1),
+        ("", 1, 2),
+    ] {
+        assert_eq!(
+            index.page(query, offset, limit),
+            identical_page(&source, &target, &options, query, offset, limit)
+        );
+    }
+    assert_eq!(index.page("  CAFÉ ", 0, 1).1, rows[2..3]);
+}
+
+#[test]
+fn ascii_and_unicode_sides_share_one_comparison_order() {
+    let plain = snap(
+        "macos",
+        vec![
+            directory("first"),
+            file("first/a.txt", "A"),
+            file("second.txt", "B"),
+            file("ss.txt", "C"),
+            file("z.txt", "Z"),
+        ],
+    );
+    let unicode = snap(
+        "macos",
+        vec![
+            file("Z.txt", "Z"),
+            file("ß.txt", "C"),
+            file("SECOND.txt", "different"),
+            file("FIRST/A.txt", "A"),
+            directory("FIRST"),
+        ],
+    );
+    let options = CompareOptions::default();
+    for (source, target, spelling) in [
+        (&plain, &unicode, "SECOND.txt"),
+        (&unicode, &plain, "second.txt"),
+    ] {
+        let plan = compare(source, target, "mirror", None, false, &options);
+        assert_eq!(actions(&plan), [("update", spelling)]);
+        let facts = evidence(source, target, &plan, &options);
+        assert!(facts.metas[0].src.is_some() && facts.metas[0].dst.is_some());
+        assert_eq!(facts.identical_count, 3);
+        let (total, rows) = identical_page(source, target, &options, "", 1, 1);
+        assert_eq!(total, 3);
+        assert_eq!(
+            rows[0].path,
+            if spelling == "SECOND.txt" {
+                "ss.txt"
+            } else {
+                "ß.txt"
+            }
+        );
+    }
+}

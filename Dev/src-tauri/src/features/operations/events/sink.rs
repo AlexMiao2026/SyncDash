@@ -17,7 +17,15 @@ struct TauriSink {
 }
 
 impl ProgressSink for TauriSink {
+    fn wants_event(&self, event: &ProgressEvent) -> bool {
+        // The log browser reads items.jsonl. Neither live window consumes item outcomes.
+        !matches!(event, ProgressEvent::ItemResult { .. })
+    }
+
     fn emit(&self, ev: ProgressEvent) {
+        if !self.wants_event(&ev) {
+            return;
+        }
         if let ProgressEvent::Progress { phase, ts_ms, .. } = &ev {
             if !self.throttle.allows(*phase, *ts_ms) {
                 return;

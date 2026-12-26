@@ -148,6 +148,33 @@ fn conflict_names_are_well_formed() {
 }
 
 #[test]
+fn conflict_retention_only_prunes_copies_visible_to_both_scans() {
+    let unread = snap_unread("windows", vec![directory("locked")], &["locked"]);
+    let protected = "LOCKED/a.sync-conflict-20260701-120000-MAC.txt";
+    let visible = "locked-old/a.sync-conflict-20260701-120000-MAC.txt";
+    let readable = snap(
+        "macos",
+        vec![file(protected, "protected"), file(visible, "visible")],
+    );
+    let options = CompareOptions {
+        conflict: ConflictPolicy::Copy,
+        max_conflicts: 0,
+        ..Default::default()
+    };
+    for (source, target, side) in [
+        (&unread, &readable, Side::Target),
+        (&readable, &unread, Side::Source),
+    ] {
+        let plan = compare(source, target, "sync", None, false, &options);
+        assert!(!plan.ops.iter().any(|op| op.path == protected));
+        assert!(plan
+            .ops
+            .iter()
+            .any(|op| { op.path == visible && op.action == Action::Delete && op.side == side }));
+    }
+}
+
+#[test]
 fn conflict_copies_over_the_limit_are_pruned() {
     let mut entries = vec![file("f.txt", "SAME")];
     for i in 1..=4 {

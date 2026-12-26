@@ -11,6 +11,11 @@ use std::sync::Arc;
 pub trait ProgressSink: Send + Sync {
     fn emit(&self, ev: ProgressEvent);
 
+    /// Fan-out checks interest before copying an event with owned paths or diagnostic text.
+    fn wants_event(&self, event: &ProgressEvent) -> bool {
+        !matches!(event, ProgressEvent::Progress { .. }) || self.wants_progress()
+    }
+
     fn wants_progress(&self) -> bool {
         true
     }
@@ -19,6 +24,10 @@ pub trait ProgressSink: Send + Sync {
 pub struct NullSink;
 impl ProgressSink for NullSink {
     fn emit(&self, _ev: ProgressEvent) {}
+
+    fn wants_event(&self, _event: &ProgressEvent) -> bool {
+        false
+    }
 
     fn wants_progress(&self) -> bool {
         false

@@ -9,22 +9,20 @@
 //! The write is staged and published by rename, so an interrupted export leaves the previous file
 //! intact rather than a truncated one.
 
+use std::io::BufWriter;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::contracts::compare::{CompareIdentity, CsvExportDto, CsvRowPresentationDto};
+use crate::contracts::compare::{CompareIdentity, CsvExportDto, CsvRowPresentationDto, PlanDto};
 use crate::features::compare::evidence::repository::CompareResultRepository;
 use crate::features::compare::export::filename::default_export_filename;
 use crate::features::compare::export::receipt::CsvExportReceiptRepository;
 use crate::features::compare::export::render::write_compare_csv;
 
-/// The parts of a retained Compare result an export needs, taken while the repository lock is
-/// held so the write itself never holds it.
+/// Share the exact plan while the Save dialog is open without pinning the Identical rows.
 pub(crate) struct ExportSource {
     pub(crate) default_filename: String,
-    header: syncdash::model::plan::PlanHeader,
-    operations: Vec<syncdash::model::plan::Op>,
-    metadata: Vec<Option<syncdash::pipeline::compare::evidence::RowMeta>>,
+    plan: PlanDto,
 }
 
 /// Read the retained result, or explain that it is gone.
@@ -42,9 +40,7 @@ pub(crate) fn prepare(
     )?;
     Ok(ExportSource {
         default_filename,
-        header: retained.plan_header().clone(),
-        operations: retained.plan_operations().to_vec(),
-        metadata: retained.plan_metadata().to_vec(),
+        plan: retained.plan(),
     })
 }
 
@@ -62,10 +58,10 @@ pub(crate) async fn write_to(
             let mut staged = syncdash::fs::staged::Staged::create(&destination)
                 .map_err(|error| format!("{}: {error}", destination.display()))?;
             let row_count = write_compare_csv(
-                &mut staged,
-                &source.header,
-                &source.operations,
-                &source.metadata,
+                &mut BufWriter::new(&mut staged),
+                &source.plan.header,
+                &source.plan.ops,
+                &source.plan.metas,
                 &rows,
             )?;
             staged

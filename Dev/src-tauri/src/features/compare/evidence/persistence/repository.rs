@@ -8,10 +8,11 @@ use std::sync::Arc;
 use syncdash::foundation::names::TEMP_PREFIX;
 use syncdash::foundation::path::{RootRelativeDir, RootRelativePath};
 use syncdash::fs::local_root::LocalRoot;
+use syncdash::pipeline::compare::evidence::IdenticalIndex;
 
 use crate::contracts::compare::CompareIdentity;
 
-use super::super::model::result::CompareResultVersion;
+use super::super::model::result::{CompareResultArtifact, CompareResultVersion};
 use super::super::model::set_aside::SetAsideCompareResult;
 use super::artifact_codec::{read_result_artifact, write_result_artifact};
 use super::artifact_validation::validate_compare_result;
@@ -65,13 +66,14 @@ impl CompareResultPersistence {
     pub(in crate::features::compare::evidence) fn publish(
         &self,
         expected_generation: u64,
-        version: CompareResultVersion,
+        version: CompareResultArtifact,
         job_name: &str,
     ) -> std::io::Result<PersistedPublication> {
         self.with_lock(|this| {
             let current = this.read_index_locked()?;
             require_generation(&current.state, expected_generation)?;
-            validate_compare_result(&version)?;
+            let mut identical_rows = IdenticalIndex::default();
+            validate_compare_result(&version, Some(&mut identical_rows))?;
             let artifact_checksum = calculate_result_checksum(&version)?;
             let next = current
                 .state
@@ -84,6 +86,7 @@ impl CompareResultPersistence {
                 &version,
                 &artifact_checksum,
             )?;
+            let version = version.into_version(identical_rows);
             let opened_artifact = this.root.open_read(&artifact_path)?;
             if let Err(error) = this.write_index_locked(&next_envelope) {
                 if this
@@ -145,7 +148,7 @@ impl CompareResultPersistence {
             let next_state = current.state.forget(identity)?;
             let artifact_path = result_path(&identity.result_id)?;
             let artifact_file = this.root.open_read(&artifact_path)?;
-            this.read_result_locked(identity, None)?;
+            this.read_result_locked(identity, None, None)?;
             let next = index_envelope(next_state)?;
             this.write_index_locked(&next)?;
             let cleanup_error = this
@@ -189,8 +192,13 @@ impl CompareResultPersistence {
                     identity.result_id
                 )));
             }
-            this.read_result_locked(identity, Some(&indexed.artifact_checksum))
-                .map(Arc::new)
+            let mut identical_rows = IdenticalIndex::default();
+            let artifact = this.read_result_locked(
+                identity,
+                Some(&indexed.artifact_checksum),
+                Some(&mut identical_rows),
+            )?;
+            Ok(Arc::new(artifact.into_version(identical_rows)))
         })
     }
 
@@ -247,9 +255,11 @@ impl CompareResultPersistence {
         self.validate_root_inventory_locked()?;
         let mut rejected = Vec::new();
         for indexed in index.state.results.values() {
-            match self
-                .read_result_locked(&indexed.identity, Some(indexed.artifact_checksum.as_str()))
-            {
+            match self.read_result_locked(
+                &indexed.identity,
+                Some(indexed.artifact_checksum.as_str()),
+                None,
+            ) {
                 Ok(_) => {}
                 Err(error) if condemns_stored_result(&error) => {
                     rejected.push((indexed.identity.clone(), error));
@@ -339,11 +349,13 @@ impl CompareResultPersistence {
         &self,
         identity: &CompareIdentity,
         expected_checksum: Option<&str>,
-    ) -> std::io::Result<CompareResultVersion> {
+        identical_rows: Option<&mut IdenticalIndex>,
+    ) -> std::io::Result<CompareResultArtifact> {
         let result = read_result_artifact(
             &self.root,
             &result_path(&identity.result_id)?,
             expected_checksum,
+            identical_rows,
         )?;
         if result.identity != *identity {
             return Err(invalid_data(format!(
@@ -385,16 +397,17 @@ impl CompareResultPersistence {
             };
             let path = result_path(result_id)?;
             let opened = self.root.open_read(&path)?;
-            let validated = read_result_artifact(&self.root, &path, None).and_then(|orphan| {
-                if orphan.identity.result_id == result_id {
-                    Ok(())
-                } else {
-                    Err(invalid_data(format!(
-                        "uncommitted Compare artifact '{result_id}' contains result '{}'",
-                        orphan.identity.result_id
-                    )))
-                }
-            });
+            let validated =
+                read_result_artifact(&self.root, &path, None, None).and_then(|orphan| {
+                    if orphan.identity.result_id == result_id {
+                        Ok(())
+                    } else {
+                        Err(invalid_data(format!(
+                            "uncommitted Compare artifact '{result_id}' contains result '{}'",
+                            orphan.identity.result_id
+                        )))
+                    }
+                });
             match validated {
                 Ok(()) => {
                     self.root.remove_open_file(&path, &opened)?;

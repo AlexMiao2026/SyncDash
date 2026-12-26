@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
 import { ChevronDown, ChevronRight, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { formatCount, humanSize } from '#core/shared/format.ts';
@@ -11,6 +11,7 @@ import {
 } from '#core/domain/compare/runScope.ts';
 import type { RunScopeFolderRow } from '#core/domain/compare/runScope.ts';
 import { RESULT_TYPE_ICON } from '#ui/shared/icons/compareIcons.tsx';
+import { useVirtualScopeFolders } from '../hooks/useVirtualScopeFolders.ts';
 import { useCssVariables } from '#ui/shared/hooks/useCssVariables.ts';
 
 interface RunScopePanelProps {
@@ -68,23 +69,27 @@ function ResultTypeFacet(props: {
 
 function RunScopeFolderLayout(props: {
   children: ReactNode;
+  index: number;
+  top: number | null;
   depth: number;
   percent: number;
   selected: boolean;
 }) {
-  const { children, depth, percent, selected } = props;
+  const { children, index, top, depth, percent, selected } = props;
   const folderRef = useRef<HTMLDivElement>(null);
   useCssVariables(
     folderRef,
     {
       '--run-scope-depth': String(depth),
+      '--folder-top': top === null ? null : top + 'px',
       '--run-scope-share': `${Math.min(100, percent)}%`,
     },
-    [depth, percent],
+    [depth, percent, top],
   );
   return (
     <div
       ref={folderRef}
+      data-folder-index={index}
       className={'run-scope-folder' + (selected ? ' on' : '')}
       role="none"
     >
@@ -93,7 +98,7 @@ function RunScopeFolderLayout(props: {
   );
 }
 
-export function RunScopePanel(props: RunScopePanelProps) {
+export const RunScopePanel = memo(function RunScopePanel(props: RunScopePanelProps) {
   const {
     plan,
     reversedRows,
@@ -108,16 +113,36 @@ export function RunScopePanel(props: RunScopePanelProps) {
     onClearRunScope,
   } = props;
 
-  const model = useMemo(() => buildRunScopeModel(plan, reversedRows), [plan, reversedRows]);
+  const model = useMemo(
+    () => collapsed ? null : buildRunScopeModel(plan, reversedRows),
+    [collapsed, plan, reversedRows],
+  );
   const folderRows = useMemo(
-    () => flattenExpandedFolders(model.folders, expandedFolders),
-    [expandedFolders, model.folders],
+    () => model ? flattenExpandedFolders(model.folders, expandedFolders) : [],
+    [expandedFolders, model],
   );
   const [focusedFolder, setFocusedFolder] = useState<string | null>(null);
   const folderRefs = useRef(new Map<string, HTMLElement>());
-  const tabStopFolder = folderRows.some(({ node }) => node.path === focusedFolder)
-    ? focusedFolder
-    : folderRows.find(({ node }) => node.path === folderScope)?.node.path ?? folderRows[0]?.node.path ?? null;
+  const tabStopIndex = useMemo(() => {
+    if (folderRows.length === 0) return -1;
+    const focused = focusedFolder === null ? -1 : folderRows.findIndex(({ node }) => node.path === focusedFolder);
+    if (focused >= 0) return focused;
+    if (folderScope === null) return 0;
+    return Math.max(0, folderRows.findIndex(({ node }) => node.path === folderScope));
+  }, [focusedFolder, folderRows, folderScope]);
+  const tree = useVirtualScopeFolders(folderRows, tabStopIndex);
+  const requestedFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (requestedFocus.current === null) return;
+    const target = folderRefs.current.get(requestedFocus.current);
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    // A jump can replace estimated heights immediately around the destination. Keep this
+    // request through the next layout so the corrected row stays fully in view.
+    const frame = requestAnimationFrame(() => { requestedFocus.current = null; });
+    return () => cancelAnimationFrame(frame);
+  }, [focusedFolder, tree.revision]);
   const total = plan.ops.length;
   const idPrefix = useId();
   const actionsTitleId = `${idPrefix}-actions`;
@@ -138,10 +163,16 @@ export function RunScopePanel(props: RunScopePanelProps) {
   };
 
   const focusFolderAt = (index: number) => {
-    const row = folderRows[Math.max(0, Math.min(folderRows.length - 1, index))];
+    const next = Math.max(0, Math.min(folderRows.length - 1, index));
+    const row = folderRows[next];
     if (!row) return;
+    tree.reveal(next);
+    if (row.node.path === focusedFolder) {
+      folderRefs.current.get(focusedFolder)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return;
+    }
+    requestedFocus.current = row.node.path;
     setFocusedFolder(row.node.path);
-    folderRefs.current.get(row.node.path)?.focus();
   };
 
   const onFolderKeyDown = (
@@ -184,7 +215,7 @@ export function RunScopePanel(props: RunScopePanelProps) {
     }
   };
 
-  const facets = (resultTypes: readonly ResultType[]) => resultTypes.map((resultType) => (
+  const facets = (resultTypes: readonly ResultType[]) => model && resultTypes.map((resultType) => (
     <ResultTypeFacet
       key={resultType}
       resultType={resultType}
@@ -216,7 +247,7 @@ export function RunScopePanel(props: RunScopePanelProps) {
         >{collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button>
       </header>
 
-      <div className="run-scope-body">
+      {model && <div className="run-scope-body" ref={tree.bodyRef}>
         <button
           type="button"
           className={'run-scope-any' + (selectedResultTypes.size === 0 ? ' on' : '')}
@@ -261,8 +292,14 @@ export function RunScopePanel(props: RunScopePanelProps) {
           </div>
 
           {folderRows.length > 0 ? (
-            <div className="run-scope-folder-list" role="tree" aria-label="Folder Scopes">
-              {folderRows.map((row, index) => {
+            <div
+              className={'run-scope-folder-list' + (tree.virtual ? ' virtual' : '')}
+              ref={tree.listRef}
+              role="tree"
+              aria-label="Folder Scopes"
+            >
+              {tree.indices.map((index) => {
+                const row = folderRows[index];
                 const { node, depth } = row;
                 const selected = folderScope === node.path;
                 const percent = (total > 0 ? node.resultCount / total : 0) * 100;
@@ -275,6 +312,8 @@ export function RunScopePanel(props: RunScopePanelProps) {
                 return (
                   <RunScopeFolderLayout
                     key={node.path}
+                    index={index}
+                    top={tree.rowTop(index)}
                     depth={depth}
                     percent={percent}
                     selected={selected}
@@ -286,8 +325,10 @@ export function RunScopePanel(props: RunScopePanelProps) {
                       }}
                       role="treeitem"
                       className="run-scope-folder-select"
-                      tabIndex={tabStopFolder === node.path ? 0 : -1}
+                      tabIndex={tabStopIndex === index ? 0 : -1}
                       aria-level={depth + 1}
+                      aria-posinset={row.position}
+                      aria-setsize={row.siblingCount}
                       aria-expanded={node.children.length > 0 ? expandedFolders.has(node.path) : undefined}
                       aria-selected={selected}
                       aria-label={`${selected ? 'Clear' : 'Set'} folder scope ${pathLabel}: ${resultCountLabel(node.resultCount)}, ${percent.toFixed(1)} percent of all differences. ${metricText}.`}
@@ -333,7 +374,7 @@ export function RunScopePanel(props: RunScopePanelProps) {
             <p className="run-scope-empty">No Differences to Scope.</p>
           )}
         </section>
-      </div>
+      </div>}
     </aside>
   );
-}
+});

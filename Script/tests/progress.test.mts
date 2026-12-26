@@ -18,6 +18,7 @@ import {
   newRunState,
   progressClockRunning,
   reconcileProgressPause,
+  recordProgressIssue,
   startStage,
 } from '#core/application/progress/runstate.ts';
 import type { ProgressStage } from '#core/application/progress/runstate.ts';
@@ -128,6 +129,19 @@ const summary = (over: Partial<RunSummaryEvent> = {}): RunSummaryEvent => ({
   sequence: 1, kind: 'summary', run_id: 1, ts_ms: Date.now(), purpose: 'apply',
   done: 0, skipped: 0, errors: 0, bytes_done: 0, elapsed_ms: 0, paused_ms: 0, cancelled: false,
   ...over,
+});
+
+test('progress keeps every issue and counts warnings separately across renders', () => {
+  const run = newRunState(1, 1000);
+  for (let i = 0; i < 3000; i++) {
+    recordProgressIssue(run, {
+      action: 'copy', side: 'target', path: String(i), message: 'offline', warning: i % 3 === 0,
+    });
+  }
+  const { warningCount, errorCount } = deriveProgressPresentation(run, null);
+  assert.deepEqual([warningCount, errorCount, run.errors.length], [1000, 2000, 3000]);
+  assert.equal(run.errors.at(-1)?.path, '2999');
+  assert.equal(deriveProgressPresentation(newRunState(2), null).warningCount, 0);
 });
 
 test('Apply time follows event timestamps and freezes during a pause and after Summary', () => {

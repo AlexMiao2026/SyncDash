@@ -1,7 +1,7 @@
 //! AutoScan worker routing across native journals and polling detection.
 
 use std::path::PathBuf;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 
 use super::model::AutoScanBinding;
 use super::runtime::{AutoScanExecutionServices, WorkerCommand};
@@ -19,7 +19,7 @@ pub(super) fn run_worker(
     generation: u64,
     binding: AutoScanBinding,
     local_roots: Option<(PathBuf, PathBuf)>,
-    commands: mpsc::Receiver<WorkerCommand>,
+    commands: crossbeam_channel::Receiver<WorkerCommand>,
     shared: Arc<Mutex<AutoScanShared>>,
     execution: AutoScanExecutionServices,
 ) {
@@ -64,7 +64,7 @@ fn detect(
     generation: u64,
     binding: &AutoScanBinding,
     local_roots: Option<(PathBuf, PathBuf)>,
-    commands: &mpsc::Receiver<WorkerCommand>,
+    commands: &crossbeam_channel::Receiver<WorkerCommand>,
     shared: &Arc<Mutex<AutoScanShared>>,
     execution: &AutoScanExecutionServices,
 ) -> DetectionOutcome {
@@ -104,7 +104,7 @@ fn detect(
     _generation: u64,
     _binding: &AutoScanBinding,
     local_roots: Option<(PathBuf, PathBuf)>,
-    _commands: &mpsc::Receiver<WorkerCommand>,
+    _commands: &crossbeam_channel::Receiver<WorkerCommand>,
     _shared: &Arc<Mutex<AutoScanShared>>,
     _execution: &AutoScanExecutionServices,
 ) -> DetectionOutcome {

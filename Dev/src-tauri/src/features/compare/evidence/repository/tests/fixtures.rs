@@ -5,8 +5,14 @@ use crate::contracts::compare::{CompareIdentity, CompareOwner, PlanDto};
 use super::super::super::model::result::*;
 use super::super::super::model::scope::*;
 use super::super::*;
+use syncdash::foundation::path::RootRelativePath;
 use syncdash::model::plan::PlanHeader;
-use syncdash::model::table::{TableArtifact, TableEvidence, TableHeader, TableKind, TABLE_SCHEMA};
+use syncdash::model::table::{
+    FileIdentityObservation, ObservedEntry, ObservedFile, TableArtifact, TableEvidence,
+    TableHeader, TableKind, TABLE_SCHEMA,
+};
+use syncdash::pipeline::compare;
+
 pub(super) fn identity(
     job_id: &str,
     target_index: usize,
@@ -125,8 +131,8 @@ pub(super) fn version_with_compare_options(
         plan_digest,
         PlanDto {
             header: plan_header,
-            ops: Vec::new(),
-            metas: Vec::new(),
+            ops: Vec::new().into(),
+            metas: Vec::new().into(),
             identical_count: 0,
             identical_bytes: 0,
             mtime_window_ms: compare_options.mtime_window_ms,
@@ -147,4 +153,52 @@ pub(super) fn publish(repository: &CompareResultRepository, version: SuccessfulC
     repository
         .publish_successful_version(&verification, version)
         .unwrap();
+}
+
+fn recording(index: usize, changed: bool) -> ObservedEntry {
+    let path = format!("Recordings/Session {:03}/Track {index:05}.wav", index / 100);
+    ObservedEntry::File(ObservedFile {
+        path: RootRelativePath::try_from(path).unwrap(),
+        size: 65_536 + index as u64 + u64::from(changed),
+        mtime_ms: 1_700_000_000_000 + index as i64,
+        identity: FileIdentityObservation::SizeAndMtime,
+        file_system_id: None,
+        mode: None,
+        previous_identities: Vec::new(),
+    })
+}
+
+pub(super) fn recordings(files: usize) -> SuccessfulCompareResult {
+    let mut result = version("job", "Recordings", 0, "revision", 1);
+    result.source.entries = (0..files).map(|i| recording(i, false)).collect();
+    result.target.entries = (0..files).map(|i| recording(i, i % 5 == 0)).collect();
+    result.source.header.entry_count = files as u64;
+    result.target.header.entry_count = files as u64;
+    let mut plan = compare::compare(
+        &result.source,
+        &result.target,
+        "mirror",
+        None,
+        false,
+        &result.compare_options,
+    );
+    plan.header.generated_at_ms = 1_700_000_100_000;
+    let evidence = compare::evidence::evidence(
+        &result.source,
+        &result.target,
+        &plan,
+        &result.compare_options,
+    );
+    result.plan_digest = plan.digest();
+    result.plan.header = plan.header;
+    result.plan.operations = plan.ops.into();
+    result.plan.metadata = evidence
+        .metas
+        .into_iter()
+        .map(Some)
+        .collect::<Vec<_>>()
+        .into();
+    result.plan.identical_count = evidence.identical_count;
+    result.plan.identical_bytes = evidence.identical_bytes;
+    result
 }

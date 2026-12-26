@@ -51,24 +51,22 @@ pub(in crate::pipeline::compare) fn detect_moves<'a>(
     fn parent(p: &str) -> &str {
         p.rfind('/').map(|i| &p[..i]).unwrap_or("")
     }
-    let mut by_key: HashMap<(String, u64), Vec<&'a ObservedEntry>> = HashMap::new();
+    let mut by_key: HashMap<(&str, u64), Vec<&'a ObservedEntry>> = HashMap::new();
     for &d in &dels {
         if let Some((file, digest)) = full_identity(d) {
             by_key
-                .entry((digest.as_str().to_owned(), file.size))
+                .entry((digest.as_str(), file.size))
                 .or_default()
                 .push(d);
         }
     }
     let mut moves = Vec::new();
     let mut rest_adds = Vec::new();
-    let mut used: HashSet<String> = HashSet::new();
+    let mut used: HashSet<&str> = HashSet::new();
     for a in adds {
         let mut matched = None;
         if let Some((added_file, added_digest)) = full_identity(a) {
-            if let Some(cands) =
-                by_key.get_mut(&(added_digest.as_str().to_owned(), added_file.size))
-            {
+            if let Some(cands) = by_key.get_mut(&(added_digest.as_str(), added_file.size)) {
                 if !cands.is_empty() {
                     let n = cands.len();
                     let pick = cands
@@ -87,7 +85,7 @@ pub(in crate::pipeline::compare) fn detect_moves<'a>(
                     let deleted_file = c
                         .as_file()
                         .expect("move candidates come from the file observation map");
-                    used.insert(deleted_file.path.as_str().to_owned());
+                    used.insert(deleted_file.path.as_str());
                     matched = Some(MovePair {
                         rename_in_place: parent(deleted_file.path.as_str())
                             == parent(added_file.path.as_str()),

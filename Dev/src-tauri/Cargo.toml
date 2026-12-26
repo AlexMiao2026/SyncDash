@@ -16,10 +16,11 @@ custom-protocol = ["tauri/custom-protocol"]
 export-types = []
 
 [dependencies]
+crossbeam-channel = "0.5"
 tauri = { version = "2", features = [] }
 # Native directory/file picker; the frontend uses the plugin's generated TypeScript contract.
 tauri-plugin-dialog = "2"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 getrandom = "0.3"
 blake3 = "1"

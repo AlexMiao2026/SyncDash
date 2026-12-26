@@ -1,7 +1,7 @@
 //! FSEvents detection, checkpoint continuity, and polling fallback policy.
 
-use std::sync::{mpsc, Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use syncdash::fs::watch::WatchMessage;
 use syncdash::run::watch::{
@@ -12,7 +12,7 @@ use syncdash::store::watch::{CheckpointLoad, CheckpointStore};
 use super::super::model::{AutoScanBinding, AutoScanDetectionMode, AutoScanTriggerReason};
 use super::super::runtime::{AutoScanExecutionServices, WorkerCommand};
 use super::super::state::AutoScanShared;
-use super::configuration::{next_ticket_id, WORKER_TICK};
+use super::configuration::next_ticket_id;
 use super::observation::{
     publish_status, publish_trigger, stop_for_ticket_cursor_exhaustion, TriggerObservation,
 };
@@ -27,7 +27,7 @@ pub(super) fn run_native_macos(
     generation: u64,
     binding: &AutoScanBinding,
     roots: (&std::path::Path, &std::path::Path),
-    commands: &mpsc::Receiver<WorkerCommand>,
+    commands: &crossbeam_channel::Receiver<WorkerCommand>,
     shared: &Arc<Mutex<AutoScanShared>>,
     execution: &AutoScanExecutionServices,
 ) -> NativeExit {
@@ -89,9 +89,23 @@ pub(super) fn run_native_macos(
     let mut retry_not_before = started;
     let mut next_ticket = 1u64;
     loop {
+        let now = Instant::now();
+        let until_periodic = periodic_deadline.saturating_duration_since(now);
+        let wait = trigger
+            .work_deadline_ms()
+            .map_or(until_periodic, |deadline| {
+                let debounce =
+                    Duration::from_millis(deadline).saturating_sub(now.duration_since(started));
+                debounce
+                    .max(retry_not_before.saturating_duration_since(now))
+                    .min(until_periodic)
+            });
+        if !wait.is_zero() {
+            watcher.receiver().wait_for_activity(commands, wait);
+        }
         loop {
             match commands.try_recv() {
-                Ok(WorkerCommand::Stop) | Err(mpsc::TryRecvError::Disconnected) => {
+                Ok(WorkerCommand::Stop) | Err(crossbeam_channel::TryRecvError::Disconnected) => {
                     return NativeExit::Stopped
                 }
                 Ok(WorkerCommand::VerificationPublished { ticket_id }) => {
@@ -113,11 +127,11 @@ pub(super) fn run_native_macos(
                     periodic_deadline = Instant::now() + interval;
                     retry_not_before = periodic_deadline;
                 }
-                Err(mpsc::TryRecvError::Empty) => break,
+                Err(crossbeam_channel::TryRecvError::Empty) => break,
             }
         }
 
-        match watcher.receiver().recv_timeout(WORKER_TICK) {
+        match watcher.receiver().try_recv() {
             Ok(WatchMessage::Trigger(batch)) => {
                 let at_ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
                 if let Err(error) = trigger.observe(ChangeBatch::from(batch), at_ms) {
@@ -137,13 +151,13 @@ pub(super) fn run_native_macos(
                     next_ticket,
                 }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 return NativeExit::PollingRequired {
                     detail: "FSEvents disconnected; polling while SyncDash is open".into(),
                     next_ticket,
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
 
         if Instant::now() >= periodic_deadline {

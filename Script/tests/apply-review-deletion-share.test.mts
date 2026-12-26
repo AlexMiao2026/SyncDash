@@ -43,6 +43,28 @@ function totalsOf(operations: PlanOperation[], entries: { source: number; target
 const repeat = (count: number, build: (index: number) => PlanOperation) =>
   Array.from({ length: count }, (_, index) => build(index));
 
+test('selected counts and bytes include only scoped actions in their reviewed directions', () => {
+  const result = plan([
+    { ...operation('target', 'copy', 'copied.txt'), size: 10 },
+    { ...operation('target', 'update', 'updated.txt'), size: 20 },
+    operation('target', 'chmod', 'executable.sh'),
+    { ...operation('target', 'delete', 'restored.txt'), size: 30 },
+    { ...operation('target', 'copy', 'outside-scope.txt'), size: 200 },
+    operation('target', 'conflict', 'conflict.txt'),
+  ], { source: 4, target: 3 });
+  result.metas[1] = { src: { size: 20, mtime_ms: 100 }, dst: { size: 15, mtime_ms: 200 } };
+  const totals = summarizeApplyReview(
+    result, [0, 1, 2, 3], [true, true, false, true, false, false], [true, true, true, true, true, false],
+  );
+  assert.equal(totals.copyCount, 1);
+  assert.equal(totals.updateCount, 2);
+  assert.equal(totals.deleteCount, 1);
+  assert.equal(totals.deletionBytes, 10);
+  assert.equal(totals.transferBytes, 45);
+  assert.equal(totals.checkedOutsideScope, 1);
+  assert.equal(totals.reversedCount, 3);
+});
+
 /// `guard/ratio.rs`, reached from `guard/mod.rs`, judges each side separately against that side's
 /// own snapshot entry count. A sync plan that empties most of the source measured its deletes
 /// against the target's entries here and rendered "900% of target deleted" for a plan that deletes

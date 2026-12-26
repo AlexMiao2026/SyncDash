@@ -35,7 +35,7 @@ pub(super) fn prepare_successful_result(
     );
     // Elide only what a reader can rebuild byte-for-byte. `implied_row_meta` is the one statement of
     // that redundancy; artifact validation and every decoder read the same function.
-    let metas = evidence
+    let metas: Vec<_> = evidence
         .metas
         .into_iter()
         .zip(&outcome.plan.ops)
@@ -50,8 +50,8 @@ pub(super) fn prepare_successful_result(
     let mut plan = PlanDto {
         owner: owner.clone(),
         header: outcome.plan.header,
-        ops: outcome.plan.ops,
-        metas,
+        ops: outcome.plan.ops.into(),
+        metas: metas.into(),
         identical_count: evidence.identical_count,
         identical_bytes: evidence.identical_bytes,
         mtime_window_ms: outcome.compare_options.mtime_window_ms,

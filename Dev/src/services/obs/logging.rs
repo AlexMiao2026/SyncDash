@@ -56,6 +56,10 @@ pub struct StderrSink {
 }
 
 impl ProgressSink for StderrSink {
+    fn wants_event(&self, event: &ProgressEvent) -> bool {
+        matches!(event, ProgressEvent::Log { level, .. } if *level >= self.min_level)
+    }
+
     fn emit(&self, ev: ProgressEvent) {
         if let ProgressEvent::Log { level, message, .. } = &ev {
             if *level >= self.min_level {
@@ -80,10 +84,17 @@ impl MultiSink {
 
 impl ProgressSink for MultiSink {
     fn emit(&self, ev: ProgressEvent) {
-        for s in &self.0 {
-            if !matches!(ev, ProgressEvent::Progress { .. }) || s.wants_progress() {
-                s.emit(ev.clone());
+        // Move the payload into the last interested sink. Most per-file records have just one.
+        let mut pending: Option<&dyn ProgressSink> = None;
+        for sink in &self.0 {
+            if sink.wants_event(&ev) {
+                if let Some(previous) = pending.replace(sink.as_ref()) {
+                    previous.emit(ev.clone());
+                }
             }
+        }
+        if let Some(last) = pending {
+            last.emit(ev);
         }
     }
 
@@ -503,6 +514,51 @@ mod tests {
         m.emit(ev_log(LogLevel::Info, "x"));
         assert_eq!(sa.lock().unwrap().len(), 1);
         assert_eq!(sb.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn per_file_outcomes_reach_every_ledger_but_skip_uninterested_sinks() {
+        struct Diagnostics;
+        impl ProgressSink for Diagnostics {
+            fn wants_event(&self, event: &ProgressEvent) -> bool {
+                !matches!(event, ProgressEvent::ItemResult { .. })
+            }
+
+            fn emit(&self, event: ProgressEvent) {
+                assert!(self.wants_event(&event));
+            }
+        }
+        let (first, a) = collecting();
+        let (last, b) = collecting();
+        let sink = MultiSink::new(vec![first, Arc::new(Diagnostics), last]);
+        for index in 0..500 {
+            sink.emit(ProgressEvent::ItemResult {
+                ts_ms: index,
+                path: format!("file-{index}"),
+                action: "Update".into(),
+                side: "target".into(),
+                outcome: ItemOutcome::Ok,
+                bytes: index,
+                ms: 1,
+            });
+        }
+        sink.emit(ev_log(LogLevel::Warn, "read warning"));
+        for events in [a, b] {
+            let events = events.lock().unwrap();
+            assert_eq!(events.len(), 501);
+            for (index, event) in events.iter().take(500).enumerate() {
+                assert!(
+                    matches!(event, ProgressEvent::ItemResult { bytes, .. } if *bytes == index as u64)
+                );
+            }
+            assert!(matches!(
+                events.last(),
+                Some(ProgressEvent::Log {
+                    level: LogLevel::Warn,
+                    ..
+                })
+            ));
+        }
     }
 
     #[test]

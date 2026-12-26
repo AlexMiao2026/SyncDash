@@ -1,5 +1,7 @@
 //! Compare evidence, presentation, and export wire contracts.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use syncdash::model::plan::{Op, PlanHeader};
 use syncdash::pipeline::compare;
@@ -151,13 +153,14 @@ pub(crate) struct AutoScanCompareRequestDto {
 #[ts(export_to = "../Dev/typescript/core/types/generated/")]
 pub(crate) struct PlanDto {
     pub(crate) header: PlanHeader,
-    pub(crate) ops: Vec<Op>,
+    // The immutable result, workspace responses and exports share the same arrays.
+    pub(crate) ops: Arc<Vec<Op>>,
     /// One entry per op: the size/mtime measured on both sides at compare time (for the table columns and sorting).
     /// Copy rows already carry their sole side's size/mtime in `Op`, so their entry is null and the
     /// frontend reconstructs it. This matters at six figures: two nested JSON objects per copy row
     /// otherwise account for most of WebKit's retained allocations.
     #[serde(default)]
-    pub(crate) metas: Vec<Option<compare::evidence::RowMeta>>,
+    pub(crate) metas: Arc<Vec<Option<compare::evidence::RowMeta>>>,
     /// Count/bytes of files this comparison judged identical on both sides.
     #[serde(default)]
     #[ts(type = "number")]

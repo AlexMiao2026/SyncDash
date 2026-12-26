@@ -110,12 +110,20 @@ export function computeInScopeIndices(input: RunScopeInput): number[] {
 export function computeExecutableIndices(
   plan: PlanDto,
   reversedRows: boolean[],
-  inScopeIndices: readonly number[],
+  inScopeIndices: number[],
   includedRows: readonly boolean[],
 ): number[] {
-  return inScopeIndices.filter((index) => (
-    includedRows[index] === true && isExecutableOperation(effectiveOperation(plan, reversedRows, index))
-  ));
+  // Most new plans select every row. Share the immutable scope until a row is excluded.
+  let selected: number[] | undefined;
+  for (let position = 0; position < inScopeIndices.length; position++) {
+    const index = inScopeIndices[position];
+    if (includedRows[index] === true && isExecutableOperation(effectiveOperation(plan, reversedRows, index))) {
+      selected?.push(index);
+    } else {
+      selected ??= inScopeIndices.slice(0, position);
+    }
+  }
+  return selected ?? inScopeIndices;
 }
 
 export interface RunScopeFolderNode {
@@ -134,6 +142,8 @@ export interface RunScopeFolderNode {
 export interface RunScopeFolderRow {
   node: RunScopeFolderNode;
   depth: number;
+  position: number;
+  siblingCount: number;
 }
 
 export interface RunScopeModel {
@@ -241,14 +251,17 @@ export function flattenExpandedFolders(
   const rows: RunScopeFolderRow[] = [];
   const pending: RunScopeFolderRow[] = [];
   for (let index = folders.length - 1; index >= 0; index--) {
-    pending.push({ node: folders[index], depth: 0 });
+    pending.push({ node: folders[index], depth: 0, position: index + 1, siblingCount: folders.length });
   }
   while (pending.length > 0) {
     const row = pending.pop()!;
     rows.push(row);
     if (!expandedFolders.has(row.node.path)) continue;
     for (let index = row.node.children.length - 1; index >= 0; index--) {
-      pending.push({ node: row.node.children[index], depth: row.depth + 1 });
+      pending.push({
+        node: row.node.children[index], depth: row.depth + 1,
+        position: index + 1, siblingCount: row.node.children.length,
+      });
     }
   }
   return rows;

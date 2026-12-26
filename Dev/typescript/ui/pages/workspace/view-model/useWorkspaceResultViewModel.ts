@@ -3,7 +3,6 @@ import type { Dispatch } from 'react';
 import { deriveApplyAvailability } from '#core/application/apply/applyAvailability.ts';
 import { deriveWorkspaceExecutionAccess } from '#core/application/compare-workspace/compareWorkspaceExecution.ts';
 import {
-  activeWorkspace,
   compareScopeForJob,
   scopeWorkspace,
 } from '#core/application/compare-workspace/compareWorkspaceModel.ts';
@@ -17,14 +16,13 @@ import type {
 import type { CompareWorkspaceAction } from '#core/application/compare-workspace/compareWorkspaceRepository.ts';
 import { applyReviewKey, compareReviewKey } from '#core/application/operations/operationReview.ts';
 import { buildLayout, flattenLayout, layoutFolderPaths } from '#core/domain/compare/grouping.ts';
-import { buildReviewedRowDecisions } from '#core/domain/compare/plan.ts';
 import {
   computeExecutableIndices,
   computeInScopeIndices,
   EMPTY_ADVANCED_SCOPE_FILTER,
 } from '#core/domain/compare/runScope.ts';
 import type { JobDto } from '#core/types/generated/JobDto.ts';
-import { summarizeSelectedRun } from '#ui/features/compare-results/model/selectedRunStats.ts';
+import { summarizeApplyReview } from '#ui/features/apply-review/model/applyReviewTotals.ts';
 import { useCompareWorkspaceController } from '#ui/features/compare-workspace/hooks/useCompareWorkspaceController.ts';
 import { useOwnedResultViewport } from '#ui/features/compare-workspace/hooks/useOwnedResultViewport.ts';
 import {
@@ -56,7 +54,7 @@ export function useWorkspaceResultViewModel({
   const selectedScopeWorkspace = selectedJob
     ? scopeWorkspace(repository, compareScopeForJob(selectedJob, selectedTargetIndex))
     : null;
-  const selectedCompareWorkspace = activeWorkspace(repository, selectedJob, selectedTargetIndex);
+  const selectedCompareWorkspace = selectedScopeWorkspace?.active ?? null;
   const selectedCompareWorkspaceKeyRef = useRef<CompareResultKey | null>(selectedCompareWorkspace?.key ?? null);
   selectedCompareWorkspaceKeyRef.current = selectedCompareWorkspace?.key ?? null;
 
@@ -103,13 +101,10 @@ export function useWorkspaceResultViewModel({
 
   const searchPending = differenceWorkspace !== null && searchDraft.trim() !== searchQuery;
   const maskStatus = differenceWorkspace?.maskResolution.status ?? 'not_required';
-  const excludedByMask = useMemo(() => {
-    if (!plan || appliedAdvancedFilter.masks.length === 0) return [];
-    if (differenceWorkspace?.maskResolution.status === 'ready') {
-      return differenceWorkspace.maskResolution.excludedByRow;
-    }
-    return plan.ops.map(() => true);
-  }, [appliedAdvancedFilter.masks.length, differenceWorkspace?.maskResolution, plan]);
+  const excludedByMask = appliedAdvancedFilter.masks.length === 0 ? EMPTY_FLAGS
+    : differenceWorkspace?.maskResolution.status === 'ready'
+      ? differenceWorkspace.maskResolution.excludedByRow
+      : null;
   const scopeCalculationPending = searchPending || maskStatus === 'unresolved' || maskStatus === 'pending';
   const scopeCalculationFailed = maskStatus === 'failed';
 
@@ -118,7 +113,7 @@ export function useWorkspaceResultViewModel({
   const identicalTabId = `${resultPanelId}-identical-tab`;
 
   const inScopeIndices = useMemo(() => (
-    plan ? computeInScopeIndices({
+    plan && excludedByMask ? computeInScopeIndices({
       plan,
       reversedRows,
       selectedResultTypes,
@@ -131,22 +126,25 @@ export function useWorkspaceResultViewModel({
   const executableIndices = useMemo(() => (
     plan ? computeExecutableIndices(plan, reversedRows, inScopeIndices, includedRows) : []
   ), [plan, reversedRows, inScopeIndices, includedRows]);
-  const reviewedRowDecisions = useMemo(
-    () => (plan ? buildReviewedRowDecisions(executableIndices, reversedRows) : []),
-    [plan, executableIndices, reversedRows],
+  const reviewSelection = useMemo(
+    () => ({ indices: executableIndices, reversedRows }),
+    [executableIndices, reversedRows],
   );
+  // Scrolling updates the workspace object, but cannot change the execution epoch or selection.
+  const verificationEpoch = workspaceExecutionAccess?.status === 'executable'
+    ? workspaceExecutionAccess.verificationEpoch : null;
   const reviewKey = useMemo(() => (
-    plan && selectedJob && workspaceExecutionAccess?.status === 'executable'
+    plan && selectedJob && verificationEpoch !== null
       ? applyReviewKey(
         plan.owner.identity,
         selectedJob.job_id,
         selectedJob.config_revision,
         selectedTargetIndex,
-        workspaceExecutionAccess.verificationEpoch,
-        reviewedRowDecisions,
+        verificationEpoch,
+        reviewSelection,
       )
       : null
-  ), [plan, selectedJob, selectedTargetIndex, workspaceExecutionAccess, reviewedRowDecisions]);
+  ), [plan, selectedJob, selectedTargetIndex, verificationEpoch, reviewSelection]);
   const currentReviewKeyRef = useRef<string | null>(reviewKey);
   currentReviewKeyRef.current = reviewKey;
   const currentCompareReviewKey = useMemo(() => (
@@ -167,8 +165,8 @@ export function useWorkspaceResultViewModel({
     [folderPathsInLayout, collapsedFolderPaths],
   );
   const stats = useMemo(
-    () => (plan ? summarizeSelectedRun(plan, executableIndices, reversedRows) : null),
-    [plan, executableIndices, reversedRows],
+    () => (plan ? summarizeApplyReview(plan, executableIndices, reversedRows, includedRows) : null),
+    [plan, executableIndices, reversedRows, includedRows],
   );
   const applyAvailability = useMemo(() => deriveApplyAvailability({
     workspace: selectedCompareWorkspace,
@@ -216,7 +214,7 @@ export function useWorkspaceResultViewModel({
     identicalTabId,
     inScopeIndices,
     executableIndices,
-    reviewedRowDecisions,
+    reviewSelection,
     reviewKey,
     currentReviewKeyRef,
     currentCompareReviewKey,

@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Barrier, Mutex};
+use std::sync::{Arc, Barrier, Mutex};
 
 use crate::contracts::compare::{CompareOwner, CompareScopeExecutionStatusDto};
 use crate::features::autoscan::authority::AutoScanComparePermit;
@@ -109,11 +109,14 @@ fn controller() -> AutoScanController {
 fn controller_waiting_for(
     ticket_id: u64,
     auto_apply: bool,
-) -> (AutoScanController, mpsc::Receiver<WorkerCommand>) {
+) -> (
+    AutoScanController,
+    crossbeam_channel::Receiver<WorkerCommand>,
+) {
     let controller = controller();
     let mut binding = binding();
     binding.auto_apply = auto_apply;
-    let (commands, receiver) = mpsc::channel();
+    let (commands, receiver) = crossbeam_channel::unbounded();
     let mut status = AutoScanStatusCore::starting(4, &binding);
     status.latest_ticket_id = ticket_id;
     let pending_trigger = trigger(&binding, 4, ticket_id);
@@ -183,8 +186,8 @@ fn successful_result(owner: CompareOwner) -> SuccessfulCompareResult {
             source_unread_entries: 0,
             target_unread_entries: 0,
         },
-        ops: Vec::new(),
-        metas: Vec::new(),
+        ops: Vec::new().into(),
+        metas: Vec::new().into(),
         identical_count: 0,
         identical_bytes: 0,
         mtime_window_ms: syncdash::pipeline::compare::MTIME_SLACK_MS,

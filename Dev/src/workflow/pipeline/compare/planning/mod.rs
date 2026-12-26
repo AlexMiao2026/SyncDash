@@ -34,6 +34,9 @@ fn unread_paths(snapshot: &TableArtifact) -> Vec<String> {
 /// too, and that is exactly the count worth showing — those are the entries that would otherwise
 /// have been planned away.
 fn suppressed_entries(snapshot: &TableArtifact, unread: &UnreadScope) -> u64 {
+    if unread.is_empty() {
+        return 0;
+    }
     snapshot
         .entries
         .iter()
@@ -52,10 +55,8 @@ pub fn compare(
     let ci = copts.case_insensitive;
     let win = copts.mtime_window_ms;
     let unread = UnreadScope::of(source, target, ci);
-    let (s_files, s_dups) = map_of(source, ObservedEntryKind::File, ci, &unread);
-    let (t_files, t_dups) = map_of(target, ObservedEntryKind::File, ci, &unread);
-    let (s_dirs, _) = map_of(source, ObservedEntryKind::Directory, ci, &unread);
-    let (t_dirs, _) = map_of(target, ObservedEntryKind::Directory, ci, &unread);
+    let (s_files, s_dups) = map_of(source, ObservedEntryKind::File, &unread);
+    let (t_files, t_dups) = map_of(target, ObservedEntryKind::File, &unread);
     let mut ops: Vec<Op> = Vec::new();
 
     for d in s_dups {
@@ -91,11 +92,10 @@ pub fn compare(
         "mirror" | "enrich" => {
             let mut adds: Vec<&ObservedEntry> = Vec::new();
             let mut dels: Vec<&ObservedEntry> = Vec::new();
-            for (p, se) in &s_files {
-                let se = *se;
-                match t_files.get(p) {
+            for (se, target_entry) in s_files.paired(&t_files) {
+                match target_entry {
                     None => adds.push(se),
-                    Some(&te) => {
+                    Some(te) => {
                         // One side's content could not be read, so there is no evidence to judge on.
                         // Not an Update: that would re-copy this file on every run for as long as
                         // the read keeps failing, and would silently overwrite the other side on the
@@ -117,7 +117,8 @@ pub fn compare(
                             });
                         } else if !files_equal(se, te, win)
                             && (mode == "mirror"
-                                || observed_file(se).mtime_ms > observed_file(te).mtime_ms + win)
+                                || observed_file(se).mtime_ms
+                                    > observed_file(te).mtime_ms.saturating_add(win))
                         {
                             let reason = if mode == "mirror" {
                                 "differs-master-wins"
@@ -142,9 +143,9 @@ pub fn compare(
                 }
             }
             if mode == "mirror" {
-                for (p, te) in &t_files {
-                    if !s_files.contains_key(p) {
-                        dels.push(*te);
+                for (te, source_entry) in t_files.paired(&s_files) {
+                    if source_entry.is_none() {
+                        dels.push(te);
                     }
                 }
                 let (moves, rest_adds, rest_dels) = detect_moves(adds, dels);
@@ -185,11 +186,13 @@ pub fn compare(
                         reason: "gone-from-source".into(),
                     });
                 }
-                for (p, te) in &t_dirs {
+                let (s_dirs, _) = map_of(source, ObservedEntryKind::Directory, &unread);
+                let (t_dirs, _) = map_of(target, ObservedEntryKind::Directory, &unread);
+                for (te, source_entry) in t_dirs.paired(&s_dirs) {
                     // An ancestor of an unread subtree stays: removing it would remove the subtree
                     // too, which is the loss the suppression exists to prevent arriving one level
                     // up. The directory outliving its contents is the safe half of that trade.
-                    if !s_dirs.contains_key(p) && !unread.encloses_unread(&observed_path(te)) {
+                    if source_entry.is_none() && !unread.encloses_unread(te.path().as_str()) {
                         ops.push(Op {
                             side: Side::Target,
                             action: Action::DeleteDir,
@@ -211,19 +214,20 @@ pub fn compare(
             }
         }
         "sync" => {
-            let (arch_files, _) = archive
-                .map(|a| map_of(a, ObservedEntryKind::File, ci, &unread))
-                .unwrap_or_default();
+            let arch_files = archive.map(|a| map_of(a, ObservedEntryKind::File, &unread).0);
+            let archive_entry = |entry: &ObservedEntry| {
+                let key = crate::foundation::text::norm_key(entry.path().as_str(), ci);
+                arch_files.as_ref()?.get(&key)
+            };
             let has_archive = archive.is_some();
             let mut s_adds: Vec<&ObservedEntry> = Vec::new();
             let mut t_adds: Vec<&ObservedEntry> = Vec::new();
             let mut del_on_target: Vec<&ObservedEntry> = Vec::new();
             let mut del_on_source: Vec<&ObservedEntry> = Vec::new();
 
-            for (p, se) in &s_files {
-                let se = *se;
-                match t_files.get(p) {
-                    Some(&te) => {
+            for (se, target_entry) in s_files.paired(&t_files) {
+                match target_entry {
+                    Some(te) => {
                         if evidence_missing(se, te) {
                             // Same reasoning as the mirror lane: with one side unreadable, neither
                             // the archive generations nor the mtime tiebreak below are standing on
@@ -252,7 +256,7 @@ pub fn compare(
                             // syncthing achieves the same thing with PreviousBlocksHash
                             // (`lib/protocol/bep_fileinfo.go:200-207`).
                             // generation_of returns 0 = matches the archive's current generation, 1..n = the n-th historic generation.
-                            let r = arch_files.get(p).copied();
+                            let r = archive_entry(se);
                             let sg = r.and_then(|r| generation_of(se, r, win));
                             let tg = r.and_then(|r| generation_of(te, r, win));
                             let push_to_source = |ops: &mut Vec<Op>, why: &str| {
@@ -353,7 +357,7 @@ pub fn compare(
                     }
                     None => {
                         if has_archive {
-                            if let Some(&r) = arch_files.get(p) {
+                            if let Some(r) = archive_entry(se) {
                                 if files_equal(se, r, win) {
                                     del_on_source.push(se);
                                 } else {
@@ -377,13 +381,12 @@ pub fn compare(
                     }
                 }
             }
-            for (p, te) in &t_files {
-                let te = *te;
-                if s_files.contains_key(p) {
+            for (te, source_entry) in t_files.paired(&s_files) {
+                if source_entry.is_some() {
                     continue;
                 }
                 if has_archive {
-                    if let Some(&r) = arch_files.get(p) {
+                    if let Some(r) = archive_entry(te) {
                         if files_equal(te, r, win) {
                             del_on_target.push(te);
                         } else {
@@ -556,7 +559,7 @@ pub fn compare(
         other => panic!("unknown mode: {other}"),
     }
 
-    symlinks::plan(source, target, mode, ci, &mut ops);
+    symlinks::plan(source, target, mode, &unread, &mut ops);
 
     permissions::apply(source, target, mode, copts, &s_files, &t_files, &mut ops);
 
@@ -564,6 +567,7 @@ pub fn compare(
 
     conflict_policy::resolve(source, target, copts, &s_files, &t_files, &mut ops);
 
+    drop((s_files, t_files));
     names::validate_backend_legality(source, target, &mut ops);
 
     ops.sort_by(|a, b| {

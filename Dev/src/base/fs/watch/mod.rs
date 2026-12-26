@@ -4,8 +4,9 @@
 //! snapshot.  The public cursor and invalidation vocabulary is platform-neutral, while `macos`
 //! owns the FSEvents lifecycle and `reducer` owns the pure reduction of its raw records.
 
+use crossbeam_channel::{Receiver, Select, Sender};
 use std::collections::BTreeMap;
-use std::sync::mpsc::{Receiver, RecvError, RecvTimeoutError, SendError, Sender, TryRecvError};
+use std::sync::mpsc::{RecvError, RecvTimeoutError, SendError, TryRecvError};
 use std::time::Duration;
 
 #[cfg(target_os = "macos")]
@@ -126,16 +127,33 @@ pub struct WatchReceiver {
 }
 
 impl WatchReceiver {
+    /// Wait without consuming either input so the worker can prioritize stop and completion.
+    /// Readiness is a hint. The caller rechecks both queues even on timeout or a spurious wake.
+    pub fn wait_for_activity<T>(&self, commands: &Receiver<T>, timeout: Duration) {
+        let mut wait = Select::new();
+        wait.recv(commands);
+        wait.recv(&self.receiver);
+        let _ = wait.ready_timeout(timeout);
+    }
+
     pub fn recv(&self) -> Result<WatchMessage, RecvError> {
-        self.receiver.recv()
+        self.receiver.recv().map_err(|_| RecvError)
     }
 
     pub fn recv_timeout(&self, timeout: Duration) -> Result<WatchMessage, RecvTimeoutError> {
-        self.receiver.recv_timeout(timeout)
+        self.receiver
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                crossbeam_channel::RecvTimeoutError::Timeout => RecvTimeoutError::Timeout,
+                crossbeam_channel::RecvTimeoutError::Disconnected => RecvTimeoutError::Disconnected,
+            })
     }
 
     pub fn try_recv(&self) -> Result<WatchMessage, TryRecvError> {
-        self.receiver.try_recv()
+        self.receiver.try_recv().map_err(|error| match error {
+            crossbeam_channel::TryRecvError::Empty => TryRecvError::Empty,
+            crossbeam_channel::TryRecvError::Disconnected => TryRecvError::Disconnected,
+        })
     }
 }
 
@@ -147,7 +165,9 @@ pub struct ScriptedWatch {
 
 impl ScriptedWatch {
     pub fn send(&self, message: WatchMessage) -> Result<(), SendError<WatchMessage>> {
-        self.sender.send(message)
+        self.sender
+            .send(message)
+            .map_err(|error| SendError(error.0))
     }
 }
 
@@ -157,13 +177,35 @@ pub fn scripted_channel() -> (ScriptedWatch, WatchReceiver) {
 }
 
 pub(super) fn watch_channel() -> (Sender<WatchMessage>, WatchReceiver) {
-    let (sender, receiver) = std::sync::mpsc::channel();
+    let (sender, receiver) = crossbeam_channel::unbounded();
     (sender, WatchReceiver { receiver })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_preserves_both_inputs_for_the_worker() {
+        let (script, watch) = scripted_channel();
+        let (send, commands) = crossbeam_channel::unbounded();
+        send.send(1).unwrap();
+        watch.wait_for_activity(&commands, Duration::from_secs(1));
+        assert_eq!(commands.try_recv(), Ok(1));
+        let message = WatchMessage::BackendError {
+            stream: None,
+            message: "offline".into(),
+        };
+        script.send(message.clone()).unwrap();
+        watch.wait_for_activity(&commands, Duration::from_secs(1));
+        assert_eq!(watch.try_recv(), Ok(message));
+        drop(send);
+        watch.wait_for_activity(&commands, Duration::from_secs(1));
+        assert_eq!(
+            commands.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Disconnected)
+        );
+    }
 
     #[test]
     fn scripted_channel_has_the_same_blocking_contract_as_the_native_backend() {

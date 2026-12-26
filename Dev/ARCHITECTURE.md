@@ -13,6 +13,7 @@ Dev/
 design/                     Interactive HTML pages and sample data for design review
 Script/tests/               Frontend behavior tests by module
 Script/visual/              Isolated browser checks of the built webviews
+Script/performance/         Workload drivers and local process measurements
 Script/audits/              Repository dependency and delivery checks
 tests/                      Cargo integration tests across the Rust library boundary
 dist/                       Generated webviews embedded by Tauri
@@ -38,16 +39,19 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
 - **Evidence.** `features/compare/evidence` retains both snapshots, the plan and Compare options.
   Its disk index maps each random 128-bit `result_id` to immutable evidence and tracks the latest
   result per `(job_id, config_revision, target_index)`. File sizes use bytes. Use the result's
-  `mtime_window_ms` for equality cues. The backend's four-entry hot cache can evict a loaded
-  version without deleting its artifact.
+  `mtime_window_ms` for equality cues. The four-entry hot cache keeps immutable plan arrays
+  shared with review and export, plus Identical rows projected during validation. Full snapshots
+  and options remain in the checksummed artifact. Eviction leaves that artifact intact.
 - **Review.** `core/application/compare-workspace` preserves filters, decisions and presentation
   for all reviewed scopes in the current process, without a silent limit. Only Run Scope controls
   membership, in engine plan order. The backend authenticates the exact result and reviewed rows.
   Restart expires execution until a fresh Compare. Navigation, closing a workspace and dismissing
   a candidate keep evidence. Only explicit forget removes it. Startup moves invalid artifacts
   unchanged to `set-aside`, reports them in `app.jsonl` and excludes them from restore and Apply.
-- **Activity.** Rust owns AutoScan and the active run. The event sink throttles progress by phase,
-  coalesces replay snapshots and sends events to the owning window. Hidden graphs stop drawing
+- **Activity.** Rust owns AutoScan and the active run. Commands, filesystem notifications and
+  verification deadlines wake the worker. Stop and ticket completion take priority. The event
+  sink throttles progress by phase, coalesces replay snapshots and sends status and diagnostics
+  to the owning window. Per-item outcomes go directly to the ledger. Hidden graphs stop drawing
   while event processing continues. Redraw the current snapshot on return and release listeners
   and timers on unmount. Throughput uses bytes or items per second of active time. Consult the
   run's `items.jsonl` for actual operation outcomes.

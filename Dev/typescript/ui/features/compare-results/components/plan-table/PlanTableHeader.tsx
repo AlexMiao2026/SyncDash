@@ -9,10 +9,10 @@ export function PlanTableHeader(props: {
   columnLayout: ColumnLayout;
   activeSort: Sort | null;
   reviewEditable: boolean;
-  executableInScope: number[];
+  hasExecutableRows: boolean;
   allExecutableRowsSelectedForSync: boolean;
   someExecutableRowsSelectedForSync: boolean;
-  onSetRowsIncluded: (indices: number[], value: boolean) => void;
+  onSetAllIncluded: (value: boolean) => void;
   onSort: (key: SortKey) => void;
 }) {
   const {
@@ -21,10 +21,10 @@ export function PlanTableHeader(props: {
     columnLayout,
     activeSort,
     reviewEditable,
-    executableInScope,
+    hasExecutableRows,
     allExecutableRowsSelectedForSync,
     someExecutableRowsSelectedForSync,
-    onSetRowsIncluded,
+    onSetAllIncluded,
     onSort,
   } = props;
   return (
@@ -60,14 +60,14 @@ export function PlanTableHeader(props: {
                     <IndeterminateCheckbox
                       checked={allExecutableRowsSelectedForSync}
                       indeterminate={someExecutableRowsSelectedForSync && !allExecutableRowsSelectedForSync}
-                      disabled={!reviewEditable || executableInScope.length === 0}
+                      disabled={!reviewEditable || !hasExecutableRows}
                       ariaLabel={allExecutableRowsSelectedForSync
                         ? 'Remove all in-scope executable actions from the Synchronize selection'
                         : 'Select all in-scope executable actions for Synchronize'}
                       title={allExecutableRowsSelectedForSync
                         ? 'Remove all in-scope actions from the Synchronize selection'
                         : 'Select all in-scope executable actions for Synchronize'}
-                      onChange={(value) => onSetRowsIncluded(executableInScope, value)}
+                      onChange={onSetAllIncluded}
                     />
                   </span>
                 ) : (

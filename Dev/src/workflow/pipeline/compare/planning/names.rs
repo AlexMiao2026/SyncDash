@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::foundation::names::windows_name_fault;
-use crate::foundation::text::fold;
+use crate::foundation::text::{append_norm_key, fold};
 use crate::fs::vfs::NameRules;
 use crate::model::plan::{Action, Op, Side};
 use crate::model::table::TableArtifact;
@@ -27,81 +27,72 @@ pub(super) fn reject_case_collisions(
     if case_insensitive {
         return;
     }
-    let mut folded: HashMap<(bool, String), Vec<&str>> = HashMap::new();
-    for (is_target, snapshot) in [(false, source), (true, target)] {
-        for entry in &snapshot.entries {
-            let path = entry.path().as_str();
-            folded
-                .entry((is_target, fold(path)))
-                .or_default()
-                .push(path);
-        }
+    #[derive(Default)]
+    struct Destination<'a> {
+        writes: Vec<usize>,
+        existing: Vec<&'a str>,
     }
 
-    // Two planned writes can fold onto each other with neither destination present in any
-    // snapshot, and that case is invisible to the entry map above: on a case-insensitive
-    // destination the later write lands on the earlier one and the run reports N successes for one
-    // surviving file. Grouping the planned destinations against each other is the only place that
-    // can see it — apply-side validation keys on the exact byte path, so the twins look distinct
-    // there, and by then the plan is already authorized.
-    //
-    // Every member of a folding group is refused, not all-but-one. Allowing one through would make
-    // the engine pick a winner out of plan order, which is arbitrary and destroys the losers'
-    // bytes without ever saying so; refusing the whole group loses nothing and names the choice
-    // the user has to make.
-    let mut groups: HashMap<(bool, String), Vec<usize>> = HashMap::new();
-    for (index, operation) in operations.iter().enumerate() {
-        if creates_a_destination_name(operation) {
-            groups
-                .entry((operation.side == Side::Target, fold(&operation.path)))
-                .or_default()
-                .push(index);
-        }
-    }
-    let mut collisions: Vec<Option<String>> = vec![None; operations.len()];
-    for indexes in groups.into_values() {
-        if indexes.len() < 2 {
-            continue;
-        }
-        for &index in &indexes {
-            let others = indexes
-                .iter()
-                .filter(|&&other| other != index)
-                .map(|&other| format!("'{}'", operations[other].path))
-                .collect::<Vec<_>>()
-                .join(", ");
-            collisions[index] = Some(format!(
-                "case-collision: writing '{}' and {others} would leave a single file on a \
-                 case-insensitive filesystem, so every one of them is refused rather than \
-                 picking a winner (set case_sensitive = false, or rename one side)",
-                operations[index].path
-            ));
-        }
-    }
-
-    for (index, operation) in operations.iter_mut().enumerate() {
-        if !creates_a_destination_name(operation) {
-            continue;
-        }
-        let is_target = operation.side == Side::Target;
-        if let Some(existing) = folded.get(&(is_target, fold(&operation.path))) {
-            let from = operation.from.as_deref();
-            if let Some(other) = existing
-                .iter()
-                .find(|path| **path != operation.path && Some(**path) != from)
-            {
-                operation.action = Action::Conflict;
-                operation.reason = format!(
-                    "case-collision: writing '{}' would overwrite existing '{other}' on a \
-                     case-insensitive filesystem (set case_sensitive = false, or rename one side)",
-                    operation.path
-                );
-                continue;
+    // Only a planned destination can collide. Keep existing spellings in snapshot order for
+    // those keys alone, including names a scan could not inspect below an unread directory.
+    for (side, snapshot) in [(Side::Source, source), (Side::Target, target)] {
+        let mut groups: HashMap<String, Destination<'_>> = HashMap::new();
+        for (index, operation) in operations.iter().enumerate() {
+            if operation.side == side && creates_a_destination_name(operation) {
+                groups
+                    .entry(fold(&operation.path))
+                    .or_default()
+                    .writes
+                    .push(index);
             }
         }
-        if let Some(reason) = collisions[index].take() {
-            operation.action = Action::Conflict;
-            operation.reason = reason;
+        if groups.is_empty() {
+            continue;
+        }
+        let mut key = String::new();
+        for entry in &snapshot.entries {
+            let path = entry.path().as_str();
+            key.clear();
+            append_norm_key(&mut key, path, true);
+            if let Some(group) = groups.get_mut(&key) {
+                group.existing.push(path);
+            }
+        }
+        // Every colliding write is refused. An existing spelling takes precedence in the
+        // diagnostic. A rename may use its own old spelling but cannot claim a third one.
+        for group in groups.into_values() {
+            for &index in &group.writes {
+                let op = &operations[index];
+                let reason = if let Some(other) = group
+                    .existing
+                    .iter()
+                    .find(|path| **path != op.path && Some(**path) != op.from.as_deref())
+                {
+                    format!(
+                        "case-collision: writing '{}' would overwrite existing '{other}' on a \
+                         case-insensitive filesystem (set case_sensitive = false, or rename one side)",
+                        op.path
+                    )
+                } else if group.writes.len() > 1 {
+                    let others = group
+                        .writes
+                        .iter()
+                        .filter(|&&other| other != index)
+                        .map(|&other| format!("'{}'", operations[other].path))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!(
+                        "case-collision: writing '{}' and {others} would leave a single file on a \
+                         case-insensitive filesystem, so every one of them is refused rather than \
+                         picking a winner (set case_sensitive = false, or rename one side)",
+                        op.path
+                    )
+                } else {
+                    continue;
+                };
+                operations[index].action = Action::Conflict;
+                operations[index].reason = reason;
+            }
         }
     }
 }
@@ -111,11 +102,16 @@ pub(super) fn validate_backend_legality(
     target: &TableArtifact,
     operations: &mut Vec<Op>,
 ) {
+    let source_rules = name_rules_of(&source.header);
+    let target_rules = name_rules_of(&target.header);
+    if source_rules == NameRules::Posix && target_rules == NameRules::Posix {
+        return;
+    }
     let mut unknown_rule_notes: Vec<(Side, String, String)> = Vec::new();
     for operation in operations.iter_mut() {
         let (executing_rules, reading_rules) = match operation.side {
-            Side::Target => (name_rules_of(&target.header), name_rules_of(&source.header)),
-            Side::Source => (name_rules_of(&source.header), name_rules_of(&target.header)),
+            Side::Target => (target_rules, source_rules),
+            Side::Source => (source_rules, target_rules),
         };
         let roles = NameRoles::of(&operation.action);
         let candidates = [Some(operation.path.as_str()), operation.from.as_deref()];

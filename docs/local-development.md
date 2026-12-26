@@ -86,6 +86,9 @@ are ignored by default and require separate authorization.
 
 ### Performance checks
 
+Use the [performance workloads](performance.md) for the Compare engine, desktop repository,
+retained results and large workspaces. The large Rust cases are ignored in ordinary test runs.
+
 For resource changes, trace the affected code path first. Measure a baseline and repeat on a
 stable host with the same build profile, fixture size, run phase and observation interval.
 Run measurements alone. Compare foreground, hidden and restored windows where relevant. Record

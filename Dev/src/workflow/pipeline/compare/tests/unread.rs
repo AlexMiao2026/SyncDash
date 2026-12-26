@@ -177,3 +177,33 @@ fn the_plan_header_names_the_unread_subtrees_and_counts_what_they_hid() {
     assert_eq!(plan.header.source_unread_entries, 1);
     assert_eq!(plan.header.target_unread_entries, 2);
 }
+
+#[test]
+fn unread_ancestors_are_protected_even_when_punctuation_sorts_before_the_slash() {
+    let source = snap_unread("macos", vec![], &["Docs-old", "Docs/Locked", "Elsewhere"]);
+    let target = snap(
+        "macos",
+        vec![
+            directory("docs"),
+            directory("docs-neighbor"),
+            file("DOCS/locked/keep", "A"),
+            file("docs/Locked-neighbor", "B"),
+        ],
+    );
+    let plan = compare(
+        &source,
+        &target,
+        "mirror",
+        None,
+        false,
+        &CompareOptions::default(),
+    );
+    assert_eq!(
+        actions(&plan),
+        [
+            ("delete", "docs/Locked-neighbor"),
+            ("deletedir", "docs-neighbor")
+        ]
+    );
+    assert_eq!(plan.header.target_unread_entries, 1);
+}

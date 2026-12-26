@@ -25,6 +25,24 @@ interface VirtualGeometry {
   logicalBodyTop: number;
 }
 
+export function rowIndexAtOffset(
+  rowOffsets: Float64Array,
+  rowCount: number,
+  logicalOffset: number,
+): number {
+  let lowerBound = 0;
+  let upperBound = rowCount - 1;
+  while (lowerBound < upperBound) {
+    const midpoint = (lowerBound + upperBound + 1) >> 1;
+    if (rowOffsets[midpoint] <= logicalOffset) {
+      lowerBound = midpoint;
+    } else {
+      upperBound = midpoint - 1;
+    }
+  }
+  return lowerBound;
+}
+
 export function projectVirtualGeometry(input: VirtualGeometryInput): VirtualGeometry {
   const logicalBodyHeight = Math.max(0, input.logicalBodyHeight);
   const headHeight = Math.max(0, input.headHeight);

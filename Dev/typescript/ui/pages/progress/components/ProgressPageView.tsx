@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { memo, useLayoutEffect, useRef, type RefObject } from 'react';
 import { Check, Pause, Play, RefreshCw, Square, TriangleAlert } from 'lucide-react';
 import { formatCount, humanDuration, humanSize } from '#core/shared/format.ts';
 import {
@@ -18,6 +18,33 @@ import type {
   StopState,
 } from '../model/progressPresentation.ts';
 import { Graph } from './Graph.tsx';
+
+// Issues are append-only within a run. Keep the length in the memo key so a clock tick
+// can reuse the list, while a new issue still reaches an already expanded panel.
+const ProgressIssues = memo(function ProgressIssues({ open, issues, count }: {
+  open: boolean;
+  issues: RunState['errors'];
+  count: number;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const top = useRef(0);
+  useLayoutEffect(() => {
+    if (open && list.current) list.current.scrollTop = top.current;
+  }, [open]);
+  return (
+    <div id="progress-errors" ref={list} className="errlist" hidden={!open}
+      onScroll={event => { if (open) top.current = event.currentTarget.scrollTop; }}>
+      {open && count > 0 && issues.map((entry, index) => (
+        <div key={index} className={'erow' + (entry.warning ? ' warn' : '')}>
+          <span className="epath mono">{entry.path}</span>{' '}
+          <span className="emsg">
+            {entry.side ? `[${entry.action}/${entry.side}] ` : `[${entry.action}] `}{entry.message}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+});
 
 interface ProgressPageViewProps {
   runState: RunState;
@@ -203,16 +230,8 @@ export function ProgressPageView(props: ProgressPageViewProps) {
           </span>
           <span className="dim errtip">{errorDetailsOpen ? 'Collapse details' : 'Expand details'}</span>
         </button>
-        <div id="progress-errors" className="errlist" hidden={!errorDetailsOpen}>
-          {runState.errors.map((entry, index) => (
-            <div key={index} className={'erow' + (entry.warning ? ' warn' : '')}>
-              <span className="epath mono">{entry.path}</span>{' '}
-              <span className="emsg">
-                {entry.side ? `[${entry.action}/${entry.side}] ` : `[${entry.action}] `}{entry.message}
-              </span>
-            </div>
-          ))}
-        </div>
+        <ProgressIssues key={runState.runId} open={errorDetailsOpen}
+          issues={runState.errors} count={runState.errors.length} />
       </div>
 
       {powerActionCountdown && (

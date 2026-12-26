@@ -285,22 +285,14 @@ pub(super) fn escalate_sampled_disagreements(
                 .map(|file| (file.path.as_str(), (index, file)))
         })
         .collect();
-    let suspects: Vec<(usize, usize, ObservedFile, ObservedFile)> = s
+    let suspects: Vec<(usize, usize, &ObservedFile, &ObservedFile)> = s
         .entries
         .iter()
         .enumerate()
         .filter_map(|(source_index, entry)| {
             let source_entry = entry.as_file()?;
-            target_by_path
-                .get(source_entry.path.as_str())
-                .map(|(target_index, target_entry)| {
-                    (
-                        source_index,
-                        *target_index,
-                        source_entry.clone(),
-                        (*target_entry).clone(),
-                    )
-                })
+            let &(target_index, target_entry) = target_by_path.get(source_entry.path.as_str())?;
+            Some((source_index, target_index, source_entry, target_entry))
         })
         .filter(|(_, _, source_entry, target_entry)| {
             matches!(
@@ -309,10 +301,11 @@ pub(super) fn escalate_sampled_disagreements(
                     FileIdentityObservation::SampledBlake3 { digest: left },
                     FileIdentityObservation::SampledBlake3 { digest: right }
                 ) if left == right
-                    && (source_entry.mtime_ms - target_entry.mtime_ms).abs() > slack_ms
+                    && compare::mtime_outside_window(source_entry.mtime_ms, target_entry.mtime_ms, slack_ms)
             )
         })
         .collect();
+    drop(target_by_path);
     if suspects.is_empty() {
         return Ok(plan);
     }
@@ -379,7 +372,7 @@ pub(super) fn escalate_sampled_disagreements(
                         }),
                         // enrich: update only when source is strictly newer
                         _ => {
-                            if se.mtime_ms > te.mtime_ms + slack_ms {
+                            if se.mtime_ms > te.mtime_ms.saturating_add(slack_ms) {
                                 Some(Op {
                                     side: Side::Target,
                                     action: Action::Update,
@@ -407,20 +400,20 @@ pub(super) fn escalate_sampled_disagreements(
     // The returned snapshots are the retained comparison evidence. Once escalation has measured a
     // stronger full hash, keep it there so every later evidence view reaches the same verdict as
     // the plan instead of re-reading the obsolete sampled digest.
-    for (source_index, target_index, source_hash, target_hash, _) in &escalated {
-        s.entries[*source_index].as_file_mut().unwrap().identity =
+    let mut extra = Vec::new();
+    for (source_index, target_index, source_hash, target_hash, operation) in escalated {
+        s.entries[source_index].as_file_mut().unwrap().identity =
             FileIdentityObservation::FullBlake3 {
-                digest: source_hash.clone(),
+                digest: source_hash,
             };
-        t.entries[*target_index].as_file_mut().unwrap().identity =
+        t.entries[target_index].as_file_mut().unwrap().identity =
             FileIdentityObservation::FullBlake3 {
-                digest: target_hash.clone(),
+                digest: target_hash,
             };
+        if let Some(operation) = operation {
+            extra.push(operation);
+        }
     }
-    let extra: Vec<Op> = escalated
-        .into_iter()
-        .filter_map(|(_, _, _, _, operation)| operation)
-        .collect();
     if !extra.is_empty() {
         ctx.log(LogLevel::Warn, "compare", format!("escalation confirmed {} file(s) really do differ in content (changes outside the sampling window); added to the plan", extra.len()));
         let new_conflicts = extra

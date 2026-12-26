@@ -64,8 +64,8 @@ export function deriveProgressPresentation(
   const completionPercentage = completionPercent(runState);
   const roundedCompletionPercentage = Math.round(completionPercentage);
   const runPaused = runState.pausedSince > 0;
-  const errorCount = runState.errors.filter((entry) => !entry.warning).length;
-  const warningCount = runState.errors.length - errorCount;
+  const { warningCount } = runState;
+  const errorCount = runState.errors.length - warningCount;
   const oneMinuteRate = calculateWindowRate(runState, 60000);
 
   const countersExhausted = runState.totals.items + runState.totals.bytes > 0

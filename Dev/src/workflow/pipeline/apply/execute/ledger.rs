@@ -16,7 +16,7 @@ pub(super) fn record(
     acc: &Counters,
     ms: u64,
 ) {
-    let label = crate::pipeline::apply::reporting::op_label(op);
+    let label = || crate::pipeline::apply::reporting::op_label(op);
     let side = op.side.as_str();
     // Every op's outcome emits one ItemResult — this is the only place in the codebase that knows "did this one actually succeed";
     // outside this function all that remains are three aggregate counters. The execution ledger (items.jsonl) rests entirely on it.
@@ -38,7 +38,7 @@ pub(super) fn record(
         Ok(_) => {
             acc.done.fetch_add(1, Ordering::Relaxed);
             if sh.opt.verbose {
-                println!("OK   {label}");
+                println!("OK   {}", label());
             }
             ledger(ItemOutcome::Ok);
             pp.item_done(&op.path);
@@ -64,7 +64,7 @@ pub(super) fn record(
             // desktop's sink installed, the macro line arrives as a Log{Error} event on
             // top of the structured Error event below — the panel then counts every
             // failure twice (observed live: 2075 real errors listed as 4150).
-            eprintln!("ERR  {label}: {e}");
+            eprintln!("ERR  {}: {e}", label());
             pp.error(&op.path, &format!("{:?}", op.action), side, &e.to_string());
             ledger(ItemOutcome::Failed);
             pp.item_done(&op.path);

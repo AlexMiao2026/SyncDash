@@ -4,12 +4,11 @@
 // token; Rust owns the authenticated plan and reconstructs every operation.
 
 import { useWorkspaceShell } from './composition/useWorkspaceShell.ts';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect } from 'react';
 import { useZoomControl } from '#ui/shared/hooks/useZoomControl.ts';
 import { useInteractionLayer } from '#ui/shared/interaction/useInteractionLayer.tsx';
 import { operationReviewPending } from '#core/application/operations/operationReview.ts';
 import { deriveCompareForgetAvailability } from '#core/application/compare-workspace/compareWorkspaceForget.ts';
-import { summarizeApplyReview, type ApplyReviewTotals } from '#ui/features/apply-review/model/applyReviewTotals.ts';
 import { JobEditorController } from '#ui/features/jobs/controllers/JobEditorController.tsx';
 import { LogPanelController } from '#ui/features/logs/controllers/LogPanelController.tsx';
 import { SettingsSheetController } from '#ui/features/settings/controllers/SettingsSheetController.tsx';
@@ -158,8 +157,7 @@ export function WorkspacePageController() {
     scopeCalculationPending,
     scopeCalculationFailed,
     inScopeIndices,
-    executableIndices,
-    reviewedRowDecisions,
+    reviewSelection,
     reviewKey,
     currentReviewKeyRef,
     currentCompareReviewKey,
@@ -337,7 +335,7 @@ export function WorkspacePageController() {
     applyReview,
     compareReview,
     busy,
-    reviewedRowDecisions,
+    reviewSelection,
     selectedTargetIndex,
     applyReviewRequestIdRef: applyReviewRequestId,
     applyReviewRequestRef: applyReviewRequest,
@@ -505,12 +503,6 @@ export function WorkspacePageController() {
     handlers: {},
   });
 
-  const confirmTotals: ApplyReviewTotals | null = useMemo(
-    () => (plan
-      ? summarizeApplyReview(plan, executableIndices, reversedRows, includedRows)
-      : null),
-    [plan, executableIndices, reversedRows, includedRows],
-  );
   const mainComposition = createWorkspaceMainPresentation({
     autoScan,
     autoScanControls,
@@ -543,7 +535,7 @@ export function WorkspacePageController() {
     apply,
     busy,
     compare,
-    confirmTotals,
+    confirmTotals: result.stats,
     dispatchCompare: dispatchCompareWorkspace,
     editorLifecycle: jobEditorLifecycle,
     forget,

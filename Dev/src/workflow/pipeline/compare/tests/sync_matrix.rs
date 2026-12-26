@@ -171,3 +171,16 @@ fn matrix_enrich_never_deletes_or_downgrades() {
         "enrich must not downgrade newer target"
     );
 }
+
+#[test]
+fn archive_matches_folded_paths_across_observation_spellings() {
+    let plan = plan_sync(
+        vec![file("ss.wav", "new")],
+        vec![file("SS.WAV", "old")],
+        Some(vec![file("ß.wav", "old")]),
+    );
+    let op = one(&plan);
+    assert_eq!(op.action, Action::Update);
+    assert_eq!(op.side, Side::Target);
+    assert_eq!(op.path, "SS.WAV");
+}

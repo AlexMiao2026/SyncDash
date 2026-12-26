@@ -1,15 +1,13 @@
 //! Unix-mode propagation without unnecessary content retransmission.
 
-use std::collections::BTreeMap;
-
 use crate::foundation::text::norm_key;
 use crate::fs::vfs::NameRules;
 use crate::model::plan::{Action, Op, Side};
-use crate::model::table::{ObservedEntry, TableArtifact};
+use crate::model::table::TableArtifact;
 
 use super::super::entries::observed_file;
-use super::super::matching::files_equal;
 use super::super::matching::name_rules::name_rules_of;
+use super::super::matching::{files_equal, EntryIndex};
 use super::super::policy::CompareOptions;
 
 pub(super) fn apply(
@@ -17,8 +15,8 @@ pub(super) fn apply(
     target: &TableArtifact,
     mode: &str,
     options: &CompareOptions,
-    source_files: &BTreeMap<String, &ObservedEntry>,
-    target_files: &BTreeMap<String, &ObservedEntry>,
+    source_files: &EntryIndex<'_>,
+    target_files: &EntryIndex<'_>,
     operations: &mut Vec<Op>,
 ) {
     let both_unix = name_rules_of(&source.header) != NameRules::Windows
@@ -45,9 +43,8 @@ pub(super) fn apply(
     if !matches!(mode, "mirror" | "enrich") {
         return;
     }
-    for (path, source_entry) in source_files {
-        let source_entry = *source_entry;
-        if let Some(&target_entry) = target_files.get(path) {
+    for (source_entry, target_entry) in source_files.paired(target_files) {
+        if let Some(target_entry) = target_entry {
             let source_file = observed_file(source_entry);
             let target_file = observed_file(target_entry);
             if files_equal(source_entry, target_entry, options.mtime_window_ms)

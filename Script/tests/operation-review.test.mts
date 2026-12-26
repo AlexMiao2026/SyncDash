@@ -6,7 +6,6 @@ import {
   compareReviewKey,
   directAuthorization,
   INITIAL_OPERATION_REVIEW,
-  normalizedReviewedRowDecisions,
   operationReviewCanSubmit,
   operationReviewReducer,
   ownsOperationReviewRequest,
@@ -206,12 +205,10 @@ test('a direct authorization is approvable only when it actually carries its aut
 });
 
 test('keys fence result identity, job revision, target, and reviewed row decisions', () => {
-  const reviewedRowDecisions = [
-    { index: 8, direction_reversed: true },
-    { index: 2, direction_reversed: false },
-  ];
+  const reversedRows = Array.from({ length: 9 }, (_, i) => i === 8);
+  const reviewedRowDecisions = { indices: [8, 2], reversedRows };
   const base = applyReviewKey(compareIdentity, 'job-id', 'revision-3', 1, 8, reviewedRowDecisions);
-  assert.equal(base, applyReviewKey(compareIdentity, 'job-id', 'revision-3', 1, 8, [...reviewedRowDecisions].reverse()));
+  assert.equal(base, applyReviewKey(compareIdentity, 'job-id', 'revision-3', 1, 8, { indices: [2, 8], reversedRows }));
   assert.notEqual(base, applyReviewKey({ ...compareIdentity, result_id: '55555555555555555555555555555555' }, 'job-id', 'revision-3', 1, 8, reviewedRowDecisions));
   assert.notEqual(base, applyReviewKey({ ...compareIdentity, compare_run_id: 72 }, 'job-id', 'revision-3', 1, 8, reviewedRowDecisions));
   assert.notEqual(base, applyReviewKey({ ...compareIdentity, job_id: 'replacement-id' }, 'job-id', 'revision-3', 1, 8, reviewedRowDecisions));
@@ -221,33 +218,41 @@ test('keys fence result identity, job revision, target, and reviewed row decisio
   assert.notEqual(base, applyReviewKey(compareIdentity, 'job-id', 'revision-4', 1, 8, reviewedRowDecisions));
   assert.notEqual(base, applyReviewKey(compareIdentity, 'job-id', 'revision-3', 0, 8, reviewedRowDecisions));
   assert.notEqual(base, applyReviewKey(compareIdentity, 'job-id', 'revision-3', 1, 9, reviewedRowDecisions));
-  assert.notEqual(base, applyReviewKey(compareIdentity, 'job-id', 'revision-3', 1, 8, [
-    { index: 8, direction_reversed: true },
-    { index: 2, direction_reversed: true },
-  ]));
+  assert.notEqual(base, applyReviewKey(compareIdentity, 'job-id', 'revision-3', 1, 8, {
+    indices: [8, 2], reversedRows: reversedRows.map((value, i) => value || i === 2),
+  }));
 
   const compare = compareReviewKey('job-id', 'revision-3', 1);
   assert.equal(compare, compareReviewKey('job-id', 'revision-3', 1));
   assert.notEqual(compare, compareReviewKey('job-id', 'revision-4', 1));
 });
 
-test('reviewed-row-decision normalization is non-mutating and rejects duplicate indices', () => {
-  const reviewedRowDecisions = [
-    { index: 9, direction_reversed: true },
-    { index: 1, direction_reversed: false },
-  ];
-  assert.deepEqual(normalizedReviewedRowDecisions(reviewedRowDecisions), [[1, false], [9, true]]);
-  assert.deepEqual(reviewedRowDecisions, [
-    { index: 9, direction_reversed: true },
-    { index: 1, direction_reversed: false },
-  ]);
-  assert.throws(
-    () => normalizedReviewedRowDecisions([
-      { index: 4, direction_reversed: false },
-      { index: 4, direction_reversed: true },
-    ]),
-    /duplicate reviewed row index 4/,
-  );
+test('review keys preserve engine order in the input and reject adjacent and nonadjacent duplicates', () => {
+  const reversedRows = Array.from({ length: 10 }, (_, i) => i === 9);
+  const key = (indices: number[]) => applyReviewKey(compareIdentity, 'job-id', 'revision-3', 1, 8, {
+    indices, reversedRows,
+  });
+  const indices = [9, 1];
+  assert.equal(key(indices), key([1, 9]));
+  assert.deepEqual(indices, [9, 1]);
+  assert.throws(() => key([4, 4]), /duplicate reviewed row index 4/);
+  assert.throws(() => key([4, 9, 4]), /duplicate reviewed row index 4/);
+});
+
+test('every selected subset and direction combination owns an exact distinct review key', () => {
+  const seen = new Set<string>();
+  for (let combination = 0; combination < 3 ** 6; combination++) {
+    const indices: number[] = [];
+    const reversedRows: boolean[] = [];
+    for (let index = 0; index < 6; index++) {
+      const choice = Math.floor(combination / 3 ** index) % 3;
+      if (choice !== 0) indices.push(index);
+      reversedRows.push(choice === 2);
+    }
+    const key = applyReviewKey(compareIdentity, 'job-id', 'revision-3', 1, 8, { indices, reversedRows });
+    assert.ok(!seen.has(key), 'two different executable selections shared a review key');
+    seen.add(key);
+  }
 });
 
 test('reviewed row decisions carry only plan identity and effective direction', () => {

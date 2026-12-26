@@ -375,7 +375,7 @@ fn device_relative_root(root: &Path, mount_point: &Path) -> std::io::Result<Stri
 struct CallbackContext {
     stream: String,
     reducer: Arc<Mutex<EventReducer>>,
-    sender: std::sync::mpsc::Sender<WatchMessage>,
+    sender: crossbeam_channel::Sender<WatchMessage>,
 }
 
 struct NativeStream {

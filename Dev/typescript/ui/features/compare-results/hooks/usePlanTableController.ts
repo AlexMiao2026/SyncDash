@@ -76,6 +76,7 @@ export function usePlanTableController(props: UsePlanTableControllerProps) {
     includedRows,
     displayOrder,
     inScopeIndices,
+    grouped,
   });
 
   return {

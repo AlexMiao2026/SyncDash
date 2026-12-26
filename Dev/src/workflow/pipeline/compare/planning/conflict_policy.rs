@@ -6,18 +6,19 @@ use crate::foundation::names::CONFLICT_INFIX;
 use crate::foundation::text::norm_key;
 use crate::foundation::time::now_ms;
 use crate::model::plan::{Action, Op, Side};
-use crate::model::table::{ObservedEntry, ObservedEntryKind, TableArtifact};
+use crate::model::table::TableArtifact;
 
 use super::super::conflicts::{conflict_name, is_conflict_copy};
 use super::super::entries::observed_file;
+use super::super::matching::EntryIndex;
 use super::super::policy::{CompareOptions, ConflictPolicy};
 
 pub(super) fn resolve(
     source: &TableArtifact,
     target: &TableArtifact,
     options: &CompareOptions,
-    source_files: &BTreeMap<String, &ObservedEntry>,
-    target_files: &BTreeMap<String, &ObservedEntry>,
+    source_files: &EntryIndex<'_>,
+    target_files: &EntryIndex<'_>,
     operations: &mut Vec<Op>,
 ) {
     if options.conflict == ConflictPolicy::Report {
@@ -40,7 +41,7 @@ pub(super) fn resolve(
             continue;
         }
         let key = norm_key(&operation.path, options.case_insensitive);
-        let (Some(&source_entry), Some(&target_entry)) =
+        let (Some(source_entry), Some(target_entry)) =
             (source_files.get(&key), target_files.get(&key))
         else {
             continue;
@@ -111,20 +112,14 @@ pub(super) fn resolve(
         return;
     }
     let limit = options.max_conflicts as usize;
-    for (is_target, snapshot) in [(false, source), (true, target)] {
-        let mut groups: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-        for entry in snapshot
-            .entries
-            .iter()
-            .filter(|entry| entry.kind() == ObservedEntryKind::File)
-        {
-            let path = entry.path().as_str();
+    // Retention must see exactly the same files as planning. The raw snapshots can include
+    // files below a subtree that the opposite scan could not read.
+    for (is_target, files) in [(false, source_files), (true, target_files)] {
+        let mut groups: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for path in files.paths() {
             if is_conflict_copy(path) {
                 if let Some(index) = path.find(CONFLICT_INFIX) {
-                    groups
-                        .entry(path[..index].to_owned())
-                        .or_default()
-                        .push(path);
+                    groups.entry(&path[..index]).or_default().push(path);
                 }
             }
         }

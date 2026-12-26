@@ -58,6 +58,21 @@ struct Tally {
 struct TallySink(Arc<Tally>);
 
 impl ProgressSink for TallySink {
+    fn wants_progress(&self) -> bool {
+        false
+    }
+
+    fn wants_event(&self, event: &ProgressEvent) -> bool {
+        matches!(
+            event,
+            ProgressEvent::Error { .. }
+                | ProgressEvent::Log {
+                    level: LogLevel::Warn | LogLevel::Error,
+                    ..
+                }
+        )
+    }
+
     fn emit(&self, ev: ProgressEvent) {
         match &ev {
             ProgressEvent::Log {
@@ -272,12 +287,18 @@ fn write_summary(dir: &LocalDirectory, rec: &RunRecord) {
 }
 
 fn write_plan(dir: &LocalDirectory, ops: &[Op]) {
+    #[derive(serde::Serialize)]
+    struct PlanLine<'a> {
+        op: &'a Op,
+    }
+
     let write = || -> std::io::Result<()> {
         let name = EntryName::try_from(PLAN_FILE).expect("the plan artifact name is a valid entry");
         let f = dir.create_new_file(&name)?;
         let mut w = std::io::BufWriter::new(f);
         for op in ops {
-            writeln!(w, "{}", serde_json::json!({ "op": op }))?;
+            serde_json::to_writer(&mut w, &PlanLine { op })?;
+            w.write_all(b"\n")?;
         }
         w.flush()
     };

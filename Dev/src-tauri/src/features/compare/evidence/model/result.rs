@@ -2,15 +2,17 @@
 
 use std::sync::Arc;
 
+use syncdash::pipeline::compare::evidence::IdenticalIndex;
+
 use crate::contracts::compare::{
     CompareIdentity, CompareOwner, CompareWorkspaceSnapshotDto, PlanDto,
 };
 
 pub(in crate::features::compare::evidence) struct RetainedPlan {
     pub(in crate::features::compare::evidence) header: syncdash::model::plan::PlanHeader,
-    pub(in crate::features::compare::evidence) operations: Vec<syncdash::model::plan::Op>,
+    pub(in crate::features::compare::evidence) operations: Arc<Vec<syncdash::model::plan::Op>>,
     pub(in crate::features::compare::evidence) metadata:
-        Vec<Option<syncdash::pipeline::compare::evidence::RowMeta>>,
+        Arc<Vec<Option<syncdash::pipeline::compare::evidence::RowMeta>>>,
     pub(in crate::features::compare::evidence) identical_count: u64,
     pub(in crate::features::compare::evidence) identical_bytes: u64,
 }
@@ -43,8 +45,7 @@ impl SuccessfulCompareResult {
             metas,
             identical_count,
             identical_bytes,
-            // The effective equality window is retained on `compare_options` below, which is its
-            // single owner; the DTO field is projected from there on every read.
+            // Project the effective window from the exact options saved in the artifact.
             mtime_window_ms: _,
             owner,
         } = plan;
@@ -68,11 +69,11 @@ impl SuccessfulCompareResult {
         &self.owner
     }
 
-    pub(in crate::features::compare::evidence) fn into_version(
+    pub(in crate::features::compare::evidence) fn into_artifact(
         self,
-    ) -> (CompareResultVersion, String) {
+    ) -> (CompareResultArtifact, String) {
         (
-            CompareResultVersion {
+            CompareResultArtifact {
                 identity: self.owner.identity,
                 plan_digest: self.plan_digest,
                 plan: self.plan,
@@ -85,7 +86,7 @@ impl SuccessfulCompareResult {
     }
 }
 
-pub(in crate::features::compare::evidence) struct CompareResultVersion {
+pub(in crate::features::compare::evidence) struct CompareResultArtifact {
     pub(in crate::features::compare::evidence) identity: CompareIdentity,
     pub(in crate::features::compare::evidence) plan_digest: String,
     pub(in crate::features::compare::evidence) plan: RetainedPlan,
@@ -93,6 +94,31 @@ pub(in crate::features::compare::evidence) struct CompareResultVersion {
     pub(in crate::features::compare::evidence) target: syncdash::model::table::TableArtifact,
     pub(in crate::features::compare::evidence) compare_options:
         syncdash::pipeline::compare::CompareOptions,
+}
+
+impl CompareResultArtifact {
+    pub(in crate::features::compare::evidence) fn into_version(
+        self,
+        identical_rows: IdenticalIndex,
+    ) -> CompareResultVersion {
+        CompareResultVersion {
+            identity: self.identity,
+            plan_digest: self.plan_digest,
+            plan: self.plan,
+            mtime_window_ms: self.compare_options.mtime_window_ms,
+            identical_rows,
+        }
+    }
+}
+
+/// The exact plan and its read-only presentation. Both full snapshots stay in the immutable
+/// artifact; only the rows needed for Identical paging outlive validation in memory.
+pub(in crate::features::compare::evidence) struct CompareResultVersion {
+    pub(in crate::features::compare::evidence) identity: CompareIdentity,
+    plan_digest: String,
+    plan: RetainedPlan,
+    mtime_window_ms: i64,
+    identical_rows: IdenticalIndex,
 }
 
 pub(crate) struct RetainedCompareResult {
@@ -120,7 +146,7 @@ impl RetainedCompareResult {
             metas: self.version.plan.metadata.clone(),
             identical_count: self.version.plan.identical_count,
             identical_bytes: self.version.plan.identical_bytes,
-            mtime_window_ms: self.version.compare_options.mtime_window_ms,
+            mtime_window_ms: self.version.mtime_window_ms,
             owner: self.owner.clone(),
         }
     }
@@ -139,15 +165,7 @@ impl RetainedCompareResult {
         &self.version.plan.metadata
     }
 
-    pub(crate) fn source(&self) -> &syncdash::model::table::TableArtifact {
-        &self.version.source
-    }
-
-    pub(crate) fn target(&self) -> &syncdash::model::table::TableArtifact {
-        &self.version.target
-    }
-
-    pub(crate) fn compare_options(&self) -> &syncdash::pipeline::compare::CompareOptions {
-        &self.version.compare_options
+    pub(in crate::features::compare::evidence) fn identical_rows(&self) -> &IdenticalIndex {
+        &self.version.identical_rows
     }
 }

@@ -127,7 +127,8 @@ export function Graph({ caption, metric, runState, rateText }: GraphProps) {
       if (document.hidden) return;
       const total = metric === 'bytesDone' ? runState.totals.bytes : runState.totals.items;
       drawGraph(canvas, runState, metric, total);
-      if (rateRef.current) rateRef.current.textContent = rateText(runState);
+      const label = rateText(runState);
+      if (rateRef.current && rateRef.current.textContent !== label) rateRef.current.textContent = label;
     };
     const stopClock = observeGraphClock(document, advancing, paint);
     const resize = new ResizeObserver(paint);

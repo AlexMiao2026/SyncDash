@@ -7,6 +7,7 @@ mod matching;
 mod modes;
 mod moves;
 mod names;
+mod performance;
 /// Emits the TypeScript-facing golden vectors, so it runs only under the generation feature.
 #[cfg(feature = "export-types")]
 mod rule_vectors;

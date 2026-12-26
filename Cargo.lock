@@ -5228,6 +5228,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-primitives",
  "clap",
+ "crossbeam-channel",
  "dispatch2",
  "fastcdc",
  "filetime",
@@ -5261,6 +5262,7 @@ name = "syncdash-desktop"
 version = "0.9.0"
 dependencies = [
  "blake3",
+ "crossbeam-channel",
  "getrandom 0.3.4",
  "serde",
  "serde_json",

@@ -16,6 +16,7 @@ import {
   endStage,
   newRunState,
   reconcileProgressPause,
+  recordProgressIssue,
   startStage,
 } from '#core/application/progress/runstate.ts';
 import { formatStageProgress } from '../model/progressPresentation.ts';
@@ -198,7 +199,7 @@ export function useProgressRunEvents({
         break;
       }
       case 'error':
-        currentRunState.errors.push({
+        recordProgressIssue(currentRunState, {
           path: event.path ?? '', action: event.action ?? '', side: event.side ?? '',
           message: event.message ?? '', warning: event.action === 'warning',
         });
@@ -206,7 +207,7 @@ export function useProgressRunEvents({
         break;
       case 'log':
         if (event.level === 'warn' || event.level === 'error') {
-          currentRunState.errors.push({
+          recordProgressIssue(currentRunState, {
             path: '', action: event.scope ?? 'log', side: '',
             message: event.message ?? '', warning: event.level === 'warn',
           });

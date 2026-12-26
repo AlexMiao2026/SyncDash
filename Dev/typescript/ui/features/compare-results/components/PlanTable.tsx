@@ -97,10 +97,10 @@ export function PlanTable(props: PlanTableProps) {
         columnLayout={table.columnLayout}
         activeSort={activeSort}
         reviewEditable={reviewEditable}
-        executableInScope={table.executableInScope}
+        hasExecutableRows={table.hasExecutableRows}
         allExecutableRowsSelectedForSync={table.allExecutableRowsSelectedForSync}
         someExecutableRowsSelectedForSync={table.someExecutableRowsSelectedForSync}
-        onSetRowsIncluded={onSetRowsIncluded}
+        onSetAllIncluded={(value) => onSetRowsIncluded(table.executableInScope(), value)}
         onSort={onSort}
       />
       <table

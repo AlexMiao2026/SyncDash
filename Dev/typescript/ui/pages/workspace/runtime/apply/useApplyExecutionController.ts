@@ -15,10 +15,11 @@ import type {
   OperationReviewAction,
   OperationReviewState,
   ReviewRequestFence,
+  ReviewSelection,
 } from '#core/application/operations/operationReview.ts';
+import { buildReviewedRowDecisions } from '#core/domain/compare/plan.ts';
 import type { PlanDto } from '#core/domain/compare/plan.ts';
 import type { JobDto } from '#core/types/generated/JobDto.ts';
-import type { ReviewedRowDecisionDto } from '#core/types/generated/ReviewedRowDecisionDto.ts';
 import type { StatusApi } from '#ui/shared/status/useStatus.ts';
 import type { CompareCompletion } from '../../model/workspacePageModel.ts';
 
@@ -33,7 +34,7 @@ interface ApplyExecutionControllerOptions {
   applyReview: OperationReviewState;
   compareReview: OperationReviewState;
   busy: boolean;
-  reviewedRowDecisions: ReviewedRowDecisionDto[];
+  reviewSelection: ReviewSelection;
   selectedTargetIndex: number;
   applyReviewRequestIdRef: MutableRefObject<number>;
   applyReviewRequestRef: MutableRefObject<ReviewRequestFence | null>;
@@ -72,7 +73,7 @@ export function useApplyExecutionController({
   applyReview,
   compareReview,
   busy,
-  reviewedRowDecisions,
+  reviewSelection,
   selectedTargetIndex,
   applyReviewRequestIdRef,
   applyReviewRequestRef,
@@ -120,7 +121,10 @@ export function useApplyExecutionController({
     dispatchApplyReview({ type: 'begin', request });
     setConfirmOpen(true);
     try {
-      const review = await operationsIpc.reviewApply(plan.owner.identity, reviewedRowDecisions);
+      const review = await operationsIpc.reviewApply(
+        plan.owner.identity,
+        buildReviewedRowDecisions(reviewSelection.indices, reviewSelection.reversedRows),
+      );
       if (!ownsOperationReviewRequest(applyReviewRequestRef.current, request, currentReviewKeyRef.current)) return;
       if (review.status === 'direct_authorized' && !directAuthorization(review)) {
         dispatchApplyReview({
@@ -150,7 +154,7 @@ export function useApplyExecutionController({
     dispatchApplyReview,
     plan,
     reviewKey,
-    reviewedRowDecisions,
+    reviewSelection,
     selectedJob,
     setConfirmOpen,
     setConfirmReviewKey,
@@ -177,7 +181,7 @@ export function useApplyExecutionController({
     if (busy || autoApplyInFlightRef.current || (applyExecutionRequestRef.current?.requestId === request.requestId
       && applyExecutionRequestRef.current.key === request.key)) return;
     applyExecutionRequestRef.current = request;
-    const executionDecisions = reviewedRowDecisions;
+    const executionCount = reviewSelection.indices.length;
     const applyingJob = selectedJob;
     // Whether the progress window stays during a sync is its own Auto-close / When-finished business
     let launchId: number | null = null;
@@ -206,7 +210,7 @@ export function useApplyExecutionController({
 
       resetConfirmation();
       setBusy(true);
-      setStatus(`Synchronizing '${applyingJob.name}' (${executionDecisions.length} items)...`);
+      setStatus(`Synchronizing '${applyingJob.name}' (${executionCount} items)...`);
       // The command returns only after the new window has installed its run-progress listener.
       // Starting apply any earlier loses the phase start/totals on a freshly opened window.
       launchId = await applyIpc.openProgressWindow();
@@ -266,7 +270,7 @@ export function useApplyExecutionController({
     resetConfirmation,
     resetSafetyUi,
     reviewKey,
-    reviewedRowDecisions,
+    reviewSelection,
     selectedCompareWorkspace,
     selectedJob,
     selectedTargetIndex,

@@ -72,7 +72,9 @@ export function summarizeApplyReview(
     { side: 'target', deletes: deletesBySide.target, entries: plan.header.target_entries },
     { side: 'source', deletes: deletesBySide.source, entries: plan.header.source_entries },
   ];
-  totals.checkedOutsideScope = includedRows.filter(Boolean).length - executableIndices.length;
+  let checked = 0;
+  for (const included of includedRows) if (included) checked++;
+  totals.checkedOutsideScope = checked - executableIndices.length;
   return totals;
 }
 

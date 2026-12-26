@@ -147,21 +147,26 @@ impl WatchTrigger {
         Ok(())
     }
 
+    /// Earliest elapsed millisecond when work can start without another external event.
+    pub fn work_deadline_ms(&self) -> Option<u64> {
+        if !self.armed || self.active.is_some() || !self.has_latched_work() {
+            return None;
+        }
+        Some(if self.bootstrap_pending {
+            0
+        } else {
+            self.debounce_until_ms.unwrap_or(0)
+        })
+    }
+
     /// Return the next stable unit of work once the quiet period has elapsed.
     pub fn next_work(&mut self, now_ms: u64) -> Result<Option<WorkTicket>, WatchStateError> {
         if !self.armed {
             return Err(WatchStateError::NotArmed);
         }
-        if self.active.is_some() {
-            return Ok(None);
-        }
-        if !self.bootstrap_pending && self.full_scan.is_none() && self.pending_paths.is_empty() {
-            return Ok(None);
-        }
-        if !self.bootstrap_pending
-            && self
-                .debounce_until_ms
-                .is_some_and(|deadline| now_ms < deadline)
+        if self
+            .work_deadline_ms()
+            .is_none_or(|deadline| now_ms < deadline)
         {
             return Ok(None);
         }

@@ -42,83 +42,84 @@ export function useRunScopeActions({
   changeSearchDraft,
   applyAdvancedFilter,
 }: RunScopeActionsOptions) {
+  const resultKey = workspace?.key;
   const clearAdvancedFilters = useCallback(() => {
     applyAdvancedFilter({ ...EMPTY_ADVANCED_SCOPE_FILTER, masks: [] });
     setAdvancedFiltersAnchor(null);
   }, [applyAdvancedFilter, setAdvancedFiltersAnchor]);
 
   const clearRunScope = useCallback(() => {
-    if (workspace) {
+    if (resultKey) {
       changeSearchDraft('');
       dispatch({
         type: 'selected_result_types_changed',
-        resultKey: workspace.key,
+        resultKey,
         resultTypes: EMPTY_RESULT_TYPES,
       });
-      dispatch({ type: 'folder_scope_changed', resultKey: workspace.key, folderScope: null });
+      dispatch({ type: 'folder_scope_changed', resultKey, folderScope: null });
       applyAdvancedFilter({ ...EMPTY_ADVANCED_SCOPE_FILTER, masks: [] });
     }
     setAdvancedFiltersAnchor(null);
-  }, [applyAdvancedFilter, changeSearchDraft, dispatch, setAdvancedFiltersAnchor, workspace]);
+  }, [applyAdvancedFilter, changeSearchDraft, dispatch, setAdvancedFiltersAnchor, resultKey]);
 
   const changeSelectedResultTypes = useCallback((resultTypes: ReadonlySet<ResultType>) => {
-    if (!workspace) return;
-    dispatch({ type: 'selected_result_types_changed', resultKey: workspace.key, resultTypes });
-  }, [dispatch, workspace]);
+    if (!resultKey) return;
+    dispatch({ type: 'selected_result_types_changed', resultKey, resultTypes });
+  }, [dispatch, resultKey]);
 
   const changeFolderScope = useCallback((folderScope: string | null) => {
-    if (!workspace) return;
-    dispatch({ type: 'folder_scope_changed', resultKey: workspace.key, folderScope });
-  }, [dispatch, workspace]);
+    if (!resultKey) return;
+    dispatch({ type: 'folder_scope_changed', resultKey, folderScope });
+  }, [dispatch, resultKey]);
 
   const togglePanel = useCallback(() => {
-    if (!workspace) return;
+    if (!resultKey) return;
     const collapsed = !panelCollapsed;
-    dispatch({ type: 'scope_panel_collapsed_changed', resultKey: workspace.key, collapsed });
+    dispatch({ type: 'scope_panel_collapsed_changed', resultKey, collapsed });
     const nextPreferences = { ...preferences, scopePanelCollapsed: collapsed };
     setPreferences(nextPreferences);
     persistPreferences(nextPreferences);
-  }, [dispatch, panelCollapsed, persistPreferences, preferences, setPreferences, workspace]);
+  }, [dispatch, panelCollapsed, persistPreferences, preferences, setPreferences, resultKey]);
 
   const toggleExpandedFolder = useCallback((folderPath: string) => {
-    if (!workspace) return;
-    dispatch({ type: 'scope_folder_expansion_toggled', resultKey: workspace.key, folderPath });
-  }, [dispatch, workspace]);
+    if (!resultKey) return;
+    dispatch({ type: 'scope_folder_expansion_toggled', resultKey, folderPath });
+  }, [dispatch, resultKey]);
 
   const toggleAllFolds = useCallback(() => {
-    if (!workspace) return;
+    if (!resultKey) return;
     dispatch({
       type: 'difference_folds_replaced',
-      resultKey: workspace.key,
+      resultKey,
       collapsedFolders: anyCollapsed ? EMPTY_PATH_SET : new Set(folderPathsInLayout),
     });
-  }, [anyCollapsed, dispatch, folderPathsInLayout, workspace]);
+  }, [anyCollapsed, dispatch, folderPathsInLayout, resultKey]);
 
   const toggleGrouping = useCallback(() => {
     const next = !grouped;
-    if (workspace) dispatch({ type: 'difference_grouping_changed', resultKey: workspace.key, grouped: next });
+    if (resultKey) dispatch({ type: 'difference_grouping_changed', resultKey, grouped: next });
     const nextPreferences = { ...preferences, grouped: next };
     setPreferences(nextPreferences);
     persistPreferences(nextPreferences);
-  }, [dispatch, grouped, persistPreferences, preferences, setPreferences, workspace]);
+  }, [dispatch, grouped, persistPreferences, preferences, setPreferences, resultKey]);
 
   const clearSort = useCallback(() => {
-    if (!workspace) return;
-    dispatch({ type: 'difference_sort_changed', resultKey: workspace.key, sort: null });
-  }, [dispatch, workspace]);
+    if (!resultKey) return;
+    dispatch({ type: 'difference_sort_changed', resultKey, sort: null });
+  }, [dispatch, resultKey]);
 
   const togglePathMode = useCallback(() => {
     const next: CompareWorkspacePreferences['pathMode'] = pathMode === 'relative' ? 'full' : 'relative';
-    if (workspace) dispatch({ type: 'path_mode_changed', resultKey: workspace.key, pathMode: next });
+    if (resultKey) dispatch({ type: 'path_mode_changed', resultKey, pathMode: next });
     const nextPreferences = { ...preferences, pathMode: next };
     setPreferences(nextPreferences);
     persistPreferences(nextPreferences);
-  }, [dispatch, pathMode, persistPreferences, preferences, setPreferences, workspace]);
+  }, [dispatch, pathMode, persistPreferences, preferences, setPreferences, resultKey]);
 
   const changeResultView = useCallback((view: CompareResultView) => {
-    if (workspace) dispatch({ type: 'result_view_changed', resultKey: workspace.key, view });
+    if (resultKey) dispatch({ type: 'result_view_changed', resultKey, view });
     if (view === 'identical') setAdvancedFiltersAnchor(null);
-  }, [dispatch, setAdvancedFiltersAnchor, workspace]);
+  }, [dispatch, setAdvancedFiltersAnchor, resultKey]);
 
   return {
     changeFolderScope,

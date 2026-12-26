@@ -64,14 +64,10 @@ impl CompareResultRepository {
         let retained = self
             .require_exact(identity)
             .map_err(|error| error.to_string())?;
-        let (total, rows) = syncdash::pipeline::compare::evidence::identical_page(
-            retained.source(),
-            retained.target(),
-            retained.compare_options(),
-            query,
-            offset,
-            limit.min(IDENTICAL_PAGE_LIMIT),
-        );
+        let (total, rows) =
+            retained
+                .identical_rows()
+                .page(query, offset, limit.min(IDENTICAL_PAGE_LIMIT));
         Ok(IdenticalPage { total, rows })
     }
 

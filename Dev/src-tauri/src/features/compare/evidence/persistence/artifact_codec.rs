@@ -1,26 +1,30 @@
 //! Canonical streaming JSONL codec for immutable Compare artifacts.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 
 use serde::{Deserialize, Serialize};
 use syncdash::foundation::path::RootRelativePath;
 use syncdash::fs::local_root::LocalRoot;
 use syncdash::model::table::TableArtifact;
+use syncdash::pipeline::compare::evidence::IdenticalIndex;
 
-use super::super::model::result::{CompareResultVersion, RetainedPlan};
+use super::super::model::result::{CompareResultArtifact, RetainedPlan};
 use super::artifact_validation::{validate_compare_result, validate_digest};
 use super::error::invalid_data;
 use super::integrity::require_schema;
+use super::io::serialize_json;
 use super::schema::{
     OperationRecord, OperationRecordRef, ResultFooter, ResultManifest, SnapshotEntryRecord,
     SnapshotEntryRecordRef,
 };
 use super::{RESULT_CHECKSUM_DOMAIN, STORE_SCHEMA};
 
+const ARTIFACT_BUFFER_BYTES: usize = 64 * 1024;
+
 pub(super) fn write_result_artifact(
     root: &LocalRoot,
     relative: &RootRelativePath,
-    version: &CompareResultVersion,
+    version: &CompareResultArtifact,
     expected_checksum: &str,
 ) -> std::io::Result<()> {
     let mut staged = root.create_staged(relative)?;
@@ -30,23 +34,29 @@ pub(super) fn write_result_artifact(
             "Compare-result streaming checksum changed between validation and publication",
         ));
     }
-    write_json_line(
-        &mut staged,
-        &ResultFooter {
-            record: "checksum".to_string(),
-            checksum,
-        },
-    )?;
+    staged.write_all(&serialize_json(&ResultFooter {
+        record: "checksum".to_string(),
+        checksum,
+    })?)?;
     staged.seal(true)?;
     staged.commit_noreplace()
 }
 
 pub(super) fn write_result_body(
     writer: &mut impl Write,
-    version: &CompareResultVersion,
+    version: &CompareResultArtifact,
 ) -> std::io::Result<String> {
     let mut hasher = blake3::Hasher::new();
     hasher.update(RESULT_CHECKSUM_DOMAIN);
+    // Buffer before hashing so both the checksum pass and the staged write consume chunks
+    // instead of every JSON token. Flush failures must stop publication before sealing.
+    let mut body = BufWriter::with_capacity(
+        ARTIFACT_BUFFER_BYTES,
+        HashingWriter {
+            writer,
+            hasher: &mut hasher,
+        },
+    );
     let manifest = ResultManifest {
         schema: STORE_SCHEMA,
         record: "manifest".to_string(),
@@ -62,16 +72,15 @@ pub(super) fn write_result_body(
         target_header: version.target.header.clone(),
         target_entry_count: version.target.entries.len() as u64,
     };
-    write_hashed_json_line(writer, &mut hasher, &manifest)?;
+    write_json_line(&mut body, &manifest)?;
     for (operation, metadata) in version
         .plan
         .operations
         .iter()
         .zip(version.plan.metadata.iter())
     {
-        write_hashed_json_line(
-            writer,
-            &mut hasher,
+        write_json_line(
+            &mut body,
             &OperationRecordRef {
                 record: "operation",
                 operation,
@@ -80,9 +89,8 @@ pub(super) fn write_result_body(
         )?;
     }
     for entry in &version.source.entries {
-        write_hashed_json_line(
-            writer,
-            &mut hasher,
+        write_json_line(
+            &mut body,
             &SnapshotEntryRecordRef {
                 record: "source_entry",
                 entry,
@@ -90,15 +98,16 @@ pub(super) fn write_result_body(
         )?;
     }
     for entry in &version.target.entries {
-        write_hashed_json_line(
-            writer,
-            &mut hasher,
+        write_json_line(
+            &mut body,
             &SnapshotEntryRecordRef {
                 record: "target_entry",
                 entry,
             },
         )?;
     }
+    body.flush()?;
+    drop(body);
     Ok(hasher.finalize().to_hex().to_string())
 }
 
@@ -106,13 +115,15 @@ pub(super) fn read_result_artifact(
     root: &LocalRoot,
     relative: &RootRelativePath,
     expected_checksum: Option<&str>,
-) -> std::io::Result<CompareResultVersion> {
+    identical_rows: Option<&mut IdenticalIndex>,
+) -> std::io::Result<CompareResultArtifact> {
     let file = root.open_read(relative)?;
     let artifact_size = file.metadata()?.len();
-    let mut reader = BufReader::new(file);
+    let mut reader = BufReader::with_capacity(ARTIFACT_BUFFER_BYTES, file);
+    let mut records = RecordBuffers::default();
     let mut hasher = blake3::Hasher::new();
     hasher.update(RESULT_CHECKSUM_DOMAIN);
-    let manifest: ResultManifest = read_json_line(&mut reader, Some(&mut hasher), relative)?;
+    let manifest: ResultManifest = records.read(&mut reader, Some(&mut hasher), relative)?;
     require_schema(manifest.schema, "Compare-result artifact")?;
     require_record(&manifest.record, "manifest", relative)?;
     let operation_count = checked_record_count(
@@ -136,24 +147,25 @@ pub(super) fn read_result_artifact(
     let mut operations = Vec::with_capacity(operation_count);
     let mut metadata = Vec::with_capacity(operation_count);
     for _ in 0..operation_count {
-        let record: OperationRecord = read_json_line(&mut reader, Some(&mut hasher), relative)?;
+        let record: OperationRecord = records.read(&mut reader, Some(&mut hasher), relative)?;
         require_record(&record.record, "operation", relative)?;
         operations.push(record.operation);
         metadata.push(record.metadata);
     }
     let mut source_entries = Vec::with_capacity(source_entry_count);
     for _ in 0..source_entry_count {
-        let record: SnapshotEntryRecord = read_json_line(&mut reader, Some(&mut hasher), relative)?;
+        let record: SnapshotEntryRecord = records.read(&mut reader, Some(&mut hasher), relative)?;
         require_record(&record.record, "source_entry", relative)?;
         source_entries.push(record.entry);
     }
     let mut target_entries = Vec::with_capacity(target_entry_count);
     for _ in 0..target_entry_count {
-        let record: SnapshotEntryRecord = read_json_line(&mut reader, Some(&mut hasher), relative)?;
+        let record: SnapshotEntryRecord = records.read(&mut reader, Some(&mut hasher), relative)?;
         require_record(&record.record, "target_entry", relative)?;
         target_entries.push(record.entry);
     }
-    let footer: ResultFooter = read_json_line(&mut reader, None, relative)?;
+    let footer: ResultFooter = records.read(&mut reader, None, relative)?;
+    drop(records);
     require_record(&footer.record, "checksum", relative)?;
     validate_digest(&footer.checksum, "Compare-result artifact checksum")?;
     let computed_checksum = hasher.finalize().to_hex().to_string();
@@ -169,20 +181,19 @@ pub(super) fn read_result_artifact(
             relative.as_str()
         )));
     }
-    let mut trailing = Vec::new();
-    if reader.read_until(b'\n', &mut trailing)? != 0 {
+    if !reader.fill_buf()?.is_empty() {
         return Err(invalid_data(format!(
             "Compare artifact '{}' has records after its checksum footer",
             relative.as_str()
         )));
     }
-    let version = CompareResultVersion {
+    let version = CompareResultArtifact {
         identity: manifest.identity,
         plan_digest: manifest.plan_digest,
         plan: RetainedPlan {
             header: manifest.plan_header,
-            operations,
-            metadata,
+            operations: operations.into(),
+            metadata: metadata.into(),
             identical_count: manifest.identical_count,
             identical_bytes: manifest.identical_bytes,
         },
@@ -196,17 +207,8 @@ pub(super) fn read_result_artifact(
         },
         compare_options: manifest.compare_options,
     };
-    validate_compare_result(&version)?;
+    validate_compare_result(&version, identical_rows)?;
     Ok(version)
-}
-
-fn write_hashed_json_line(
-    writer: &mut impl Write,
-    hasher: &mut blake3::Hasher,
-    value: &impl Serialize,
-) -> std::io::Result<()> {
-    let mut hashing_writer = HashingWriter { writer, hasher };
-    write_json_line(&mut hashing_writer, value)
 }
 
 fn write_json_line(writer: &mut impl Write, value: &impl Serialize) -> std::io::Result<()> {
@@ -215,48 +217,59 @@ fn write_json_line(writer: &mut impl Write, value: &impl Serialize) -> std::io::
     writer.write_all(b"\n")
 }
 
-fn read_json_line<T: for<'de> Deserialize<'de> + Serialize>(
-    reader: &mut impl BufRead,
-    hasher: Option<&mut blake3::Hasher>,
-    relative: &RootRelativePath,
-) -> std::io::Result<T> {
-    let mut line = Vec::new();
-    if reader.read_until(b'\n', &mut line)? == 0 {
-        return Err(invalid_data(format!(
-            "Compare artifact '{}' ended before all declared records were read",
-            relative.as_str()
-        )));
+#[derive(Default)]
+struct RecordBuffers {
+    line: Vec<u8>,
+    canonical: Vec<u8>,
+}
+
+impl RecordBuffers {
+    fn read<T: for<'de> Deserialize<'de> + Serialize>(
+        &mut self,
+        reader: &mut impl BufRead,
+        hasher: Option<&mut blake3::Hasher>,
+        relative: &RootRelativePath,
+    ) -> std::io::Result<T> {
+        let Self { line, canonical } = self;
+        line.clear();
+        if reader.read_until(b'\n', line)? == 0 {
+            return Err(invalid_data(format!(
+                "Compare artifact '{}' ended before all declared records were read",
+                relative.as_str()
+            )));
+        }
+        if !line.ends_with(b"\n") {
+            return Err(invalid_data(format!(
+                "Compare artifact '{}' contains an unterminated record",
+                relative.as_str()
+            )));
+        }
+        if let Some(hasher) = hasher {
+            hasher.update(line);
+        }
+        let value: T = serde_json::from_slice(line).map_err(|error| {
+            invalid_data(format!(
+                "invalid Compare-result record in '{}': {error}",
+                relative.as_str()
+            ))
+        })?;
+        canonical.clear();
+        serde_json::to_writer(&mut *canonical, &value).map_err(|error| {
+            invalid_data(format!(
+                "cannot canonicalize Compare-result record in '{}': {error}",
+                relative.as_str()
+            ))
+        })?;
+        canonical.push(b'\n');
+        if canonical != line {
+            return Err(invalid_data(format!(
+                "Compare artifact '{}' {}",
+                relative.as_str(),
+                describe_non_canonical(line, canonical)
+            )));
+        }
+        Ok(value)
     }
-    if !line.ends_with(b"\n") {
-        return Err(invalid_data(format!(
-            "Compare artifact '{}' contains an unterminated record",
-            relative.as_str()
-        )));
-    }
-    if let Some(hasher) = hasher {
-        hasher.update(&line);
-    }
-    let value: T = serde_json::from_slice(&line).map_err(|error| {
-        invalid_data(format!(
-            "invalid Compare-result record in '{}': {error}",
-            relative.as_str()
-        ))
-    })?;
-    let mut canonical = serde_json::to_vec(&value).map_err(|error| {
-        invalid_data(format!(
-            "cannot canonicalize Compare-result record in '{}': {error}",
-            relative.as_str()
-        ))
-    })?;
-    canonical.push(b'\n');
-    if canonical != line {
-        return Err(invalid_data(format!(
-            "Compare artifact '{}' {}",
-            relative.as_str(),
-            describe_non_canonical(&line, &canonical)
-        )));
-    }
-    Ok(value)
 }
 
 /// Says how a stored record differs from this build's encoding of the value read back from it.

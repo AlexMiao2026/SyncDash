@@ -101,3 +101,18 @@ fn illegal_windows_names_become_conflicts() {
 
 // sync-with-archive classification matrix
 // State notation: E = present with content x, ∅ = absent. archive = the consensus state at the last sync.
+
+#[test]
+fn enrich_does_not_wrap_a_target_timestamp_past_the_end_of_the_window() {
+    let source = snap("macos", vec![file_at("track.wav", "A", i64::MAX)]);
+    let target = snap("macos", vec![file_at("track.wav", "B", i64::MAX - 1)]);
+    let plan = compare(
+        &source,
+        &target,
+        "enrich",
+        None,
+        false,
+        &CompareOptions::default(),
+    );
+    assert!(plan.ops.is_empty());
+}

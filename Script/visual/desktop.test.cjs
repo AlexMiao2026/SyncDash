@@ -16,7 +16,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-async function open(t, view, state, width, height, theme) {
+async function open(t, view, state, width, height, theme, sampleSetup = '') {
   const page = await browser.newPage({
     viewport: { width, height }, colorScheme: theme, reducedMotion: 'reduce', serviceWorkers: 'block',
   });
@@ -27,7 +27,7 @@ async function open(t, view, state, width, height, theme) {
   });
   page.setDefaultTimeout(5000);
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript({ content: fixture });
+  await page.addInitScript({ content: fixture + '\n' + sampleSetup });
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin || !/^\/(index\.html|progress\.html|assets\/[\w.-]+\.(js|css))$/.test(url.pathname)) {
@@ -117,6 +117,50 @@ for (const theme of ['dark', 'light']) {
     }
   }
 }
+
+test('Folder navigation keeps offscreen destinations visible and selects the exact subtree', async t => {
+  const page = await open(t, 'index', 'review', 860, 560, 'light', `
+    workspaceSample.differences = Array.from({ length: 400 }, (_, i) =>
+      ['Folder ' + i + '/Child/file.txt', i % 2 ? 'copy' : 'move', 1, 'old.txt']);
+  `);
+  await page.locator('.job-select').first().click();
+  await page.click('.run-scope-toggle[aria-expanded=false]');
+  const tree = page.getByRole('tree', { name: 'Folder Scopes' });
+  await tree.getByRole('treeitem').first().focus();
+  const settle = () => page.evaluate(() => new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  async function navigate(key, folder) {
+    await page.keyboard.press(key);
+    // Wait for scroll delivery and a measured frame. A transiently visible row can be pushed
+    // offscreen when neighboring rows wrap in the narrow panel.
+    await settle();
+    await page.waitForFunction(path => {
+      const item = document.activeElement;
+      if (!item?.getAttribute('aria-label')?.includes('folder scope ' + path + ':')) return false;
+      const panel = item.closest('.run-scope-body').getBoundingClientRect();
+      const rect = item.getBoundingClientRect();
+      return rect.top >= panel.top - 1 && rect.bottom <= panel.bottom + 1;
+    }, folder);
+    assert.equal(await tree.locator('[tabindex="0"]').count(), 1);
+  }
+  await navigate('End', 'Folder 399');
+  const body = page.locator('.run-scope-body');
+  await body.evaluate(panel => { panel.scrollTop = panel.scrollHeight / 2; });
+  await settle();
+  assert.equal(await tree.locator('[role=treeitem]:focus .run-scope-folder-name').textContent(), 'Folder 399');
+  assert.ok(await body.evaluate(panel => panel.scrollTop > 0 && panel.scrollTop < panel.scrollHeight * 0.75));
+  await navigate('ArrowUp', 'Folder 398');
+  await navigate('ArrowDown', 'Folder 399');
+  await navigate('ArrowRight', 'Folder 399');
+  await navigate('ArrowRight', 'Folder 399/Child');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.result-bar-scope-count-selected dd')?.textContent === '1');
+  await navigate('ArrowLeft', 'Folder 399');
+  await navigate('ArrowLeft', 'Folder 399');
+  await navigate('Home', 'Folder 0');
+  await page.getByRole('button', { name: 'Clear Folder Scope', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.result-bar-scope-count-selected dd')?.textContent === '400');
+});
 
 test('A restored result after restart stays view only', async t => {
   const page = await open(t, 'index', 'expired', 860, 560, 'light');

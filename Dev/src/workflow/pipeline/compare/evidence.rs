@@ -34,13 +34,11 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::plan::{Action, Op, Plan, Side};
-use crate::model::table::{ObservedEntry, ObservedEntryKind, TableArtifact};
+use crate::model::table::{ObservedEntry, ObservedEntryKind, ObservedFile, TableArtifact};
 
-use std::collections::BTreeMap;
-
-use super::matching::{files_equal, map_of, UnreadScope};
+use super::matching::{files_equal, map_of, mtime_outside_window, EntryIndex, UnreadScope};
 use super::CompareOptions;
-use crate::foundation::text::norm_key;
+use crate::foundation::text::append_norm_key;
 
 /// One side's measured state at compare time. Display and sorting read it, and so does `reverse_op`:
 /// a reversed content Update writes the bytes its new origin side was observed to hold, and this is
@@ -95,58 +93,77 @@ pub fn evidence_for_operations(
     operations: &[Op],
     copts: &CompareOptions,
 ) -> Evidence {
+    collect_evidence(source, target, operations, copts, |_, _| {})
+}
+
+/// A retained result needs its identical rows after both immutable snapshots leave memory.
+/// Project them while measuring the operation evidence so neither index has to be rebuilt.
+pub fn evidence_with_identical_rows(
+    source: &TableArtifact,
+    target: &TableArtifact,
+    operations: &[Op],
+    copts: &CompareOptions,
+) -> (Evidence, IdenticalIndex) {
+    let mut rows = IdenticalIndex {
+        window_ms: copts.mtime_window_ms,
+        ..Default::default()
+    };
+    let facts = collect_evidence(source, target, operations, copts, |left, right| {
+        rows.paths.push_str(left.path.as_str());
+        rows.entries
+            .push((rows.paths.len(), IdenticalMeasurement::of(left, right)));
+    });
+    (facts, rows)
+}
+
+fn collect_evidence(
+    source: &TableArtifact,
+    target: &TableArtifact,
+    operations: &[Op],
+    copts: &CompareOptions,
+    mut on_identical: impl FnMut(&ObservedFile, &ObservedFile),
+) -> Evidence {
     let ci = copts.case_insensitive;
-    let win = copts.mtime_window_ms;
     let unread = UnreadScope::of(source, target, ci);
-    let (s_files, _) = map_of(source, ObservedEntryKind::File, ci, &unread);
-    let (t_files, _) = map_of(target, ObservedEntryKind::File, ci, &unread);
-    let (s_dirs, _) = map_of(source, ObservedEntryKind::Directory, ci, &unread);
-    let (t_dirs, _) = map_of(target, ObservedEntryKind::Directory, ci, &unread);
+    let (s_files, _) = map_of(source, ObservedEntryKind::File, &unread);
+    let (t_files, _) = map_of(target, ObservedEntryKind::File, &unread);
+    let (s_dirs, _) = map_of(source, ObservedEntryKind::Directory, &unread);
+    let (t_dirs, _) = map_of(target, ObservedEntryKind::Directory, &unread);
 
     let meta = |entry: &ObservedEntry| SideMeta {
         size: entry.size(),
         mtime_ms: entry.mtime_ms(),
     };
-    let look = |files: &BTreeMap<String, &ObservedEntry>,
-                dirs: &BTreeMap<String, &ObservedEntry>,
-                rel: &str|
-     -> Option<SideMeta> {
-        let k = norm_key(rel, ci);
-        files.get(&k).or_else(|| dirs.get(&k)).map(|e| meta(e))
-    };
-
+    let mut path = String::new();
+    let mut from = String::new();
     let metas = operations
         .iter()
         .map(|op| {
-            // On the executing side a move is still called from, on the other side it is already path — each side is looked up under its own name
-            let (s_rel, t_rel) = match (&op.action, &op.side) {
-                (Action::Move, Side::Target) => {
-                    (op.path.as_str(), op.from.as_deref().unwrap_or(&op.path))
+            // A move still has its old name on the executing side. All other lookups share one key.
+            path.clear();
+            append_norm_key(&mut path, &op.path, ci);
+            let (s_key, t_key) = if let (Action::Move, Some(old)) = (&op.action, &op.from) {
+                from.clear();
+                append_norm_key(&mut from, old, ci);
+                match op.side {
+                    Side::Target => (&path, &from),
+                    Side::Source => (&from, &path),
                 }
-                (Action::Move, Side::Source) => {
-                    (op.from.as_deref().unwrap_or(&op.path), op.path.as_str())
-                }
-                _ => (op.path.as_str(), op.path.as_str()),
+            } else {
+                (&path, &path)
             };
             RowMeta {
-                src: look(&s_files, &s_dirs, s_rel),
-                dst: look(&t_files, &t_dirs, t_rel),
+                src: s_files.get(s_key).or_else(|| s_dirs.get(s_key)).map(meta),
+                dst: t_files.get(t_key).or_else(|| t_dirs.get(t_key)).map(meta),
             }
         })
         .collect();
-
     let mut identical_count = 0u64;
     let mut identical_bytes = 0u64;
-    for (k, se) in &s_files {
-        if let Some(te) = t_files.get(k) {
-            if files_equal(se, te, win) {
-                let source_file = se
-                    .as_file()
-                    .expect("the file observation map contains only files");
-                identical_count += 1;
-                identical_bytes += source_file.size;
-            }
-        }
+    for (left, right) in identical_files(&s_files, &t_files, copts.mtime_window_ms) {
+        identical_count += 1;
+        identical_bytes += left.size;
+        on_identical(left, right);
     }
     Evidence {
         metas,
@@ -155,8 +172,24 @@ pub fn evidence_for_operations(
     }
 }
 
+fn identical_files<'a>(
+    source: &'a EntryIndex<'a>,
+    target: &'a EntryIndex<'a>,
+    window_ms: i64,
+) -> impl Iterator<Item = (&'a ObservedFile, &'a ObservedFile)> {
+    source.paired(target).filter_map(move |(left, right)| {
+        let right = right?;
+        files_equal(left, right, window_ms).then(|| {
+            (
+                super::entries::observed_file(left),
+                super::entries::observed_file(right),
+            )
+        })
+    })
+}
+
 /// One "identical on both sides" record. It is not in the plan — it is not an action, it is evidence.
-#[derive(Serialize, Deserialize, Clone, Debug, ts_rs::TS)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, ts_rs::TS)]
 #[cfg_attr(feature = "export-types", ts(export))]
 #[ts(export_to = "../Dev/typescript/core/types/generated/")]
 pub struct IdenticalRow {
@@ -177,8 +210,75 @@ pub struct IdenticalRow {
     pub mtime_outside_window: bool,
 }
 
-/// Files judged identical on both sides, paged in source-side path order. This retained evidence lets
-/// the UI distinguish an identical file from a path absent because it was excluded or unread.
+struct IdenticalMeasurement {
+    size: u64,
+    source_mtime_ms: i64,
+    target_mtime_ms: i64,
+}
+
+impl IdenticalMeasurement {
+    fn of(source: &ObservedFile, target: &ObservedFile) -> Self {
+        Self {
+            size: source.size,
+            source_mtime_ms: source.mtime_ms,
+            target_mtime_ms: target.mtime_ms,
+        }
+    }
+
+    fn row(&self, path: &str, window_ms: i64) -> IdenticalRow {
+        IdenticalRow {
+            path: path.to_owned(),
+            size: self.size,
+            source_mtime_ms: self.source_mtime_ms,
+            target_mtime_ms: self.target_mtime_ms,
+            mtime_outside_window: mtime_outside_window(
+                self.source_mtime_ms,
+                self.target_mtime_ms,
+                window_ms,
+            ),
+        }
+    }
+}
+
+/// End offsets into one UTF-8 buffer keep paths in comparison order without a heap
+/// allocation per file. Only the requested page needs owned wire rows.
+#[derive(Default)]
+pub struct IdenticalIndex {
+    paths: String,
+    entries: Vec<(usize, IdenticalMeasurement)>,
+    window_ms: i64,
+}
+
+impl IdenticalIndex {
+    fn path(&self, index: usize) -> &str {
+        let start = if index == 0 {
+            0
+        } else {
+            self.entries[index - 1].0
+        };
+        &self.paths[start..self.entries[index].0]
+    }
+
+    pub fn page(&self, query: &str, offset: usize, limit: usize) -> (u64, Vec<IdenticalRow>) {
+        let total = self.entries.len();
+        let row = |i: usize| self.entries[i].1.row(self.path(i), self.window_ms);
+        if query.trim().is_empty() {
+            let start = offset.min(total);
+            let end = start.saturating_add(limit).min(total);
+            return (total as u64, (start..end).map(row).collect());
+        }
+        select_identical_page(
+            (0..total).map(|i| (i, self.path(i))),
+            query,
+            offset,
+            limit,
+            |(_, path)| path,
+            |(i, _)| row(i),
+        )
+    }
+}
+
+/// Files judged identical on both sides, in normalized-key order with source-side spelling.
 pub fn identical_page(
     source: &TableArtifact,
     target: &TableArtifact,
@@ -187,50 +287,55 @@ pub fn identical_page(
     offset: usize,
     limit: usize,
 ) -> (u64, Vec<IdenticalRow>) {
-    let case_insensitive = compare_options.case_insensitive;
-    let mtime_window_ms = compare_options.mtime_window_ms;
-    let unread = UnreadScope::of(source, target, case_insensitive);
-    let (source_files, _) = map_of(source, ObservedEntryKind::File, case_insensitive, &unread);
-    let (target_files, _) = map_of(target, ObservedEntryKind::File, case_insensitive, &unread);
-    let normalized_query = query.trim().to_lowercase();
-    let mut total = 0u64;
+    let ci = compare_options.case_insensitive;
+    let window_ms = compare_options.mtime_window_ms;
+    let unread = UnreadScope::of(source, target, ci);
+    let (source_files, _) = map_of(source, ObservedEntryKind::File, &unread);
+    let (target_files, _) = map_of(target, ObservedEntryKind::File, &unread);
+    select_identical_page(
+        identical_files(&source_files, &target_files, window_ms),
+        query,
+        offset,
+        limit,
+        |(source, _)| source.path.as_str(),
+        |(source, target)| {
+            IdenticalMeasurement::of(source, target).row(source.path.as_str(), window_ms)
+        },
+    )
+}
+
+fn select_identical_page<T>(
+    matches: impl Iterator<Item = T>,
+    query: &str,
+    offset: usize,
+    limit: usize,
+    path: impl Fn(&T) -> &str,
+    project: impl Fn(T) -> IdenticalRow,
+) -> (u64, Vec<IdenticalRow>) {
+    let query = query.trim().to_lowercase();
+    let mut total = 0usize;
     let mut rows = Vec::new();
-    for (normalized_path, source_entry) in &source_files {
-        let Some(target_entry) = target_files.get(normalized_path) else {
-            continue;
-        };
-        if !files_equal(source_entry, target_entry, mtime_window_ms) {
-            continue;
+    let mut folded = String::new();
+    for item in matches {
+        if !query.is_empty() {
+            let name = path(&item);
+            if name.is_ascii() {
+                folded.clear();
+                folded.push_str(name);
+                folded.make_ascii_lowercase();
+            } else {
+                folded = name.to_lowercase();
+            }
+            if !folded.contains(&query) {
+                continue;
+            }
         }
-        let source_file = source_entry
-            .as_file()
-            .expect("the source file observation map contains only files");
-        let target_file = target_entry
-            .as_file()
-            .expect("the target file observation map contains only files");
-        if !normalized_query.is_empty()
-            && !source_file
-                .path
-                .as_str()
-                .to_lowercase()
-                .contains(&normalized_query)
-        {
-            continue;
+        if total >= offset && rows.len() < limit {
+            rows.push(project(item));
         }
         total += 1;
-        let result_index = (total - 1) as usize;
-        if result_index >= offset && rows.len() < limit {
-            rows.push(IdenticalRow {
-                path: source_file.path.as_str().to_owned(),
-                size: source_file.size,
-                source_mtime_ms: source_file.mtime_ms,
-                target_mtime_ms: target_file.mtime_ms,
-                mtime_outside_window: (source_file.mtime_ms - target_file.mtime_ms).abs()
-                    > mtime_window_ms,
-            });
-        }
     }
-    (total, rows)
+    (total as u64, rows)
 }
 
 /// Reconstructs a user-reversed operation. Move, directory, conflict, and note operations are not

@@ -1,7 +1,7 @@
 //! Active worker ownership, event transport, and execution-service wiring.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use tauri::Emitter;
@@ -34,7 +34,7 @@ pub(super) enum WorkerCommand {
 pub(super) struct ActiveAutoScan {
     pub(super) binding: AutoScanBinding,
     pub(super) generation: u64,
-    pub(super) commands: mpsc::Sender<WorkerCommand>,
+    pub(super) commands: crossbeam_channel::Sender<WorkerCommand>,
     pub(super) shared: Arc<Mutex<AutoScanShared>>,
     pub(super) events: AutoScanEvents,
     pub(super) join: Option<JoinHandle<()>>,

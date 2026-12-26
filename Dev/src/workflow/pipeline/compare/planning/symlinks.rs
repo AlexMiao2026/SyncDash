@@ -10,22 +10,11 @@ pub(super) fn plan(
     source: &TableArtifact,
     target: &TableArtifact,
     mode: &str,
-    case_insensitive: bool,
+    unread: &UnreadScope,
     operations: &mut Vec<Op>,
 ) {
-    let unread = UnreadScope::of(source, target, case_insensitive);
-    let (source_links, _) = map_of(
-        source,
-        ObservedEntryKind::Symlink,
-        case_insensitive,
-        &unread,
-    );
-    let (target_links, _) = map_of(
-        target,
-        ObservedEntryKind::Symlink,
-        case_insensitive,
-        &unread,
-    );
+    let (source_links, _) = map_of(source, ObservedEntryKind::Symlink, unread);
+    let (target_links, _) = map_of(target, ObservedEntryKind::Symlink, unread);
     let link_operation = |side: Side, action: Action, entry: &ObservedEntry, reason: &str| {
         let symlink = observed_symlink(entry);
         Op {
@@ -42,9 +31,8 @@ pub(super) fn plan(
         }
     };
 
-    for (path, source_entry) in &source_links {
-        let source_entry = *source_entry;
-        match target_links.get(path) {
+    for (source_entry, target_entry) in source_links.paired(&target_links) {
+        match target_entry {
             None => {
                 if matches!(mode, "mirror" | "enrich" | "sync") {
                     operations.push(link_operation(
@@ -55,7 +43,7 @@ pub(super) fn plan(
                     ));
                 }
             }
-            Some(&target_entry) => {
+            Some(target_entry) => {
                 if observed_symlink(source_entry).target != observed_symlink(target_entry).target {
                     match mode {
                         "mirror" => operations.push(link_operation(
@@ -77,9 +65,8 @@ pub(super) fn plan(
         }
     }
 
-    for (path, target_entry) in &target_links {
-        let target_entry = *target_entry;
-        if source_links.contains_key(path) {
+    for (target_entry, source_entry) in target_links.paired(&source_links) {
+        if source_entry.is_some() {
             continue;
         }
         match mode {

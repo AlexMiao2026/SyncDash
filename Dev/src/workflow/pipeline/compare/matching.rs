@@ -6,13 +6,18 @@
 pub(super) mod moves;
 pub(super) mod name_rules;
 
-use std::collections::btree_map::Entry;
-use std::collections::BTreeMap;
+use std::cmp::Ordering;
+use std::ops::Range;
 
-use crate::foundation::text::norm_key;
+use crate::foundation::text::{append_norm_key, norm_key};
 use crate::model::table::{
     FileIdentityObservation, ObservedEntry, ObservedEntryKind, TableArtifact,
 };
+
+// A snapshot stores signed timestamps whose difference can exceed i64::MAX.
+pub(crate) fn mtime_outside_window(left: i64, right: i64, window_ms: i64) -> bool {
+    window_ms < 0 || left.abs_diff(right) > window_ms as u64
+}
 
 pub(super) fn files_equal(a: &ObservedEntry, b: &ObservedEntry, win_ms: i64) -> bool {
     let (Some(a), Some(b)) = (a.as_file(), b.as_file()) else {
@@ -29,7 +34,7 @@ pub(super) fn files_equal(a: &ObservedEntry, b: &ObservedEntry, win_ms: i64) -> 
     }
     match (&a.identity, &b.identity) {
         (FileIdentityObservation::SizeAndMtime, FileIdentityObservation::SizeAndMtime) => {
-            a.size == b.size && (a.mtime_ms - b.mtime_ms).abs() <= win_ms
+            a.size == b.size && !mtime_outside_window(a.mtime_ms, b.mtime_ms, win_ms)
         }
         (left, right) if left.digest().is_some() && right.digest().is_some() => left == right,
         _ => false,
@@ -91,62 +96,239 @@ impl UnreadScope {
         }
     }
 
-    /// Whether an unread subtree lies strictly *under* `path`.
-    ///
-    /// The question only a directory deletion has to ask. Every other operation acts on its own
-    /// path, so keeping unread paths out of the maps is enough; removing a directory also removes
-    /// everything beneath it, so an ancestor deletion would take the subtree nobody was allowed to
-    /// look at with it — the exact loss the suppression exists to prevent, arriving one level up.
-    pub(super) fn encloses_unread(&self, path: &str) -> bool {
-        if self.prefixes.is_empty() {
-            return false;
-        }
-        let key = norm_key(path, self.case_insensitive);
-        self.prefixes.iter().any(|prefix| {
-            prefix.len() > key.len()
-                && prefix.as_bytes()[key.len()] == b'/'
-                && prefix.starts_with(key.as_str())
-        })
+    pub(super) fn is_empty(&self) -> bool {
+        self.prefixes.is_empty()
     }
 
-    /// Whether `path` lies at or under an unread subtree. Whole-segment prefixes only, so `docs`
-    /// covers `docs/a.txt` and leaves `docs-old/a.txt` alone.
-    pub(super) fn covers(&self, path: &str) -> bool {
-        if self.prefixes.is_empty() {
+    /// Deleting an ancestor would delete an unread subtree, even if the subtree itself
+    /// never entered the comparison. Include the slash to skip neighbors like "docs-old".
+    pub(super) fn encloses_unread(&self, path: &str) -> bool {
+        if self.is_empty() {
             return false;
         }
-        let key = norm_key(path, self.case_insensitive);
-        self.prefixes.iter().any(|prefix| {
-            key == *prefix
-                || (key.len() > prefix.len()
-                    && key.as_bytes()[prefix.len()] == b'/'
-                    && key.starts_with(prefix.as_str()))
-        })
+        let mut start = norm_key(path, self.case_insensitive);
+        start.push('/');
+        let first = self.prefixes.partition_point(|prefix| prefix < &start);
+        self.prefixes
+            .get(first)
+            .is_some_and(|path| path.starts_with(&start))
+    }
+
+    pub(super) fn covers(&self, path: &str) -> bool {
+        self.covers_key(&norm_key(path, self.case_insensitive))
+    }
+
+    fn covers_key(&self, mut key: &str) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        loop {
+            if self
+                .prefixes
+                .binary_search_by(|p| p.as_str().cmp(key))
+                .is_ok()
+            {
+                return true;
+            }
+            let Some((parent, _)) = key.rsplit_once('/') else {
+                return false;
+            };
+            key = parent;
+        }
     }
 }
 
-/// Normalized key → entry; on a collision (NFD/NFC or case twins) the first one seen is kept and recorded
-pub(super) fn map_of<'a>(
-    snap: &'a TableArtifact,
-    kind: ObservedEntryKind,
-    ci: bool,
-    unread: &UnreadScope,
-) -> (BTreeMap<String, &'a ObservedEntry>, Vec<String>) {
-    let mut m: BTreeMap<String, &ObservedEntry> = BTreeMap::new();
-    let mut dups = Vec::new();
-    for e in snap.entries.iter().filter(|entry| entry.kind() == kind) {
-        if unread.covers(e.path().as_str()) {
-            continue;
+struct IndexedEntry<'a> {
+    key: Range<usize>,
+    entry: &'a ObservedEntry,
+}
+
+/// ASCII paths can stay in the snapshot when they are already strictly ordered under
+/// the current policy. Any duplicate, out-of-order key or unread scope uses the packed
+/// index so neither collision reporting nor suppression depends on the fast path.
+enum IndexRows<'a> {
+    Ordered {
+        entries: &'a [ObservedEntry],
+        kind: ObservedEntryKind,
+        uppercase: bool,
+    },
+    Packed {
+        keys: String,
+        order: Vec<IndexedEntry<'a>>,
+    },
+}
+
+pub(super) struct EntryIndex<'a>(IndexRows<'a>);
+
+fn ascii_key<'a>(path: &'a str, uppercase: bool, scratch: &'a mut String) -> &'a str {
+    if !uppercase {
+        return path;
+    }
+    scratch.clear();
+    scratch.push_str(path);
+    scratch.make_ascii_uppercase();
+    scratch
+}
+
+fn ordered_ascii(entries: &[ObservedEntry], uppercase: bool) -> bool {
+    let mut previous = String::new();
+    let mut current = String::new();
+    for entry in entries {
+        let path = entry.path().as_str();
+        if !path.is_ascii() {
+            return false;
         }
-        let k = norm_key(e.path().as_str(), ci);
-        match m.entry(k) {
-            Entry::Occupied(_) => dups.push(e.path().as_str().to_owned()),
-            Entry::Vacant(slot) => {
-                slot.insert(e);
+        current.clear();
+        append_norm_key(&mut current, path, uppercase);
+        if current <= previous {
+            return false;
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    true
+}
+
+impl<'a> EntryIndex<'a> {
+    pub(super) fn get(&self, key: &str) -> Option<&'a ObservedEntry> {
+        match &self.0 {
+            IndexRows::Ordered {
+                entries,
+                kind,
+                uppercase,
+            } => {
+                let mut scratch = String::new();
+                let position = entries
+                    .binary_search_by(|entry| {
+                        ascii_key(entry.path().as_str(), *uppercase, &mut scratch).cmp(key)
+                    })
+                    .ok()?;
+                let entry = &entries[position];
+                (entry.kind() == *kind).then_some(entry)
+            }
+            IndexRows::Packed { keys, order } => {
+                let position = order
+                    .binary_search_by(|item| keys[item.key.clone()].cmp(key))
+                    .ok()?;
+                Some(order[position].entry)
             }
         }
     }
-    (m, dups)
+
+    fn iter(&self) -> impl Iterator<Item = (&str, &'a ObservedEntry)> {
+        let len = match &self.0 {
+            IndexRows::Ordered { entries, .. } => entries.len(),
+            IndexRows::Packed { order, .. } => order.len(),
+        };
+        (0..len).filter_map(move |i| match &self.0 {
+            IndexRows::Ordered { entries, kind, .. } => {
+                let entry = &entries[i];
+                (entry.kind() == *kind).then(|| (entry.path().as_str(), entry))
+            }
+            IndexRows::Packed { keys, order } => {
+                let item = &order[i];
+                Some((&keys[item.key.clone()], item.entry))
+            }
+        })
+    }
+
+    pub(super) fn paths(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.iter().map(|(_, entry)| entry.path().as_str())
+    }
+
+    fn needs_uppercase(&self) -> bool {
+        matches!(
+            self.0,
+            IndexRows::Ordered {
+                uppercase: true,
+                ..
+            }
+        )
+    }
+
+    /// A left join in one ordered walk. Each side advances at most once per entry.
+    pub(super) fn paired<'i>(
+        &'i self,
+        other: &'i Self,
+    ) -> impl Iterator<Item = (&'a ObservedEntry, Option<&'a ObservedEntry>)> + 'i {
+        let mut right = other.iter().peekable();
+        let (mut lhs, mut rhs) = (String::new(), String::new());
+        let (fold_left, fold_right) = (self.needs_uppercase(), other.needs_uppercase());
+        self.iter().map(move |(key, left)| {
+            while let Some(&(candidate, _)) = right.peek() {
+                // Exact byte equality implies equality only when both keys have had
+                // the same transformation. A Unicode peer may use the packed index.
+                let ordering = if fold_left == fold_right && key == candidate {
+                    Ordering::Equal
+                } else {
+                    ascii_key(key, fold_left, &mut lhs)
+                        .cmp(ascii_key(candidate, fold_right, &mut rhs))
+                };
+                match ordering {
+                    Ordering::Less => break,
+                    Ordering::Equal => return (left, right.next().map(|(_, entry)| entry)),
+                    Ordering::Greater => {
+                        right.next();
+                    }
+                }
+            }
+            (left, None)
+        })
+    }
 }
 
-// Evidence layer (read-only, for the UI; compare() is unaffected)
+pub(super) fn map_of<'a>(
+    snap: &'a TableArtifact,
+    kind: ObservedEntryKind,
+    unread: &UnreadScope,
+) -> (EntryIndex<'a>, Vec<String>) {
+    let entries = snap.entries.iter().filter(|entry| entry.kind() == kind);
+    let (count, bytes) = entries.clone().fold((0, 0), |(n, bytes), entry| {
+        (n + 1, bytes + entry.path().as_str().len())
+    });
+    if count != 0 && unread.is_empty() && ordered_ascii(&snap.entries, unread.case_insensitive) {
+        return (
+            EntryIndex(IndexRows::Ordered {
+                entries: &snap.entries,
+                kind,
+                uppercase: unread.case_insensitive,
+            }),
+            Vec::new(),
+        );
+    }
+    let mut order = Vec::with_capacity(count);
+    let mut keys = String::with_capacity(bytes);
+    for entry in entries {
+        let start = keys.len();
+        append_norm_key(&mut keys, entry.path().as_str(), unread.case_insensitive);
+        if unread.covers_key(&keys[start..]) {
+            keys.truncate(start);
+            continue;
+        }
+        order.push(IndexedEntry {
+            key: start..keys.len(),
+            entry,
+        });
+    }
+
+    // Equal keys must retain the first observation, including for unsorted input. The
+    // offset is also its original position, which keeps duplicate diagnostics in scan order.
+    order.sort_unstable_by(|a, b| {
+        keys[a.key.clone()]
+            .cmp(&keys[b.key.clone()])
+            .then(a.key.start.cmp(&b.key.start))
+    });
+    let mut duplicates = Vec::new();
+    order.dedup_by(|later, earlier| {
+        if keys[later.key.clone()] != keys[earlier.key.clone()] {
+            return false;
+        }
+        duplicates.push((later.key.start, later.entry.path().as_str()));
+        true
+    });
+    duplicates.sort_unstable_by_key(|&(position, _)| position);
+    let paths = duplicates
+        .into_iter()
+        .map(|(_, path)| path.to_owned())
+        .collect();
+    (EntryIndex(IndexRows::Packed { keys, order }), paths)
+}

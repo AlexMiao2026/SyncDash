@@ -43,7 +43,7 @@ SyncDash/
 │       ├── styles.css          webview stylesheet entry
 │       └── styles/             shared tokens, controls and window styles
 ├── design/                     interactive HTML previews with synthetic data
-├── Script/                     generators, behavior tests, visual checks and architecture audits
+├── Script/                     generators, tests, visual checks, performance fixtures and audits
 ├── tests/                      Rust integration tests
 ├── tools/builder/              cross-platform project Builder adapter
 └── dist/                       committed frontend output embedded by Tauri
@@ -178,6 +178,11 @@ Use **Compare** (F5) to build a plan. The toolbar summarizes the selected action
 hide Jobs or collapse Run Scope to make room for long paths. Both panels keep the current selection.
 The bars beside action and report counts show their share of all differences, including results
 outside the current filters.
+
+Large comparisons render the visible section of the folder tree and table. Scrolling leaves
+the review and its selected rows unchanged. SyncDash keeps the full comparison on disk and
+uses a compact in-memory view for browsing Identical files. See the
+[performance audit](docs/performance.md) for measured costs and limitations.
 
 The result workspace separates three concerns:
 

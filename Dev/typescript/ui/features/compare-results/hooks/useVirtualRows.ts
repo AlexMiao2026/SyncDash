@@ -1,29 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { projectLogicalScrollTop, projectVirtualGeometry } from '#ui/features/compare-results/model/virtualGeometry.ts';
+import { projectLogicalScrollTop, projectVirtualGeometry, rowIndexAtOffset } from '#ui/features/compare-results/model/virtualGeometry.ts';
 import type { RefObject } from 'react';
 import type { RowSpec } from '#core/domain/compare/grouping.ts';
 
 // Row offsets stay in the logical result space while virtualGeometry projects them onto a bounded
 // browser scroll canvas. Live DOM measurements keep that mapping aligned with the active row layout.
 const OVERSCAN_ROWS = 8;
-
-function rowIndexAtOffset(
-  rowOffsets: Float64Array,
-  rowCount: number,
-  logicalOffset: number,
-): number {
-  let lowerBound = 0;
-  let upperBound = rowCount - 1;
-  while (lowerBound < upperBound) {
-    const midpoint = (lowerBound + upperBound + 1) >> 1;
-    if (rowOffsets[midpoint] <= logicalOffset) {
-      lowerBound = midpoint;
-    } else {
-      upperBound = midpoint - 1;
-    }
-  }
-  return lowerBound;
-}
 
 export interface VirtualWindow {
   from: number;

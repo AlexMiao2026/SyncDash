@@ -28,14 +28,14 @@ export type RowSpec =
     bytes: number;
   };
 
-/// One node in the directory trie. `directIndices` owns every row exactly once; aggregates cover the
+/// The first `directCount` entries of a subtree's range are its own operations. Aggregates cover the
 /// complete in-scope subtree. The synthetic forest root is not represented. A root-path node is
 /// shown only when root-level files exist and remains a sibling of real top-level folders, rather
 /// than becoming a select/collapse handle for the whole tree.
 export interface FolderNode {
   path: string;
   depth: number;
-  directIndices: number[];
+  directCount: number;
   children: FolderNode[];
   firstPlanIndex: number;
   start: number;
@@ -131,7 +131,8 @@ export function buildLayout(input: LayoutInput): PlanLayout {
 
   const roots: WorkFolder[] = [];
   const folderByPath = new Map<string, WorkFolder>();
-  let nextId = 0;
+  // These per-folder buckets are scratch storage. Only displayOrder survives the build.
+  const directByFolder: number[][] = [];
 
   const makeFolder = (
     path: string,
@@ -140,9 +141,10 @@ export function buildLayout(input: LayoutInput): PlanLayout {
     parent: WorkFolder | null,
   ): WorkFolder => {
     const node: WorkFolder = {
-      id: nextId++, path, depth, directIndices: [], children: [], firstPlanIndex,
+      id: directByFolder.length, path, depth, directCount: 0, children: [], firstPlanIndex,
       start: 0, end: 0, count: 0, executableCount: 0, bytes: 0,
     };
+    directByFolder.push([]);
     folderByPath.set(path, node);
     if (parent) parent.children.push(node); else roots.push(node);
     return node;
@@ -176,15 +178,15 @@ export function buildLayout(input: LayoutInput): PlanLayout {
 
   for (const index of inScopeIndices) {
     const owner = ensureFolder(owningFolderOf(effectiveOperation(plan, reversedRows, index)), index);
-    owner.directIndices.push(index);
+    directByFolder[owner.id].push(index);
   }
 
   // Folder sort aggregates are held once in compact parallel arrays. Keeping a descendant-index
   // array on every ancestor would grow as rows x path depth on exactly the large trees that need
   // virtualization most.
-  const folderMissing = new Int8Array(nextId);
-  const folderNumber = new Float64Array(sort && !isText ? nextId : 0);
-  const folderText: string[] = new Array(sort && isText ? nextId : 0);
+  const folderMissing = new Int8Array(sort ? directByFolder.length : 0);
+  const folderNumber = new Float64Array(sort && !isText ? directByFolder.length : 0);
+  const folderText: string[] = new Array(sort && isText ? directByFolder.length : 0);
   const fold = sort ? keySpec(sort.key).fold : null;
   const rankFolder: Rank | null = !sort ? null
     : (isText || fold === 'dir')
@@ -203,15 +205,16 @@ export function buildLayout(input: LayoutInput): PlanLayout {
 
   for (let position = postorder.length - 1; position >= 0; position--) {
     const node = postorder[position];
-    if (compareRows) node.directIndices.sort(compareRows);
+    const direct = directByFolder[node.id];
+    if (compareRows) direct.sort(compareRows);
+    node.directCount = direct.length;
 
-    // firstPlanIndex is maintained while building the trie. Spreading a very large directIndices
-    // array into Math.min would overflow the JavaScript call stack.
+    // Spreading all indices into Math.min could overflow the JavaScript call stack.
     let firstPlanIndex = node.firstPlanIndex;
-    let count = node.directIndices.length;
+    let count = node.directCount;
     let executableCount = 0;
     let bytes = 0;
-    for (const index of node.directIndices) {
+    for (const index of direct) {
       const operation = effectiveOperation(plan, reversedRows, index);
       if (isExecutableOperation(operation)) executableCount++;
       bytes += operation.size ?? 0;
@@ -246,7 +249,7 @@ export function buildLayout(input: LayoutInput): PlanLayout {
           else if (fold === 'min') num = Math.min(num, value);
           else num = Math.max(num, value);
         };
-        for (const index of node.directIndices) {
+        for (const index of direct) {
           take(rowMissing[index], rowNumber[index], rowText[index]);
         }
         for (const child of node.children) {
@@ -270,16 +273,17 @@ export function buildLayout(input: LayoutInput): PlanLayout {
 
   // One shared DFS order makes every subtree a compact range. It powers CSV order, recursive
   // checkbox state, and rendering while storing each operation index only once.
-  const displayOrder: number[] = [];
+  const displayOrder: number[] = new Array(inScopeIndices.length);
+  let cursor = 0;
   const preorder: WorkFolder[] = [];
   for (let rootIndex = roots.length - 1; rootIndex >= 0; rootIndex--) {
     preorder.push(roots[rootIndex]);
   }
   while (preorder.length > 0) {
     const node = preorder.pop()!;
-    node.start = displayOrder.length;
+    node.start = cursor;
     // Do not spread: a single flat directory can hold more rows than V8 accepts as call arguments.
-    for (const index of node.directIndices) displayOrder.push(index);
+    for (const index of directByFolder[node.id]) displayOrder[cursor++] = index;
     // DFS makes the subtree contiguous, and count was already aggregated bottom-up.
     node.end = node.start + node.count;
     for (let childIndex = node.children.length - 1; childIndex >= 0; childIndex--) {
@@ -307,7 +311,9 @@ export function flattenLayout(layout: PlanLayout, collapsed: ReadonlySet<string>
       executableCount: node.executableCount, bytes: node.bytes,
     });
     if (collapsed.has(node.path)) continue;
-    for (const index of node.directIndices) rows.push(index);
+    for (let position = node.start; position < node.start + node.directCount; position++) {
+      rows.push(layout.displayOrder[position]);
+    }
     for (let childIndex = node.children.length - 1; childIndex >= 0; childIndex--) {
       pending.push(node.children[childIndex]);
     }

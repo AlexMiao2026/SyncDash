@@ -18,7 +18,7 @@ import type { PlanHeader } from '#core/types/generated/PlanHeader.ts';
 import type { CompareRunFaults } from '#core/domain/compare/compareProgress.ts';
 import { autoScanButtonLabel } from '#core/application/autoscan/autoscan.ts';
 import { ScanFaultIndicator } from '#ui/features/compare-results/components/ScanFaultIndicator.tsx';
-import type { SelectedRunStats } from '#ui/features/compare-results/model/selectedRunStats.ts';
+import type { ApplyReviewTotals } from '#ui/features/apply-review/model/applyReviewTotals.ts';
 
 interface ToolbarProps {
   job: JobDto | null;
@@ -33,7 +33,7 @@ interface ToolbarProps {
   /// once a plan exists — and survives, unlike the status line that first announced them.
   runFaults: CompareRunFaults;
   executableCount: number;
-  stats: SelectedRunStats | null;
+  stats: ApplyReviewTotals | null;
   busy: boolean;
   canSync: boolean;
   applyBlockedMessage: string | null;

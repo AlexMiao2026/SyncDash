@@ -6,6 +6,8 @@
 //! that a stored result this build cannot validate is set aside at startup: never restored, never
 //! deleted, reported with its reason, and without keeping the results that do validate from opening.
 
+mod performance;
+
 use std::io::Write as _;
 use std::path::PathBuf;
 
@@ -117,6 +119,41 @@ fn rewrite_manifest(
         format!("{schema},\"checksum\":\"{index_checksum}\",\"state\":{state}}}\n"),
     )
     .unwrap();
+}
+
+#[test]
+fn identical_review_and_plan_survive_hot_reads_and_cold_restore() {
+    let directory = TestDirectory::new("identical-review");
+    let repository = open(&directory);
+    let result = recordings(110);
+    let identity = result.owner.identity.clone();
+    let review = |repository: &CompareResultRepository| {
+        let page = repository
+            .identical_page(&identity, "  SESSION 001  ", 2, 3)
+            .unwrap();
+        assert_eq!(page.total, 8);
+        assert_eq!(page.rows.len(), 3);
+        for (row, index) in page.rows.iter().zip([103_u64, 104, 106]) {
+            assert_eq!(
+                row.path,
+                format!("Recordings/Session 001/Track {index:05}.wav")
+            );
+            assert_eq!(row.size, 65_536 + index);
+            assert_eq!(row.source_mtime_ms, 1_700_000_000_000 + index as i64);
+            assert_eq!(row.target_mtime_ms, row.source_mtime_ms);
+            assert!(!row.mtime_outside_window);
+        }
+        let retained = repository.require_exact(&identity).unwrap();
+        let plan = serde_json::to_value(retained.plan()).unwrap();
+        assert_eq!(plan["ops"].as_array().unwrap().len(), 22);
+        assert_eq!(plan["metas"].as_array().unwrap().len(), 22);
+        assert_eq!(plan["identical_count"], 88);
+        plan
+    };
+    publish(&repository, result);
+    let hot = review(&repository);
+    drop(repository);
+    assert_eq!(review(&open(&directory)), hot);
 }
 
 #[test]

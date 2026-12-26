@@ -1,7 +1,7 @@
 //! Worker generation start, stop, rebinding, and status queries.
 
 use std::path::PathBuf;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 
 use super::transition::deactivate_generation;
 use super::AutoScanController;
@@ -31,7 +31,7 @@ impl AutoScanController {
             ticket: AutoScanTicketLifecycle::Idle,
         }));
         let initial = shared.lock().unwrap().snapshot();
-        let (commands, receiver) = mpsc::channel();
+        let (commands, receiver) = crossbeam_channel::unbounded();
         let worker_shared = shared.clone();
         let worker_binding = binding.clone();
         let worker_execution = self.execution.clone();

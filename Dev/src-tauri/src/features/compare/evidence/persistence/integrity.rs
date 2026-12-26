@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use super::super::model::result::CompareResultVersion;
+use super::super::model::result::CompareResultArtifact;
 use super::artifact_codec::write_result_body;
 use super::error::invalid_data;
 use super::index_validation::validate_index_state;
@@ -49,6 +49,8 @@ pub(super) fn checksum<T: Serialize>(domain: &[u8], value: &T) -> std::io::Resul
     Ok(hasher.finalize().to_hex().to_string())
 }
 
-pub(super) fn calculate_result_checksum(version: &CompareResultVersion) -> std::io::Result<String> {
+pub(super) fn calculate_result_checksum(
+    version: &CompareResultArtifact,
+) -> std::io::Result<String> {
     write_result_body(&mut std::io::sink(), version)
 }

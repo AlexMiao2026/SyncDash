@@ -17,6 +17,7 @@ mod planning;
 mod policy;
 
 pub use conflicts::{conflict_name, is_conflict_copy};
+pub(crate) use matching::mtime_outside_window;
 pub use planning::compare;
 pub use policy::{CompareOptions, ConflictPolicy, MTIME_SLACK_MS};
 

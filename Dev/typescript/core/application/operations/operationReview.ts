@@ -2,7 +2,6 @@ import type { AuthorizationDto } from '#core/types/generated/AuthorizationDto.ts
 import type { CompareIdentity } from '#core/types/generated/CompareIdentity.ts';
 import type { OperationApprovalDto } from '#core/types/generated/OperationApprovalDto.ts';
 import type { OperationReviewDto } from '#core/types/generated/OperationReviewDto.ts';
-import type { ReviewedRowDecisionDto } from '#core/types/generated/ReviewedRowDecisionDto.ts';
 
 export interface ReviewRequestFence {
   key: string;
@@ -268,19 +267,38 @@ export function compareReviewKey(jobId: string, configRevision: string, targetIn
   return JSON.stringify(['compare', jobId, configRevision, targetIndex]);
 }
 
-export function normalizedReviewedRowDecisions(
-  reviewedRowDecisions: ReviewedRowDecisionDto[],
-): Array<[number, boolean]> {
-  const decisions = reviewedRowDecisions.map(
-    (decision) => [decision.index, decision.direction_reversed] as [number, boolean],
-  );
-  decisions.sort((left, right) => left[0] - right[0]);
-  for (let index = 1; index < decisions.length; index += 1) {
-    if (decisions[index - 1]![0] === decisions[index]![0]) {
-      throw new Error(`duplicate reviewed row index ${decisions[index]![0]}`);
+export interface ReviewSelection {
+  indices: number[];
+  reversedRows: boolean[];
+}
+
+// Each triple identifies an inclusive range of consecutive plan indices with one direction.
+// This is lossless even when adjacent rows alternate directions. The usual plan order needs
+// neither a sorted copy nor a wire object for every selected action.
+function reviewedRanges({ indices, reversedRows }: ReviewSelection): number[] {
+  let ordered = indices;
+  for (let i = 1; i < indices.length; i++) {
+    if (indices[i] < indices[i - 1]) {
+      ordered = [...indices].sort((left, right) => left - right);
+      break;
     }
   }
-  return decisions;
+  const ranges: number[] = [];
+  let previous = -1;
+  for (const index of ordered) {
+    if (!Number.isSafeInteger(index) || index < 0 || typeof reversedRows[index] !== 'boolean') {
+      throw new Error(`invalid reviewed row index ${index}`);
+    }
+    if (index === previous) throw new Error(`duplicate reviewed row index ${index}`);
+    const direction = reversedRows[index] ? 1 : 0;
+    if (index === previous + 1 && ranges[ranges.length - 1] === direction) {
+      ranges[ranges.length - 2] = index;
+    } else {
+      ranges.push(index, index, direction);
+    }
+    previous = index;
+  }
+  return ranges;
 }
 
 export function applyReviewKey(
@@ -289,7 +307,7 @@ export function applyReviewKey(
   configRevision: string,
   targetIndex: number,
   verificationEpoch: number,
-  reviewedRowDecisions: ReviewedRowDecisionDto[],
+  selection: ReviewSelection,
 ): string {
   return JSON.stringify([
     'apply',
@@ -302,6 +320,6 @@ export function applyReviewKey(
     configRevision,
     targetIndex,
     verificationEpoch,
-    normalizedReviewedRowDecisions(reviewedRowDecisions),
+    reviewedRanges(selection),
   ]);
 }
