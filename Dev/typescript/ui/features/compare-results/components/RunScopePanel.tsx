@@ -37,10 +37,11 @@ function resultCountLabel(count: number): string {
 function ResultTypeFacet(props: {
   resultType: ResultType;
   count: number;
+  total: number;
   selected: boolean;
   onToggle: (resultType: ResultType) => void;
 }) {
-  const { resultType, count, selected, onToggle } = props;
+  const { resultType, count, total, selected, onToggle } = props;
   const definition = RESULT_TYPE_DEFINITIONS[resultType];
   const disabled = count === 0 && !selected;
   return (
@@ -53,11 +54,13 @@ function ResultTypeFacet(props: {
         count === 0 && 'zero',
       ].filter(Boolean).join(' ')}
       aria-pressed={selected}
+      title={`${resultCountLabel(count)} of ${formatCount(total)} found`}
       aria-label={`${definition.pluralLabel}: ${resultCountLabel(count)}. ${selected ? 'Remove' : 'Add'} this run-scope filter.`}
       disabled={disabled}
       onClick={() => onToggle(resultType)}
     >
       <span className="run-scope-facet-label">{RESULT_TYPE_ICON[resultType]}{definition.pluralLabel}</span>
+      <progress aria-hidden="true" max={total} value={count} />
       <span className="run-scope-facet-count">{formatCount(count)}</span>
     </button>
   );
@@ -186,6 +189,7 @@ export function RunScopePanel(props: RunScopePanelProps) {
       key={resultType}
       resultType={resultType}
       count={model.countByResultType[resultType]}
+      total={total}
       selected={selectedResultTypes.has(resultType)}
       onToggle={toggleResultType}
     />
@@ -193,23 +197,26 @@ export function RunScopePanel(props: RunScopePanelProps) {
 
   return (
     <aside className={'run-scope-panel' + (collapsed ? ' collapsed' : '')} aria-label="Run Scope">
-      <button
-        type="button"
-        className="icon-btn run-scope-toggle"
-        title={collapsed ? 'Expand Run Scope' : 'Collapse Run Scope'}
-        aria-label={collapsed ? 'Expand Run Scope' : 'Collapse Run Scope'}
-        aria-expanded={!collapsed}
-        onClick={onToggleCollapsed}
-      >{collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button>
+      <header className="run-scope-head">
+        {!collapsed && (
+          <>
+            <span>Run Scope</span>
+            <button type="button" className="run-scope-clear-all" onClick={onClearRunScope}>
+              <X size={12} /> Clear Scope
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          className="icon-btn run-scope-toggle"
+          title={collapsed ? 'Expand Run Scope' : 'Collapse Run Scope'}
+          aria-label={collapsed ? 'Expand Run Scope' : 'Collapse Run Scope'}
+          aria-expanded={!collapsed}
+          onClick={onToggleCollapsed}
+        >{collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}</button>
+      </header>
 
       <div className="run-scope-body">
-        <header className="run-scope-head">
-          <span>Run Scope</span>
-          <button type="button" className="run-scope-clear-all" onClick={onClearRunScope}>
-            <X size={12} /> Clear Scope
-          </button>
-        </header>
-
         <button
           type="button"
           className={'run-scope-any' + (selectedResultTypes.size === 0 ? ' on' : '')}

@@ -99,7 +99,6 @@ export function ProgressPageController() {
   return (
     <ProgressPageView
       runState={session.currentRunState}
-      runStateRef={session.runStateRef}
       presentation={presentation}
       runRejectionMessage={launch.runRejectionMessage}
       formatByteRate={session.formatByteRate}

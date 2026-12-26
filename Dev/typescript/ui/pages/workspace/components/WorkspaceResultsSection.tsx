@@ -10,7 +10,7 @@ import { Placeholder } from '#ui/shared/components/feedback/Placeholder.tsx';
 
 interface WorkspaceResultsSectionProps {
   plan: PlanDto | null;
-  selectedJobName: string | null;
+  hasSelectedJob: boolean;
   resultView: CompareResultView;
   hasDifferences: boolean;
   compareActive: boolean;
@@ -26,7 +26,7 @@ interface WorkspaceResultsSectionProps {
 
 export function WorkspaceResultsSection({
   plan,
-  selectedJobName,
+  hasSelectedJob,
   resultView,
   hasDifferences,
   compareActive,
@@ -64,16 +64,16 @@ export function WorkspaceResultsSection({
           ) : plan ? (
             <Placeholder
               icon={<CircleCheck size={26} className="icon-ok" />}
-              title="No Differences in the Compared Scope"
-              description="No synchronization actions are planned. Identical lists matching files; the status bar preserves excluded and unread counts."
+              title="No differences in this scope"
+              description="No changes are planned. Open Identical to see matching files. Check exclusions and scan warnings before assuming all files match."
             />
           ) : (
             <Placeholder
               icon={<FolderSearch size={26} />}
-              title={selectedJobName ? `Ready — ${selectedJobName}` : 'No Job Selected'}
-              description={selectedJobName
-                ? 'Press Compare (F5 or Ctrl+R) to walk both roots and build a plan.'
-                : 'Pick a job on the left, then press Compare (F5 or Ctrl+R).'}
+              title={hasSelectedJob ? 'Ready to compare' : 'Select a job'}
+              description={hasSelectedJob
+                ? 'Compare both folders with F5 or Ctrl+R to review changes before applying them.'
+                : 'Choose a saved job or create one in Jobs to compare two folders.'}
             />
           )}
         </div>

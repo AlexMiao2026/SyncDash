@@ -21,6 +21,7 @@ export function useWorkspacePanels() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [advancedFiltersAnchor, setAdvancedFiltersAnchor] = useState<DOMRect | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [jobsOpen, setJobsOpen] = useState(true);
   const [logOpen, setLogOpen] = useState(false);
   const [logReload, setLogReload] = useState(0);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
@@ -62,6 +63,7 @@ export function useWorkspacePanels() {
     editor,
     editorApi,
     forgetRequest,
+    jobsOpen,
     logOpen,
     logReload,
     resetTransientPanels,
@@ -74,6 +76,7 @@ export function useWorkspacePanels() {
     setEditor,
     setEditorScope,
     setForgetRequest,
+    setJobsOpen,
     setLogOpen,
     setLogReload,
     setPathScope,

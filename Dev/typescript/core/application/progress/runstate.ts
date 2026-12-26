@@ -90,10 +90,34 @@ export function newRunState(runId = -1, startedAtMs = 0): RunState {
   };
 }
 
-export function activeElapsedMs(state: RunState): number {
-  const now = Date.now();
-  const currentPauseMs = state.pausedSince ? now - state.pausedSince : 0;
-  return Math.max(0, now - state.startedAtMs - state.pausedMs - currentPauseMs);
+export function progressClockRunning(state: RunState): boolean {
+  return state.running && !state.pausedSince;
+}
+
+function eventElapsedMs(state: RunState, timestampMs: number): number {
+  const until = state.pausedSince ? Math.min(timestampMs, state.pausedSince) : timestampMs;
+  return Math.max(0, until - state.startedAtMs - (state.summary?.paused_ms ?? state.pausedMs));
+}
+
+export function activeElapsedMs(state: RunState, timestampMs = Date.now()): number {
+  // Rust's elapsed_ms includes preparation before the first event. Keep every chart point on
+  // the event timeline, even at Summary. Worker timestamps can arrive out of order.
+  const elapsed = eventElapsedMs(state, state.summary?.ts_ms ?? timestampMs);
+  return Math.max(elapsed, state.samples.at(-1)?.activeElapsedMs ?? 0);
+}
+
+export function reconcileProgressPause(
+  state: RunState,
+  event: Extract<RunProgressEvent, { kind: 'resumed' | 'summary' }>,
+): void {
+  state.pausedSince = 0;
+  const previous = state.pausedMs;
+  state.pausedMs = event.paused_ms;
+  if (state.pausedMs <= previous) return;
+  // Replay can deliver a cumulative pause total after earlier counters. Drop points beyond
+  // the corrected clock because the original pause intervals are unavailable.
+  const elapsed = eventElapsedMs(state, event.ts_ms);
+  while ((state.samples.at(-1)?.activeElapsedMs ?? 0) > elapsed) state.samples.pop();
 }
 
 export function completionPercent(state: RunState): number {

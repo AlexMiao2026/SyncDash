@@ -9,7 +9,7 @@ import {
   FolderTree,
   List,
   ListFilter,
-  Route,
+  Search,
   Trash2,
   X,
 } from 'lucide-react';
@@ -124,7 +124,7 @@ function SegmentedControl(props: {
   const { labelId, label, options } = props;
   return (
     <div className="segmented-control" role="group" aria-labelledby={labelId}>
-      <span id={labelId} className="segmented-label">{label}</span>
+      <span id={labelId} className="sr-only">{label}</span>
       {options.map((option) => (
         <button
           key={option.key}
@@ -306,10 +306,11 @@ export function ResultBar(props: ResultBarProps) {
           <div className="result-bar-query">
             <div className="result-bar-search-wrap">
               <label className="sr-only" htmlFor={`${tabLabelId}-search`}>Search Differences</label>
+              <Search size={13} aria-hidden="true" />
               <input
                 ref={searchRef}
                 id={`${tabLabelId}-search`}
-                className="result-bar-search mono"
+                className="result-bar-search"
                 type="search"
                 placeholder="Search paths and reasons…"
                 title="Search by path, source path, or reason (Ctrl+F)"
@@ -364,13 +365,14 @@ export function ResultBar(props: ResultBarProps) {
               <button
                 type="button"
                 className="btn result-bar-folder-fold"
+                aria-label={anyCollapsed ? 'Expand folders' : 'Collapse folders'}
                 title={anyCollapsed ? 'Expand every folder in the tree' : 'Collapse every folder in the tree'}
                 onClick={onToggleFold}
               >
                 {anyCollapsed
                   ? <ChevronsUpDown size={13} aria-hidden="true" />
                   : <ChevronsDownUp size={13} aria-hidden="true" />}
-                {anyCollapsed ? 'Expand Folders' : 'Collapse Folders'}
+                <span>{anyCollapsed ? 'Expand Folders' : 'Collapse Folders'}</span>
               </button>
             )}
 
@@ -395,7 +397,7 @@ export function ResultBar(props: ResultBarProps) {
 
             <SegmentedControl
               labelId={pathLabelId}
-              label={<><Route size={13} aria-hidden="true" />Paths</>}
+              label="Paths"
               options={[
                 {
                   key: 'relative',

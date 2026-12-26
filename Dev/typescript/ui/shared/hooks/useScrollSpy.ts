@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 /// Height of the sticky section heading. The activation line sits just under it, so a section
 /// becomes current when its *heading* reaches the top of the pane, not when its first row does.
-/// Tracks .ed-section-title's rendered height in styles.css.
+/// Tracks the sticky heading in styles/overlays.css.
 const STICKY_H = 30;
 
 /// Ceiling on how long the rail stays pinned to a clicked section during the smooth scroll, for the
@@ -69,7 +69,7 @@ export function useScrollSpy(scrollPane: HTMLElement | null, sectionIds: string[
       return;
     }
 
-    // offsetTop is pane-relative only because .ed-pane is positioned — see styles.css
+    // offsetTop is pane-relative because styles/overlays.css positions .ed-pane.
     const activationLine = scrollPane.scrollTop + STICKY_H + 8;
     let measuredActiveSectionId = sectionIds[0];
     for (const sectionId of sectionIds) {

@@ -1,0 +1,28 @@
+:root:not([data-theme="dark"]) {
+  color-scheme: light;
+  --primary-ink: #151722;
+  --secondary-ink: #505260;
+  --line: #cecfd5;
+  --pane: #f1f1f5;
+  --highlight: #dfe0e6;
+  --aqua: #005e50;
+  --mauve: #6334ac;
+  --gold: #704900;
+  --sky: #29558f;
+  --danger: #981a30;
+  --on-accent: #ffffff;
+  --window:
+    radial-gradient(450px at 23% 28%, rgb(146 64 12 / .04), transparent),
+    radial-gradient(490px at 100% 0, rgb(99 52 172 / .025), transparent),
+    linear-gradient(#efefef, #f8f8f8);
+  --glass: rgb(255 255 255 / .55);
+  --glass-hover: rgb(255 255 255 / .9);
+  --glass-edge: rgb(21 23 34 / .14);
+  --shadow: 0 6px 24px rgb(21 23 34 / .13);
+  --shadow-lg: 0 24px 64px rgb(21 23 34 / .24);
+  --scrim: rgb(21 23 34 / .32);
+  --bg: #fafafc;
+  --surface: #ffffff;
+  --text-3: #565966;
+  --border-strong: #b4b5bf;
+}

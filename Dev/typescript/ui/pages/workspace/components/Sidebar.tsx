@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Circle, Pencil, Plus } from 'lucide-react';
-import { formatRelativeTimestamp } from '#core/shared/format.ts';
+import { ArrowRightLeft, Circle, Pencil, Plus } from 'lucide-react';
+import { formatCount, formatRelativeTimestamp } from '#core/shared/format.ts';
 import { isRovingFocusKey, rovingFocusIndex } from '#ui/shared/components/a11y.ts';
 import type { JobDto } from '#core/types/generated/JobDto.ts';
 import type { RunRecord } from '#core/types/generated/RunRecord.ts';
@@ -25,7 +25,7 @@ function LastRunSummary({ record }: { record: RunRecord }) {
   const outcomeClass = record.errors > 0 ? 'err' : record.cancelled ? 'warn' : 'ok';
   const stale = Date.now() - record.ts_ms > 7 * 86400_000;
   const outcomeSuffix = record.errors > 0
-    ? ` · ${record.errors} errors`
+    ? ` · ${formatCount(record.errors)} ${record.errors === 1 ? 'error' : 'errors'}`
     : record.cancelled
       ? ' · cancelled'
       : '';
@@ -34,7 +34,7 @@ function LastRunSummary({ record }: { record: RunRecord }) {
       {/* Filled rather than outlined: at 7px an outlined ring reads as a smudge, and this dot is
           carrying the whole outcome of the last run */}
       <span className={'dot ' + outcomeClass} aria-hidden="true"><Circle size={7} fill="currentColor" strokeWidth={0} /></span>
-      {formatRelativeTimestamp(record.ts_ms)} · {record.done} items{outcomeSuffix}
+      {formatRelativeTimestamp(record.ts_ms)} · {formatCount(record.done)} {record.done === 1 ? 'item' : 'items'}{outcomeSuffix}
     </span>
   );
 }
@@ -63,8 +63,9 @@ export function Sidebar(props: SidebarProps) {
   };
 
   return (
-    <aside className="sidebar" aria-label="SyncDash jobs">
-      <div className="brand">Sync<span>Dash</span></div>
+    <aside id="workspace-jobs" className="sidebar" aria-label="SyncDash jobs">
+      <div className="brand"><ArrowRightLeft size={21} aria-hidden="true" />SyncDash</div>
+      <div className="jobs-title">Jobs <span>{formatCount(jobs.length)}</span></div>
       <nav className="joblist" aria-label="Jobs">
         {jobs.map((job, index) => {
           const active = currentJobId === job.job_id;
@@ -86,12 +87,17 @@ export function Sidebar(props: SidebarProps) {
             >
               <span className="jrow1">
                 <span className="name">{job.name}</span>
-                {job.is_peer_job && <span className="rbadge">peer</span>}
-                {job.rigor && job.rigor !== 'standard' && <span className="rigor">{job.rigor}</span>}
                 <span className={'mode ' + job.mode}>{job.mode}</span>
               </span>
+              {(job.is_peer_job || (job.rigor && job.rigor !== 'standard')) && (
+                <span className="job-options">
+                  {job.is_peer_job && <span className="rbadge">Peer</span>}
+                  {job.rigor && job.rigor !== 'standard' && <span className="rigor">{job.rigor}</span>}
+                </span>
+              )}
               {latestRunByJobId[job.job_id]
-                && <LastRunSummary record={latestRunByJobId[job.job_id]} />}
+                ? <LastRunSummary record={latestRunByJobId[job.job_id]} />
+                : <span className="jrow2">{formatCount(job.targets.length)} {job.targets.length === 1 ? 'target' : 'targets'}</span>}
             </button>
             <button
               type="button"

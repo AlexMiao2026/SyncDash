@@ -1,5 +1,5 @@
 import { isCountedEvent } from '#core/domain/runs/runEvents.ts';
-import { humanDuration, humanSize } from '#core/shared/format.ts';
+import { formatCount, humanDuration, humanSize } from '#core/shared/format.ts';
 import {
   calculateWindowRate,
   completionPercent,
@@ -39,19 +39,21 @@ export function formatStageProgress(event: RunProgressEvent): string {
   const byteTotal = counted?.bytes_total ?? 0;
   const completedItems = counted && 'items_done' in counted ? counted.items_done : 0;
   const completedBytes = humanSize(counted && 'bytes_done' in counted ? counted.bytes_done : 0);
-  const itemProgress = itemTotal ? `${completedItems} / ${itemTotal}` : `${completedItems}`;
+  const itemProgress = itemTotal
+    ? `${formatCount(completedItems)} / ${formatCount(itemTotal)}`
+    : formatCount(completedItems);
   const byteProgress = byteTotal ? `${completedBytes} / ${humanSize(byteTotal)}` : completedBytes;
-  return `${itemProgress} items · ${byteProgress}`;
+  return `${itemProgress} ${(itemTotal || completedItems) === 1 ? 'item' : 'items'} · ${byteProgress}`;
 }
 
 function formatCompletedRunStatus(summary: NonNullable<RunState['summary']>): string {
-  if (summary.cancelled) {
-    return `Cancelled — ${summary.done} applied, ${summary.skipped} skipped`;
-  }
+  const counts = `${formatCount(summary.done)} applied, ${formatCount(summary.skipped)} skipped`;
+  const duration = `${humanDuration(summary.elapsed_ms)} elapsed`;
+  if (summary.cancelled) return `Canceled — ${counts} · ${duration}`;
   return [
-    `Done — ${summary.done} applied, ${summary.skipped} skipped, ${summary.errors} errors`,
-    humanSize(summary.bytes_done ?? 0),
-    humanDuration(summary.elapsed_ms ?? 0),
+    `Done — ${counts}, ${formatCount(summary.errors)} ${summary.errors === 1 ? 'error' : 'errors'}`,
+    humanSize(summary.bytes_done),
+    duration,
   ].join(' · ');
 }
 

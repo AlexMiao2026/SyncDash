@@ -1,12 +1,15 @@
 import {
   ArrowLeftRight,
+  ClipboardCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   ScrollText,
   Sigma,
   Timer,
 } from 'lucide-react';
 import { MODE_SUMMARIES, RIGOR_SUMMARIES } from '#core/domain/jobs/formSchema.ts';
-import { humanSize } from '#core/shared/format.ts';
+import { formatCount, humanSize } from '#core/shared/format.ts';
 import { RESULT_TYPE_ICON } from '#ui/shared/icons/compareIcons.tsx';
 import type { ReactNode } from 'react';
 import type { JobDto } from '#core/types/generated/JobDto.ts';
@@ -19,6 +22,9 @@ import type { SelectedRunStats } from '#ui/features/compare-results/model/select
 
 interface ToolbarProps {
   job: JobDto | null;
+  jobsOpen: boolean;
+  onToggleJobs: () => void;
+  logOpen: boolean;
   hasPlan: boolean;
   /// The current plan's header, for the scan-fault mark. Null before the first compare, and the
   /// mark renders nothing when the scan saw both trees whole.
@@ -47,7 +53,7 @@ function RunStat(props: { className?: string; icon: ReactNode; value: number | s
   const zero = value === 0 || value === '0 B';
   return (
     <span className={'st' + (className ? ` ${className}` : '') + (zero ? ' zero' : '')} title={title}>
-      {icon}<b>{value}</b>
+      {icon}<span className="sr-only">{title} </span><b>{typeof value === 'number' ? formatCount(value) : value}</b>
     </span>
   );
 }
@@ -55,6 +61,9 @@ function RunStat(props: { className?: string; icon: ReactNode; value: number | s
 export function Toolbar(props: ToolbarProps) {
   const {
     job,
+    jobsOpen,
+    onToggleJobs,
+    logOpen,
     hasPlan,
     planHeader,
     runFaults,
@@ -84,48 +93,58 @@ export function Toolbar(props: ToolbarProps) {
       <div className="tb-run">
         <button
           type="button"
-          className="btn primary"
+          className="icon-btn"
+          aria-controls="workspace-jobs"
+          aria-expanded={jobsOpen}
+          aria-label={jobsOpen ? 'Hide jobs' : 'Show jobs'}
+          title={jobsOpen ? 'Hide jobs' : 'Show jobs'}
+          onClick={onToggleJobs}
+        >{jobsOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}</button>
+        <strong className="tb-job" title={job?.name}>{job?.name ?? 'Workspace'}</strong>
+        <button
+          type="button"
+          className="btn accent"
           disabled={busy || !job}
           title={job ? `Walk both roots and build a plan (F5).\nRigor: ${compareConfigurationLabel}` : 'Select a job first'}
           onClick={onCompare}
         ><RefreshCw size={13} /> Compare</button>
 
-        {stats && (
-          <span className="stats">
-            <RunStat className="result-type-copy" icon={RESULT_TYPE_ICON.copy} value={stats.copyCount} title="Copy" />
-            <RunStat className="result-type-update" icon={RESULT_TYPE_ICON.update} value={stats.updateCount} title="Update" />
-            <RunStat className="result-type-move" icon={RESULT_TYPE_ICON.move} value={stats.moveCount} title="Move (No Re-transfer)" />
-            <RunStat className="result-type-delete" icon={RESULT_TYPE_ICON.delete} value={stats.deleteCount} title="Delete (Into the Trash)" />
-            <RunStat icon={<Sigma size={12} />} value={humanSize(stats.transferBytes) || '0 B'} title="Bytes to Transfer" />
-            {stats.reversedCount > 0 && (
-              <RunStat icon={<ArrowLeftRight size={12} />} value={stats.reversedCount} title="Reversed Direction" />
-            )}
-          </span>
-        )}
-
-        {/* The button names the job mode because mirror and enrich are not synchronization modes. */}
         <button
           type="button"
-          className="btn accent mode-btn"
+          className="btn primary mode-btn"
           disabled={busy || !canSync}
           title={job
             ? `${job.mode}: ${MODE_SUMMARIES[job.mode] ?? ''}${job.versioning ? ' · versioning on' : ''}`
               + `${hasPlan
                 ? canSync
-                  ? `\nRuns ${executableCount} included differences (F9)`
+                  ? `\nReview ${executableCount} selected actions before Apply (F9)`
                   : `\nUnavailable: ${applyBlockedMessage ?? 'review the current result'}`
                 : '\nCompare first'}`
             : undefined}
           onClick={onSync}
-        >{job ? job.mode.toUpperCase() : 'No job'}</button>
+        ><ClipboardCheck size={14} /> {job ? `Review ${job.mode}` : 'Review'}</button>
 
         {busy && <span className="spinner" />}
       </div>
 
+      {stats && (
+        <span className="stats" role="group" aria-label="Selected actions">
+          <RunStat className="result-type-copy" icon={RESULT_TYPE_ICON.copy} value={stats.copyCount} title="Copy" />
+          <RunStat className="result-type-update" icon={RESULT_TYPE_ICON.update} value={stats.updateCount} title="Update" />
+          <RunStat className="result-type-move" icon={RESULT_TYPE_ICON.move} value={stats.moveCount} title="Move without transferring again" />
+          <RunStat className="result-type-delete" icon={RESULT_TYPE_ICON.delete} value={stats.deleteCount} title="Delete" />
+          <RunStat icon={<Sigma size={12} />} value={humanSize(stats.transferBytes) || '0 B'} title="Bytes to transfer" />
+          {stats.reversedCount > 0 && (
+            <RunStat icon={<ArrowLeftRight size={12} />} value={stats.reversedCount} title="Reversed direction" />
+          )}
+        </span>
+      )}
+
       <div className="tb-side">
         <ScanFaultIndicator header={planHeader} runFaults={runFaults} />
 
-        <button type="button" className="btn" title="Show the run log" onClick={onToggleLog}>
+        <button type="button" className={logOpen ? 'btn on' : 'btn'} aria-pressed={logOpen}
+          title={logOpen ? 'Hide the run log' : 'Show the run log'} onClick={onToggleLog}>
           <ScrollText size={13} /> Log
         </button>
 

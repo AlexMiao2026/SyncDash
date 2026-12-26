@@ -1,14 +1,18 @@
 import { useEffect, useRef } from 'react';
-import { activeElapsedMs, calculateWindowRate } from '#core/application/progress/runstate.ts';
+import {
+  activeElapsedMs,
+  calculateWindowRate,
+  progressClockRunning,
+} from '#core/application/progress/runstate.ts';
 import type { RunState } from '#core/application/progress/runstate.ts';
-import type { RefObject } from 'react';
+import { observeGraphClock } from './graphClock.ts';
 
 type GraphMetric = 'bytesDone' | 'itemsDone';
 
 interface GraphProps {
   caption: string;
   metric: GraphMetric;
-  runRef: RefObject<RunState>;
+  runState: RunState;
   rateText: (state: RunState) => string;
 }
 
@@ -23,17 +27,20 @@ function drawGraph(
   const pixelRatio = window.devicePixelRatio || 1;
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
-  if (canvas.width !== width * pixelRatio || canvas.height !== height * pixelRatio) {
-    canvas.width = width * pixelRatio;
-    canvas.height = height * pixelRatio;
+  const pixelWidth = Math.round(width * pixelRatio);
+  const pixelHeight = Math.round(height * pixelRatio);
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
   }
   context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   context.clearRect(0, 0, width, height);
 
-  const documentStyle = getComputedStyle(document.documentElement);
-  const accentColor = documentStyle.getPropertyValue('--accent').trim() || '#3b82f6';
-  const mutedColor = documentStyle.getPropertyValue('--text-2').trim() || '#5c5c63';
-  const borderColor = documentStyle.getPropertyValue('--border').trim() || '#e0e0e3';
+  const style = getComputedStyle(canvas);
+  const accentColor = style.getPropertyValue('--graph-color').trim()
+    || style.getPropertyValue('--accent').trim();
+  const mutedColor = style.getPropertyValue('--text-2').trim();
+  const borderColor = style.getPropertyValue('--border').trim();
 
   const activeTimeMs = activeElapsedMs(state);
   const latestValue = state.samples.length ? state.samples[state.samples.length - 1][metric] : 0;
@@ -42,7 +49,7 @@ function drawGraph(
     ? rate?.bytesPerSecond ?? 0
     : rate?.itemsPerSecond ?? 0;
   const remaining = Math.max(0, total - latestValue);
-  const estimatedRemainingMs = unitsPerSecond > 1e-6 && total > 0
+  const estimatedRemainingMs = !state.summary && unitsPerSecond > 1e-6 && total > 0
     ? remaining / unitsPerSecond * 1000
     : 0;
   const maximumTimeMs = Math.max(activeTimeMs + estimatedRemainingMs, activeTimeMs, 1000);
@@ -106,25 +113,33 @@ function drawGraph(
   }
 }
 
-export function Graph({ caption, metric, runRef, rateText }: GraphProps) {
+export function Graph({ caption, metric, runState, rateText }: GraphProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rateRef = useRef<HTMLSpanElement>(null);
+  const { applying, pausedSince, summary } = runState;
+  const advancing = progressClockRunning(runState);
+  const pausedSample = pausedSince ? runState.samples.at(-1) : null;
 
   useEffect(() => {
-    const intervalId = window.setInterval(() => {
-      const state = runRef.current;
-      const canvas = canvasRef.current;
-      if (!state || !canvas || !state.applying) return;
-      drawGraph(
-        canvas,
-        state,
-        metric,
-        metric === 'bytesDone' ? state.totals.bytes : state.totals.items,
-      );
-      if (rateRef.current) rateRef.current.textContent = rateText(state);
-    }, 100);
-    return () => window.clearInterval(intervalId);
-  }, [metric, runRef, rateText]);
+    const canvas = canvasRef.current;
+    if (!canvas || !applying) return;
+    const paint = () => {
+      if (document.hidden) return;
+      const total = metric === 'bytesDone' ? runState.totals.bytes : runState.totals.items;
+      drawGraph(canvas, runState, metric, total);
+      if (rateRef.current) rateRef.current.textContent = rateText(runState);
+    };
+    const stopClock = observeGraphClock(document, advancing, paint);
+    const resize = new ResizeObserver(paint);
+    resize.observe(canvas);
+    const theme = window.matchMedia('(prefers-color-scheme: dark)');
+    theme.addEventListener('change', paint);
+    return () => {
+      stopClock();
+      resize.disconnect();
+      theme.removeEventListener('change', paint);
+    };
+  }, [advancing, applying, metric, pausedSample, pausedSince, rateText, runState, summary]);
 
   return (
     <div className="gwrap">

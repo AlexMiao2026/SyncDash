@@ -1,23 +1,56 @@
 # Development source architecture
 
-`Dev/` contains SyncDash product source. The tree follows ownership and dependency direction rather
-than language alone: foundational contracts sit at the bottom, workflows depend inward, and each
-shell composes those capabilities at the edge.
+SyncDash shares one Rust core across the CLI and Tauri desktop. The desktop uses the same two
+React pages on macOS, Windows and Linux. Native capabilities belong behind platform adapters.
 
 ## Source roots
 
 ```text
 Dev/
-├── src/                    Rust synchronization core and CLI
-├── src-tauri/              Tauri desktop crate
-└── typescript/             Shared frontend logic and both webview windows
+|-- src/                    Rust synchronization core and CLI
+|-- src-tauri/              Tauri desktop crate
+`-- typescript/             Shared frontend logic and both webview windows
+design/                     Interactive HTML pages and sample data for design review
+Script/tests/               Frontend behavior tests by module
+Script/visual/              Isolated browser checks of the built webviews
+Script/audits/              Repository dependency and delivery checks
+tests/                      Cargo integration tests across the Rust library boundary
+dist/                       Generated webviews embedded by Tauri
 ```
 
-Build manifests, repository tooling, and the committed `dist/` bundle stay at the repository root
-because they operate on more than one source root. `tests/` is there for a different reason: Cargo
-resolves integration tests only at the package root, so its location is a toolchain requirement
-rather than an ownership statement. Those three files exercise the library across a crate boundary,
-which is what makes them integration tests; everything else lives beside the behavior it protects.
+The root `index.html` and `progress.html` are Vite inputs. Keep interactive design fixtures out of
+these entry points, IPC and generated bindings. See [local development](../docs/local-development.md)
+for design review, generation and verification.
+
+## Data ownership and lifetime
+
+```text
+Workspace -> main IPC -> operations -> Rust run <- CLI
+                            |
+                            +-> Compare repository -> review -> authorized Apply
+                            +-> Compare events -> Workspace
+                            +-> Apply events   -> Progress
+```
+
+- **Location.** Only `run` selects transport from the root phrases. A `peer://` root delegates
+  scanning and Apply to the far-side SyncDash. This process operates `sftp://`, `ftp://`, `ftps://`
+  and `smb://` roots through the synchronous `Vfs` trait. Credentials stay in the OS store.
+- **Evidence.** `features/compare/evidence` retains both snapshots, the plan and Compare options.
+  Its disk index maps each random 128-bit `result_id` to immutable evidence and tracks the latest
+  result per `(job_id, config_revision, target_index)`. File sizes use bytes. Use the result's
+  `mtime_window_ms` for equality cues. The backend's four-entry hot cache can evict a loaded
+  version without deleting its artifact.
+- **Review.** `core/application/compare-workspace` preserves filters, decisions and presentation
+  for all reviewed scopes in the current process, without a silent limit. Only Run Scope controls
+  membership, in engine plan order. The backend authenticates the exact result and reviewed rows.
+  Restart expires execution until a fresh Compare. Navigation, closing a workspace and dismissing
+  a candidate keep evidence. Only explicit forget removes it. Startup moves invalid artifacts
+  unchanged to `set-aside`, reports them in `app.jsonl` and excludes them from restore and Apply.
+- **Activity.** Rust owns AutoScan and the active run. The event sink throttles progress by phase,
+  coalesces replay snapshots and sends events to the owning window. Hidden graphs stop drawing
+  while event processing continues. Redraw the current snapshot on return and release listeners
+  and timers on unmount. Throughput uses bytes or items per second of active time. Consult the
+  run's `items.jsonl` for actual operation outcomes.
 
 ## First-principles structure rules
 
@@ -122,11 +155,11 @@ Dev/src/
 └── main.rs                 CLI composition root
 ```
 
-Dependencies point from `shell -> application -> workflow -> services -> base`. A layer may depend
-on its own layer or anything below it, never above it. `lib.rs` maps the physical tree to the stable
-public modules (`syncdash::fs`, `syncdash::pipeline`, and so on), so directory ownership does not
-force callers through compatibility re-export hubs. Durable run history belongs to
-`run::history`, not observability, because it binds run records to jobs and orchestration.
+Dependencies point from `shell -> application -> workflow -> services -> base`. Follow
+[the Rust layer contract](src/lib.rs) for ordering within `base` and the logging macro exception.
+`lib.rs` maps the physical tree directly to stable public modules such as `syncdash::fs` and
+`syncdash::pipeline`. Durable run history belongs to `run::history` because it binds run records
+to jobs and orchestration.
 Within the workflow layer, `pipeline/compare/` separates matching from planning policy and evidence,
 while `transfer/pack/` separates its format, deterministic creation, staging, and application.
 `pipeline/scan/local/discovery/bulk/` separates the macOS traversal loop from the record decoder,
@@ -175,7 +208,7 @@ Dev/src-tauri/src/
 │   ├── commands/
 │   │   ├── autoscan.rs     AutoScan arm, disarm, and status delivery
 │   │   ├── compare/        workspace, export, identical results, and reveal delivery
-│   │   ├── desktop/        progress-window construction and power actions
+│   │   ├── desktop/        progress-window lifecycle commands and power actions
 │   │   ├── job_editor.rs   job-editor endpoint readiness delivery
 │   │   ├── jobs/           query, projection, mutation, and event delivery
 │   │   ├── logs/           run-history query and artifact reveal delivery
@@ -192,6 +225,12 @@ invariants. The IPC root owns window-role authorization but imports the same low
 as feature event delivery; features never depend upward on IPC. Commands validate the caller and
 delegate to features rather than becoming a second business-logic layer. `app` is the only
 composition root and the only place that registers the complete command surface.
+
+Commands never call other command modules. Keep shared native adapters under `ipc/native`.
+Apply and Compare handlers authorize the window, extract state and arguments, then delegate
+target validation, preparation, review and execution to `features/operations`. Use
+`spawn_blocking` and the `ProgressEvent` stream for blocking engine work. Commands that create a
+`WebviewWindow` must be async. Destroy child windows on close.
 
 ## TypeScript and React
 
@@ -226,7 +265,8 @@ Dev/typescript/
 │   └── windows/
 │       ├── main/           thin workspace-window composition root
 │       └── progress/       thin independent progress-window composition root
-└── styles.css              centralized tokens and CSP-safe styling
+├── styles.css              shared stylesheet entry and import order
+└── styles/                 CSP-safe styles organized by owner
 ```
 
 `types/generated/` also holds the compare-plan rule vectors. A handful of engine rules are

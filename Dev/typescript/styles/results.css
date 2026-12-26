@@ -1,0 +1,383 @@
+/* At one row per file, borders become thousands of competing rectangles. A glyph and semantic
+   color preserve the result type while leaving paths dominant. */
+.plan-row-action {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--result-type-color, var(--text-2));
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: var(--lh-tight);
+  border-radius: var(--r-xs);   /* only so the hover ring has a shape to follow */
+}
+button.plan-row-action { width: 100%; padding: 0; border: 0; background: none; text-align: left; }
+.plan-row-action-direction, .plan-row-action-result { width: 12px; flex: none; display: inline-flex; justify-content: center; }
+/* The label is the only elastic item, and it ellipsizes rather than widening anything: the column
+   width comes from <colgroup> and must not depend on which rows happen to be mounted. */
+.plan-row-action-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-row-action.reversible { cursor: pointer; }
+/* The ring, not a background: tr:hover already paints --bg-3 across the whole row, so a background
+   cue on the cell would be invisible exactly when you are pointing at it. */
+.plan-row-action.reversible:hover { box-shadow: var(--ring); }
+/* "This row's direction was reversed", replacing the pill's dashed border — moved onto the thing it
+   is actually about, the direction arrow. outline, not border: it paints outside the box, so it
+   cannot change the row height the virtual scroller measures. The row tint below is the primary
+   signal; this is the confirmation you look for once the tint has caught your eye. */
+.plan-table tr.reversed .plan-row-action-direction { outline: 1px dashed currentColor; outline-offset: 1px; border-radius: var(--r-xs); }
+
+/* Compare results are ordered by meaning: result set, query/view controls, then the execution
+   scope they produce. The scope summary spans the bar because it must remain visible when the
+   side panel is collapsed. */
+.result-bar {
+  display: grid;
+  grid-template-columns: minmax(311px, 1fr) minmax(0, 1.1fr);
+  grid-template-areas:
+    "primary primary"
+    "query view"
+    "scope scope";
+  align-items: start;
+  gap: 7px 10px;
+  padding: 8px 14px;
+  background: var(--fill-list);
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.result-bar-primary { grid-area: primary; display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.result-bar-primary-actions { margin-left: auto; flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.result-bar .btn.danger:not(:disabled) { background: transparent; border-color: transparent; }
+.result-bar .btn.danger:hover:not(:disabled) { background: var(--fill-hover); }
+.result-bar-tabs { display: flex; align-items: stretch; gap: 2px; min-width: 0; padding: 2px; background: var(--fill-segments); border-radius: var(--radius-panel); border: none; }
+.result-bar-tab {
+  display: inline-flex; align-items: center; gap: 6px; min-height: var(--ctl-h-sm);
+  padding: 0 10px; border: 0; border-radius: var(--radius-segment);
+  background: transparent; color: var(--text-2); font-size: var(--fs-base); white-space: nowrap;
+  font-weight: 500;
+}
+.result-bar-tab:hover { color: var(--text-1); background: var(--bg-3); }
+.result-bar-tab.is-active { color: var(--accent); background: var(--surface); font-weight: 600; box-shadow: 0 1px 3px var(--glass-edge); }
+.result-bar-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.result-bar-tab-count { font-variant-numeric: tabular-nums; font-size: var(--text-hint); }
+
+.result-bar-query { grid-area: query; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.result-bar-search-wrap { flex: 1; min-width: 100px; position: relative; }
+.result-bar-search-wrap svg { position: absolute; top: 50%; left: 8px; transform: translateY(-50%); color: var(--text-2); pointer-events: none; }
+.result-bar-search-wrap svg + input { padding-left: 26px; }
+.result-bar-search {
+  width: 100%; min-width: 0; min-height: var(--ctl-h); padding: 4px 8px;
+  border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--fill-list); color: var(--text-1); font-family: var(--font); font-size: var(--fs-sm); outline: none;
+}
+.result-bar-search::placeholder { color: var(--text-3); }
+.result-bar-search:focus { border-color: var(--accent); box-shadow: var(--ring); }
+.advanced-filters-trigger.has-active-scope { border-color: var(--c-green); color: var(--c-green); }
+.control-count {
+  min-width: 17px; padding: 0 4px; border-radius: var(--r-pill);
+  background: var(--c-green); color: var(--on-accent); font-size: var(--fs-micro); text-align: center;
+}
+
+.result-bar-scope {
+  grid-area: scope; display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: 8px 12px; min-width: 0; padding: 4px 8px;
+  border: 0; border-radius: var(--r-sm); background: var(--fill-banner);
+}
+.result-bar-scope-description { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.result-bar-scope-title { color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.result-bar-scope-badges { display: flex; gap: 4px; min-width: 0; flex-wrap: wrap; }
+.result-bar-scope-badge {
+  display: inline-flex; align-items: baseline; gap: 4px; max-width: min(260px, 100%); padding: 2px 7px;
+  border: 1px solid var(--accent); border-radius: var(--r-pill); color: var(--text-1);
+  background: var(--accent-soft); font: inherit; font-size: var(--fs-micro); text-align: left;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.result-bar-scope-badge:not(.is-neutral):hover { background: var(--bg-3); }
+.result-bar-scope-badge svg { flex: none; }
+.result-bar-scope-badge.is-neutral { background: none; color: var(--text-2); border: 0; }
+.result-bar-scope-badge-label { color: var(--text-2); font-weight: 600; }
+.result-bar-scope-counts { display: flex; align-items: stretch; flex-wrap: wrap; margin: 0; }
+.result-bar-scope-count { display: flex; gap: 6px; padding: 0 8px; border-left: 1px solid var(--border); align-items: baseline; }
+.result-bar-scope-count dt { color: var(--text-2); font-size: var(--fs-micro); }
+.result-bar-scope-count dd { margin: 0; color: var(--text-1); font-size: var(--text-row); font-weight: 600; font-variant-numeric: tabular-nums; }
+.result-bar-scope-count-selected dd { color: var(--accent); }
+.result-bar-view { grid-area: view; display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.segmented-control { display: inline-flex; align-items: stretch; min-height: var(--ctl-h-sm); border: none; border-radius: var(--radius-panel); overflow: hidden; padding: 2px; gap: 2px; background: var(--fill-segments); }
+.segmented-option {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 7px;
+  border: 0; background: transparent; color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap;
+  border-radius: var(--radius-segment);
+  min-height: var(--ctl-h-sm);
+  font-weight: 500;
+}
+.segmented-option:hover { background: var(--bg-3); color: var(--text-1); }
+.segmented-option.is-active { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 1px 3px var(--glass-edge); }
+.segmented-option:focus-visible {
+  position: relative; z-index: 1; border-radius: 0;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* Run Scope is an execution facet, not a second file browser. Counts and bars are shares of all
+   differences; transfer and deletion bytes remain separately named secondary facts. */
+.run-scope-panel {
+  width: clamp(202px, 17vw, 230px); flex: none; display: flex; flex-direction: column; min-width: 0;
+  background: var(--fill-list); border-right: 1px solid var(--border);
+  position: relative;
+}
+.run-scope-panel.collapsed { width: 30px; }
+.run-scope-panel.collapsed .run-scope-body { display: none; }
+.run-scope-panel.collapsed .run-scope-head { padding: 0; justify-content: center; }
+.run-scope-body { flex: 1; min-height: 0; overflow-y: auto; padding: 5px 7px 8px; }
+.run-scope-head, .run-scope-section-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.run-scope-head { min-height: var(--ctl-h); color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; padding: 6px 7px 0 12px; flex-wrap: wrap; }
+.run-scope-clear-all, .run-scope-clear-folder {
+  display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0;
+  background: transparent; color: var(--accent); font-size: var(--fs-micro); white-space: nowrap;
+}
+.run-scope-clear-all:hover, .run-scope-clear-folder:hover:not(:disabled) { text-decoration: underline; }
+.run-scope-clear-folder:disabled { color: var(--text-3); }
+.run-scope-section { padding: 8px 0; border-top: 1px solid var(--border-subtle); }
+.run-scope-section-title { margin: 0 0 5px; color: var(--text-2); font-size: var(--text-hint); font-weight: 600; text-transform: none; letter-spacing: 0; padding: 0 6px; }
+.run-scope-section-head { flex-wrap: wrap; }
+.run-scope-section-head .run-scope-section-title { margin-bottom: 0; }
+.run-scope-any, .run-scope-facet {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  min-height: var(--ctl-h-sm); padding: 3px 7px; border: 1px solid transparent; border-radius: var(--r-sm);
+  background: transparent; color: var(--text-1); font-size: var(--fs-sm); text-align: left;
+}
+.run-scope-any { margin: 2px 0 4px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.run-scope-any:hover, .run-scope-facet:hover { background: var(--bg-3); }
+.run-scope-any.on { border-color: transparent; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.run-scope-facets { display: grid; gap: 2px; }
+.run-scope-facet.on { border-color: var(--result-type-color, var(--accent)); background: color-mix(in srgb, var(--result-type-color, var(--accent)) 8%, transparent); color: var(--result-type-color, var(--accent)); font-weight: 600; }
+.run-scope-facet.zero:not(.on) { color: var(--text-3); }
+.run-scope-facet:disabled { cursor: default; }
+.run-scope-facet-label { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.run-scope-facet progress { appearance: none; -webkit-appearance: none; width: 26%; min-width: 0; height: 4px; border: 0; margin-left: auto; border-radius: 3px; overflow: hidden; }
+.run-scope-facet progress::-webkit-progress-bar { background: var(--fill-track); }
+.run-scope-facet progress::-webkit-progress-value { background: var(--result-type-color); border-radius: inherit; }
+.run-scope-facet-label svg { color: var(--result-type-color); }
+.run-scope-facet-count { min-width: 2ch; text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; flex: none; }
+.run-scope-facet.on .run-scope-facet-count { min-width: 2ch; text-align: right; color: inherit; }
+.run-scope-folders { display: flex; flex-direction: column; gap: 5px; }
+.run-scope-folder-current { display: flex; align-items: baseline; gap: 5px; padding: 4px 6px; border-radius: var(--r-sm); color: var(--text-2); font-size: var(--fs-micro); min-width: 0; }
+.run-scope-folder-current.on { background: var(--accent-soft); color: var(--accent); }
+.run-scope-folder-current strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-scope-folder-list { display: flex; flex-direction: column; gap: 2px; }
+.run-scope-folder { position: relative; border-radius: var(--r-sm); min-width: 0; }
+.run-scope-folder:hover, .run-scope-folder:focus-within { background: var(--bg-3); }
+.run-scope-folder.on { background: var(--accent-soft); outline: 1px solid var(--accent); }
+.run-scope-folder-select {
+  width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 1px;
+  min-width: 0; padding: 4px 5px 5px; border: 0; border-radius: inherit;
+  background: transparent; color: var(--text-1); text-align: left; cursor: pointer;
+}
+.run-scope-folder-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.run-scope-folder-main { display: flex; align-items: center; gap: 5px; min-width: 0; padding-left: calc(var(--run-scope-depth, 0) * 14px); }
+.run-scope-folder-chevron {
+  width: 24px; min-height: 24px; color: var(--text-2); flex: none;
+  display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-sm);
+}
+.run-scope-folder-expand {
+  position: absolute; z-index: 1; top: 4px; left: calc(5px + var(--run-scope-depth, 0) * 14px);
+  width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: var(--r-sm);
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--text-2); cursor: pointer;
+}
+.run-scope-folder-expand:hover { background: var(--bg); color: var(--text-1); }
+.run-scope-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+.run-scope-folder-count { color: var(--text-2); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
+.run-scope-folder-share { display: flex; flex-direction: column; gap: 1px; padding-left: calc(29px + var(--run-scope-depth, 0) * 14px); color: var(--text-2); font-size: var(--fs-micro); }
+.run-scope-folder-bytes { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-scope-folder-bar { display: block; height: 3px; margin: 4px 0 0 calc(29px + var(--run-scope-depth, 0) * 14px); overflow: hidden; border-radius: 2px; background: var(--bg-3); }
+.run-scope-folder-bar > span { display: block; width: var(--run-scope-share, 0%); height: 100%; background: var(--accent); }
+.run-scope-empty { margin: 4px 0; color: var(--text-2); font-size: var(--fs-sm); }
+
+table { width: 100%; border-collapse: collapse; }
+thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--bg-2);
+  text-align: left;
+  padding: 6px 10px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+  text-transform: capitalize;
+}
+tbody td { padding: 4px 10px; border-bottom: 1px solid var(--border-subtle); line-height: var(--lh-tight); }
+td { user-select: text; }
+/* Zebra striping is applied by JS using the real row index: under virtual scrolling
+   :nth-child counts "which row in the window", so the whole pattern flips on every scroll */
+.plan-table tbody tr.alternating:not(:hover) { background: var(--fill-list); }
+tbody tr:hover { background: var(--bg-3); }
+/* An unticked row recedes by color, never by alpha — the reason column still has to be
+   readable to explain why you unticked it */
+.plan-table tbody tr.excluded td { color: var(--text-2); }
+.plan-table tbody tr.excluded td.c-reason, .plan-table tbody tr.excluded td.c-size, .plan-table tbody tr.excluded td.c-time { color: var(--text-3); }
+.plan-table tbody tr.reversed td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.plan-table .c-synchronize { width: 58px; text-align: center; }
+.synchronize-selection-header { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+.synchronize-selection-header > span:first-child { font-size: var(--fs-micro); color: var(--text-2); }
+.plan-table .c-action { width: 124px; }
+/* Shared with the Identical panel, which lays out automatically and does rely on this width. The
+   diff table overrides it through <colgroup> under fixed layout, so the number here is that panel's. */
+.c-size { width: 92px; text-align: right; }
+td.c-size { text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
+/* The reason column is why this row is in the list — it is read to make a decision, so it stays
+   on --text-2 rather than dropping to the disabled tier */
+td.c-reason { color: var(--text-2); font-size: var(--fs-sm); }
+.c-time { text-align: right; white-space: nowrap; }
+td.c-time { color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+/* Identical uses this shared width for each source/target timestamp column. */
+.c-meta { width: 160px; text-align: right; white-space: nowrap; }
+td.c-meta { color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+/* The newer side, wherever the responsive ladder has left it. PlanTable picks the cell (the most
+   specific of that side's columns still on screen, path last), so every column that can receive it
+   needs the rule — otherwise the class lands on a cell no selector paints and the hint is silently
+   lost at exactly the widths the fallback exists for. */
+td.c-time.newer, td.c-size.newer, td.c-meta.newer, td.c-path.newer { color: var(--c-green); }
+td.c-path { max-width: 330px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-table th .sort-button { display: inline-flex; align-items: center; border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; user-select: none; }
+.plan-table th .sort-button:hover { color: var(--text-1); text-decoration: underline; }
+.plan-table th .sort-button.on { color: var(--accent); }
+.plan-table th .sort-button .sort-indicator { display: inline-flex; vertical-align: middle; margin-left: 2px; }
+.plan-table tbody tr[tabindex]:focus-visible,
+.plan-table tbody tr[tabindex]:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Hierarchical directory tree. Folder and file rows carry a zero-based --tree-depth; the virtual
+   scroller still sees one fixed folder height because indentation is horizontal only. */
+.plan-table tr.folder-group { background: var(--fill-banner); cursor: pointer; user-select: none; color: var(--sky); }
+.plan-table tr.folder-group:hover { background: var(--bg-3); }
+.plan-table tr.folder-group td { padding: 5px 10px; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+.plan-table tr.folder-group .folder-group-toggle {
+  display: flex; align-items: center; width: 100%; min-width: 0;
+  padding: 0 0 0 calc(var(--tree-depth) * 18px);
+  border: 0; overflow: hidden; background: none; color: inherit; font: inherit; text-align: left; white-space: nowrap; cursor: pointer;
+}
+.plan-table tr.folder-group .folder-group-toggle:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+.plan-table tr.folder-group .folder-group-chevron { color: var(--text-2); display: inline-flex; width: 14px; vertical-align: middle; }
+.plan-table tr.folder-group .folder-group-icon { color: var(--accent); display: inline-flex; width: 17px; flex: none; }
+.plan-table tr.folder-group .folder-group-name { color: var(--sky); font-family: var(--mono); }
+.plan-table tr.folder-group .folder-group-summary { color: var(--text-2); margin-left: 10px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-micro); font-variant-numeric: tabular-nums; }
+/* A direct file is one step beyond its owning folder. Hooked on the source path column by name:
+   :first-of-type would mean the checkbox, and the target-side path may describe a move origin in a
+   different directory rather than this tree position. */
+.plan-table tr.in-folder-group td.c-source-path { padding-left: calc(59px + var(--tree-depth) * 18px); }
+/* Virtual scrolling: only the screenful of rows in the viewport is mounted. A bounded canvas owns
+   the physical scroll range; the hook projects it onto the complete logical row range. The body
+   table stays one screen tall and moves only inside that bounded coordinate space.
+   That requires equal row heights and column widths independent of "which rows are mounted".
+   Which columns exist and how wide they are lives in model/planTableColumns.ts (COLUMN_DEFINITIONS):
+   both change with the container width, so the model owns them — including min-width, which is the current
+   column set's pinned total plus a floor per path column. Below it the table holds its width and
+   scrolls sideways instead of crushing the paths to nothing, and because the floor moves with the
+   set it is a real constraint in every column layout rather than only the narrowest one. */
+.plan-table { table-layout: fixed; }
+.plan-table-column { width: var(--plan-table-column-width); }
+.plan-table-canvas {
+  position: relative;
+  width: 100%;
+  min-width: var(--plan-table-minimum-width);
+  height: var(--plan-table-canvas-height);
+}
+.plan-table-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-2);
+}
+.plan-table-header thead th { position: static; }
+.plan-table-body {
+  position: absolute;
+  top: 0;
+  left: 0;
+  contain: layout paint style;
+  will-change: transform;
+  transform: translate3d(0, var(--plan-table-body-top), 0);
+}
+/* Row height must stay constant — a wrap in any column throws off the precomputed height and
+   rows drift out of place. Under fixed layout, overflow is not clipped automatically and smears
+   into the neighbouring column, so every column clips itself. */
+.plan-table td.c-reason, .plan-table tr.folder-group td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Older timestamps include the year ("2025-07-26 16:51"), which is
+   wider than the column sized for the yearless form — unclipped it smears into the neighbour (the
+   tooltip has it all) */
+.plan-table td.c-time, .plan-table td.c-size { overflow: hidden; text-overflow: ellipsis; }
+.plan-table thead th { overflow: hidden; text-overflow: ellipsis; }
+
+.placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-2);
+}
+.placeholder-icon { color: var(--accent); display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; background: var(--accent-soft); }
+.icon-ok { color: var(--c-green); }
+.placeholder-title { font-size: var(--fs-lg); color: var(--text-1); font-weight: 600; }
+.placeholder-desc { font-size: var(--fs-base); max-width: 420px; user-select: text; }
+.logempty { color: var(--text-2); padding: 20px; text-align: center; }
+
+.identical-results-panel { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+.identical-results-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px; background: var(--bg-2); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+.identical-results-head h2 { font-size: var(--fs-sm); font-weight: 600; }
+.identical-results-drift-legend { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: var(--fs-micro); }
+.identical-results-drift-legend i { width: 7px; height: 7px; border-radius: 50%; background: var(--c-orange); flex: none; }
+.identical-results-head .identical-results-search {
+  flex: 1 1 200px; min-width: 160px; max-width: 280px; padding: 4px 8px;
+  border-radius: var(--r-sm); border: 1px solid var(--border-strong);
+  background: var(--bg); color: var(--text-1); font-family: var(--mono); font-size: var(--fs-sm); outline: none;
+}
+.identical-results-head .identical-results-search:focus { border-color: var(--accent); box-shadow: var(--ring); }
+.identical-results-head .identical-results-count { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.identical-results-table { width: 100%; border-collapse: collapse; }
+.identical-results-table thead th { position: sticky; top: 0; background: var(--bg-2); text-align: left; padding: 6px 10px; font-size: var(--fs-sm); color: var(--text-2); border-bottom: 1px solid var(--border-strong); font-weight: 600; }
+.identical-results-table td { padding: 4px 10px; border-bottom: 1px solid var(--border-subtle); font-size: var(--fs-sm); }
+.identical-results-table tr:hover { background: var(--bg-3); }
+.identical-results-table td.c-meta.drift { color: var(--c-orange); }
+.identical-results-more { margin: 12px auto; }
+
+.cmp-panel { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+.cmp-panel .cmp-title { color: var(--text-2); font-size: var(--fs-md); letter-spacing: 1px; }
+.cmp-rows { display: flex; flex-direction: column; gap: 8px; width: min(820px, 92%); }
+.cmp-rows .stagerow { background: var(--bg-2); }
+/* Shared by the compare pane and the progress sub-window */
+.stagerow { display: flex; align-items: center; gap: 8px; padding: 7px 10px; background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--r-sm); }
+.stagerow .st-ico { width: 16px; display: inline-flex; justify-content: center; color: var(--text-2); }
+.stagerow .st-name { min-width: 100px; }
+.stagerow .st-detail { flex: 1; color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.stagerow.active { border-color: var(--accent); }
+.stagerow.done .st-ico { color: var(--c-green); }
+/* Fixed-width grid so a stage that gains a number does not shove the whole row sideways */
+.cmp-rows .stagerow.cmp2 { display: grid; grid-template-columns: 20px 112px 1fr 52px 136px 184px 92px; align-items: center; gap: 9px; }
+.cmp2 .st-bar { height: 6px; background: var(--bg-3); border-radius: 3px; overflow: hidden; }
+.cmp2 .st-bar > i { display: block; height: 100%; width: var(--compare-progress-width, 0%); background: var(--accent); transition: width 0.25s linear; }
+.cmp2.done .st-bar > i { background: var(--c-green); }
+.cmp2 .st-pct { text-align: right; font-variant-numeric: tabular-nums; }
+.cmp2 .st-items, .cmp2 .st-bytes, .cmp2 .st-rate { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; }
+/* On a narrow window the compare rows shed bytes and rate before the progress bar collapses;
+   the item counter stays — it is the progress the bar cannot show */
+@media (max-width: 1279px) {
+  .cmp-rows .stagerow.cmp2 { grid-template-columns: 20px 112px 1fr 52px 136px; }
+  .cmp2 .st-bytes, .cmp2 .st-rate { display: none; }
+}
+
+@container workspace (max-width: 850px) {
+  .result-bar { grid-template-columns: minmax(0, 1fr) auto; padding: 6px 10px; gap: 5px 8px; }
+  .result-bar-folder-fold span { display: none; }
+  .result-bar .btn { padding-inline: 7px; }
+  .result-bar-scope { display: flex; flex-wrap: wrap; }
+  .result-bar-scope-description { flex: 1 1 150px; }
+  .result-bar-scope-counts { margin-left: auto; }
+}
+@container workspace (max-width: 605px) {
+  .result-bar { grid-template-columns: minmax(0,1fr); grid-template-areas: "primary" "query" "view" "scope"; }
+  .result-bar-view { justify-content: flex-start; }
+  .result-bar-scope-description { flex-basis: 100%; }
+  .result-bar-scope-counts { margin-left: 0; }
+  .result-bar-scope-count { padding-inline: 4px; }
+  .result-bar-primary-actions { flex: 0 1 auto; }
+}

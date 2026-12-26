@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en-US" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SyncDash · Run preview</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="progress.css">
+  <script defer src="progress.js"></script>
+</head>
+<body>
+  <nav aria-label="Preview controls">
+    <strong>SyncDash · Demo</strong>
+    <label>Run
+      <select id="state">
+        <option value="running">Syncing</option>
+        <option value="paused">Paused</option>
+        <option value="finalizing">Finalizing</option>
+        <option value="stopped">Stopped</option>
+        <option value="issues">With issues</option>
+        <option value="done">Completed</option>
+      </select>
+    </label>
+    <label>Theme
+      <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select>
+    </label>
+    <label>Window
+      <select id="size"><option value="default">620 × 500</option><option value="compact">440 × 380</option></select>
+    </label>
+    <a href="workspace.html">Workspace ↗</a>
+  </nav>
+  <article aria-label="Run preview">
+    <div class="pwin applying">
+      <section class="run-details" aria-label="Run details" tabindex="0">
+        <header class="phead">
+          <strong class="pjob">SyncDash</strong>
+          <span class="pphase" role="status"></span>
+          <strong class="ppct" role="progressbar" aria-label="Apply progress"></strong>
+        </header>
+        <div class="stagerows">
+          <div class="stagerow">
+            <span class="st-ico" aria-hidden="true"></span>
+            <strong class="st-name">Sync</strong>
+            <span class="st-detail"></span>
+          </div>
+        </div>
+        <section class="graphs" aria-label="Transfer totals">
+          <div class="gwrap">
+            <span class="gcap">Data (cumulative bytes)</span><span class="grate"></span>
+            <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+          </div>
+          <div class="gwrap">
+            <span class="gcap">Items (cumulative count)</span><span class="grate"></span>
+            <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+          </div>
+          <table class="readouts" aria-label="Run totals">
+            <thead>
+              <tr><th></th><th scope="col">Processed</th><th scope="col">Remaining</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Items</th><td id="items"></td><td id="items-left"></td></tr>
+              <tr><th scope="row">Bytes</th><td id="bytes"></td><td id="bytes-left"></td></tr>
+              <tr><th scope="row" title="Time since the first run event, excluding pauses">Active</th><td id="time"></td><td id="eta"></td></tr>
+            </tbody>
+          </table>
+          <div class="curfile"></div>
+        </section>
+      </section>
+      <section class="errsec" hidden>
+        <button class="errhead" aria-expanded="false" aria-controls="issues">
+          <strong class="cnt-err">1 error</strong><span class="cnt-warn">1 warning</span>
+          <span class="errtip">Expand details</span>
+        </button>
+        <div id="issues" class="errlist" hidden>
+          <div class="erow"><code>Session 03/Track.wav</code> <span class="emsg">[copy/target] Permission denied</span></div>
+          <div class="erow"><code>Notes/Take 02.txt</code> <span class="emsg">[warning] Timestamp could not be preserved</span></div>
+        </div>
+      </section>
+      <div class="countdown" hidden>
+        <span role="status" class="cdtext"></span>
+        <div class="cdbar" aria-hidden="true"><div class="cdfill"></div></div>
+        <button id="cancel" class="btn">Cancel</button>
+      </div>
+      <footer class="controls">
+        <button id="pause" class="btn"></button>
+        <button id="stop" class="btn btn-stop">Stop</button>
+        <label class="chkline"><input type="checkbox" id="close"> Auto-close when finished</label>
+        <label class="wfin">When finished
+          <select id="action">
+            <option>Do nothing</option>
+            <option>Sleep</option>
+            <option>Shut down</option>
+          </select>
+        </label>
+      </footer>
+    </div>
+  </article>
+  <p>Sample data only. Controls simulate a run without changing files or power settings.</p>
+</body>
+</html>

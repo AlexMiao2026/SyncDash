@@ -1,0 +1,165 @@
+// Inject with Playwright before the bundled page loads. All data is synthetic and read-only.
+(() => {
+  if (location.origin !== 'http://syncdash.invalid' || window !== top
+    || window.isTauri || '__TAURI_INTERNALS__' in window || '__TAURI_EVENT_PLUGIN_INTERNALS__' in window) {
+    throw new Error('The desktop fixture requires an isolated syncdash.invalid browser page.');
+  }
+  const params = new URLSearchParams(location.search);
+  const progress = location.pathname === '/progress.html';
+  const label = progress ? 'progress' : 'main';
+  const state = params.get('state') ?? (progress ? 'running' : 'review');
+  const now = Date.now();
+  const MiB = 1024 * 1024;
+
+  const defaults = {
+    schema: 4, source: '', targets: [''], archive: null, mode: 'mirror', rigor: 'standard',
+    evidence: null, use_cache: null, escalate: null, verify_writes: null, case_sensitive: false,
+    symlinks: 'exclude', versioning: true, require_marker: false, min_free_pct: 0.01,
+    max_delete_ratio: 0.5, fsync: true, on_conflict: 'report', max_conflicts: -1, sync_mode: false,
+    include: [], exclude: [], deletable: [], delta: false, parallel: 4,
+    autoscan_interval_secs: 60, autoscan_auto_apply: false,
+  };
+  const jobs = state === 'empty' ? [] : workspaceSample.jobs.map(([name, mode, source, ...targets], index) => ({
+    ...defaults, name, mode, source, targets, job_id: 'studio-' + index,
+    config_revision: 'revision-' + index, is_peer_job: false,
+    archive: mode === 'sync' ? '/Studio/.syncdash-archive' : null,
+  }));
+  const records = jobs.slice(0, 2).map(({ name, job_id }, index) => ({
+    schema: 2, record_id: 'history-' + index, ts_ms: now - (index ? 86_400_000 : 120_000),
+    subject: { job_name: name, binding: { kind: 'registered', job_id }, target_index: 0 },
+    kind: 'apply', done: index ? 314 : 28, skipped: 0, errors: 0, bytes: (index ? 1250 : 350) * MiB,
+    elapsed_ms: index ? 210_000 : 12_000, cancelled: false, artifacts: { kind: 'summary_only' },
+    warnings: 0, ops_found: null, finished: true,
+  }));
+  const identical = workspaceSample.identical.map(([path, size]) => ({
+    path, size: size * MiB, source_mtime_ms: now - 86_400_000, target_mtime_ms: now - 86_400_000,
+    mtime_outside_window: false,
+  }));
+
+  function restore(job_id, target_index, config_revision) {
+    const scope = { job_id, target_index, config_revision };
+    const job = jobs[0];
+    if (state === 'ready' || job_id !== job?.job_id || target_index !== 0
+      || config_revision !== job.config_revision) {
+      return { status: 'missing', execution_status: { status: 'unavailable', scope } };
+    }
+    const attempt = { verification_epoch: 1, compare_run_id: 11 };
+    const owner = {
+      job_name: job.name,
+      identity: { ...scope, compare_run_id: 11, result_id: '0000000000000000000000000000000b' },
+    };
+    const execution_status = state === 'expired'
+      ? { status: 'expired', scope, attempt, reason: 'application_restarted' }
+      : { status: 'fresh', scope, attempt, owner };
+    const ops = workspaceSample.differences.map(([path, action, size, from], index) => ({
+      side: 'target', path, action, from, size: size * MiB, mtime_ms: now - (index + 1) * 900_000,
+      reason: action === 'conflict' ? 'Both sides changed' : 'Source changed',
+    }));
+    const metas = ops.map(({ action, size, mtime_ms }) => action === 'copy' ? null : {
+      src: action === 'delete' ? null : { size, mtime_ms },
+      dst: { size: action === 'update' ? size * 0.75 : size, mtime_ms: mtime_ms - 3_600_000 },
+    });
+    const header = {
+      schema: 1, kind: 'compare', mode: job.mode, generated_at_ms: now - 15_000,
+      source_root: job.source, source_host: 'Studio', target_root: job.targets[0], target_host: 'Archive',
+      op_count: ops.length, conflict_count: 1, source_entries: 13, target_entries: 10,
+      source_excluded: 0, target_excluded: 0, source_walk_errors: 0, target_walk_errors: 0,
+      source_walk_err_samples: [], target_walk_err_samples: [], source_icloud_stubs: 0, target_icloud_stubs: 0,
+      source_icloud_stub_samples: [], target_icloud_stub_samples: [], source_unread_paths: [],
+      target_unread_paths: [], source_unread_entries: 0, target_unread_entries: 0,
+    };
+    const plan = {
+      owner, header, ops, metas, identical_count: identical.length, identical_bytes: identical.reduce((sum, row) => sum + row.size, 0),
+      mtime_window_ms: 2000,
+    };
+    return { status: 'found', workspace: { plan, execution_status } };
+  }
+
+  function replayProgress() {
+    if (state === 'waiting') return [];
+    const events = [];
+    const counts = { phase: 'apply', items_total: 28, bytes_total: 350 * MiB };
+    const add = (kind, ts_ms, data = {}) => events.push({
+      kind, ts_ms, sequence: events.length + 1, run_id: 32, purpose: 'apply', ...data,
+    });
+    add('phase_start', now - 20_000, { ...counts, label: 'Studio library' });
+    for (const [seconds, items_done, size] of [
+      [3, 2, 27], [6, 5, 69], [10, 8, 101], [13, 12, 170], [16, 16, 210], [20, 18, 232],
+    ]) {
+      add('progress', now - (20 - seconds) * 1000, {
+        ...counts, items_done, bytes_done: size * MiB, current_path: 'Exports/Titles.mov',
+      });
+    }
+    const failed = state === 'failed';
+    const errors = failed || params.has('errors') ? 1 : 0;
+    if (errors) add('error', now, {
+      phase: 'apply', path: 'Design/Proof.png', message: 'Could not read the file', side: 'source', action: 'read',
+    });
+    if (state === 'paused') add('paused', now);
+    if (failed || state === 'done') {
+      const items_done = failed ? 18 : 28;
+      const bytes_done = (failed ? 232 : 350) * MiB;
+      add('phase_end', now, { ...counts, status: failed ? 'failed' : 'completed', items_done, bytes_done });
+      add('summary', now, {
+        done: items_done - errors, skipped: 0, errors, bytes_done, elapsed_ms: 20_000, paused_ms: 0, cancelled: false,
+      });
+    }
+    return events;
+  }
+
+  const pathInfo = path => ({
+    readiness: path ? 'ready' : 'empty', exists: !!path, is_dir: !!path, has_marker: !!path,
+  });
+  function read(command, args) {
+    switch (command) {
+      case 'plugin:event|listen': return args.handler;
+      case 'plugin:event|unlisten':
+      case 'plugin:webview|set_webview_zoom':
+      case 'plugin:window|set_title':
+      case 'plugin:window|set_progress_bar':
+      case 'report_progress_window_mounted': return;
+      case 'plugin:app|version': return '0.9.0';
+      case 'replay_apply_events': return replayProgress();
+      case 'replay_compare_events': return [];
+      case 'list_jobs': return jobs;
+      case 'jobs_dir': return '/Preview/Jobs';
+      case 'get_job': {
+        const { name, config_revision, is_peer_job, ...job } = jobs.find(entry => entry.name === args.name);
+        return { name, job_id: job.job_id, job, peer_link: null, config_revision };
+      }
+      case 'default_job': return defaults;
+      case 'job_file_schema': return { on_disk: 4, current: 4 };
+      case 'junk_presets': return [];
+      case 'inspect_paths': return {
+        source: pathInfo(args.source), target: pathInfo(args.target), warnings: [], notes: [],
+      };
+      case 'latest_run_records': return records.map(record => ({ job_id: record.subject.binding.job_id, record }));
+      case 'log_runs': return records.filter(r => !args.jobId || args.jobId === r.subject.binding.job_id);
+      case 'autoscan_status': return {
+        active: false, generation: 0, job_id: null, job_name: null, config_revision: null, target_index: null,
+        interval_secs: null, auto_apply: false, mode: null, detail: '', latest_ticket_id: 0,
+        active_ticket: null, pending_trigger: null,
+      };
+      case 'restore_compare': return restore(args.jobId, args.targetIndex, args.expectedConfigRevision);
+      case 'reconcile_compare_workspace': {
+        const { job_id, target_index, config_revision } = args.compareIdentity;
+        return restore(job_id, target_index, config_revision);
+      }
+      case 'list_identical': {
+        const rows = identical.filter(row => row.path.toLowerCase().includes(args.query.toLowerCase()));
+        return { total: rows.length, rows: rows.slice(args.offset, args.offset + args.limit) };
+      }
+      default: throw new Error('Unsupported visual fixture command: ' + command);
+    }
+  }
+
+  // These pages read static snapshots. No live events or native callbacks are delivered.
+  let listenerId = 0;
+  window.isTauri = true;
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label }, currentWebview: { label, windowLabel: label } },
+    transformCallback: () => ++listenerId,
+    invoke: async (command, args) => structuredClone(read(command, args)),
+  };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+})();

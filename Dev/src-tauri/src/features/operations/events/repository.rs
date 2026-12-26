@@ -88,7 +88,11 @@ fn compact_for(events: &mut VecDeque<RunEventDto>, next: &ProgressEvent) {
                     if old == phase
             )
         }),
-        ProgressEvent::Paused { .. } | ProgressEvent::Resumed { .. } => events.retain(|event| {
+        // A reconnect during a later pause needs the cumulative time from the last resume.
+        ProgressEvent::Paused { .. } => {
+            events.retain(|event| !matches!(&event.ev, ProgressEvent::Paused { .. }))
+        }
+        ProgressEvent::Resumed { .. } => events.retain(|event| {
             !matches!(&event.ev, ProgressEvent::Paused { .. } | ProgressEvent::Resumed { .. })
         }),
         _ => {}
@@ -121,6 +125,45 @@ mod tests {
     use syncdash::model::event::{Phase, ProgressEvent};
 
     use super::*;
+
+    #[test]
+    fn replay_during_a_second_pause_preserves_cumulative_time() {
+        let repository = RunEventRepository::default();
+        let purpose = RunEventPurposeDto::Apply;
+        repository.record(1, purpose, ProgressEvent::Paused { ts_ms: 10 });
+        let resume = repository.record(
+            1,
+            purpose,
+            ProgressEvent::Resumed {
+                ts_ms: 30,
+                paused_ms: 20,
+            },
+        );
+        repository.record(1, purpose, ProgressEvent::Paused { ts_ms: 50 });
+        let paused = repository.replay(purpose, 0);
+        assert_eq!(paused.len(), 2);
+        assert!(matches!(
+            &paused[0].ev,
+            ProgressEvent::Resumed { paused_ms: 20, .. }
+        ));
+        assert!(matches!(&paused[1].ev, ProgressEvent::Paused { ts_ms: 50 }));
+        assert_eq!(repository.replay(purpose, resume.sequence).len(), 1);
+
+        repository.record(
+            1,
+            purpose,
+            ProgressEvent::Resumed {
+                ts_ms: 60,
+                paused_ms: 30,
+            },
+        );
+        let resumed = repository.replay(purpose, 0);
+        assert_eq!(resumed.len(), 1);
+        assert!(matches!(
+            &resumed[0].ev,
+            ProgressEvent::Resumed { paused_ms: 30, .. }
+        ));
+    }
 
     #[test]
     fn replay_is_run_scoped_and_coalesces_progress_without_losing_boundaries() {

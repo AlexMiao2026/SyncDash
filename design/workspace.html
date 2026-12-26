@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en-US" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SyncDash · Workspace preview</title>
+  <link rel="stylesheet" href="../Dev/typescript/styles.css">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="workspace.css">
+  <script defer src="workspace-sample.js"></script>
+  <script defer src="workspace.js"></script>
+</head>
+<body>
+  <nav class="strip" aria-label="Preview options">
+    <strong>SyncDash · Demo</strong>
+    <label>Theme <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+    <label>Result <select id="state"><option value="review">Compared</option><option value="ready">Ready</option><option value="expired">View only</option></select></label>
+    <span>Sample data only. No files will change.</span>
+    <a href="progress.html">Progress ↗</a>
+  </nav>
+  <div class="app">
+    <aside class="sidebar" id="jobs">
+      <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18l-5-5M21 16H3l5 5"/></svg>SyncDash</div>
+      <div class="jobs-title">Jobs <span>3</span></div>
+      <nav class="joblist" aria-label="Jobs"></nav>
+      <button class="btn newjob" data-demo="New job">＋ New job</button>
+      <div class="sidefoot"><span>0.9.0</span><span>~/SyncDash/jobs</span></div>
+    </aside>
+    <main class="main">
+      <header class="toolbar">
+        <div class="tb-run">
+          <button class="icon-btn" aria-label="Toggle jobs" id="toggle" aria-expanded="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg>
+          </button>
+          <strong class="tb-job"></strong>
+          <button class="btn accent" id="compare">⟳ Compare</button>
+          <button class="btn primary mode-btn" id="review"></button>
+        </div>
+        <div class="stats" aria-label="Selected actions"></div>
+        <div class="tb-side">
+          <button class="btn" id="log" aria-pressed="false">Log</button>
+          <button class="btn" id="autoscan" aria-pressed="false">AutoScan</button>
+        </div>
+      </header>
+      <div class="pathline">
+        <div class="prow">
+          <label class="plabel" for="source">Source</label><input type="text" id="source" readonly>
+          <button class="pbtn" data-demo="Source folder" aria-label="Browse source">…</button>
+          <button class="pbtn" data-demo="Swap roots" aria-label="Swap roots">⇄</button>
+          <label class="plabel" for="target">Target</label><input type="text" id="target" readonly>
+          <button class="pbtn" data-demo="Target folder" aria-label="Browse target">…</button>
+          <select class="target-sel" aria-label="Choose target" hidden></select>
+        </div>
+        <div class="cfgline">
+          <button class="cfgpill" data-demo="Filters"><span class="ck">Filters</span>2 excluded</button>
+          <button class="cfgpill" data-demo="Behavior"><span class="ck">Conflicts</span>report</button>
+          <button class="cfgpill" data-demo="Behavior"><span class="ck">Versioning</span>on</button>
+          <button class="cfgpill" data-demo="Guardrails"><span class="ck">Gates</span>≤50% del · ≥10% free</button>
+          <button class="cfgpill" data-demo="AutoScan"><span class="ck">AutoScan</span>off</button>
+        </div>
+      </div>
+      <div class="compare-workspace-notice view-only" hidden>View only · Compare again before applying changes.</div>
+      <section class="result-bar">
+        <div class="result-bar-primary">
+          <div class="result-bar-tabs">
+            <button class="result-bar-tab is-active" id="differences">Differences <b>12</b></button>
+            <button class="result-bar-tab" id="identical">Identical <b>3</b></button>
+          </div>
+          <div class="result-bar-primary-actions">
+            <button class="btn" data-demo="Export CSV">Export CSV</button>
+            <button class="btn danger result-bar-forget" data-demo="Forget Result">Forget Result</button>
+          </div>
+        </div>
+        <div class="result-bar-query">
+          <div class="result-bar-search-wrap"><input type="search" class="result-bar-search" aria-label="Search paths" placeholder="Search paths…" id="search"></div>
+          <button class="btn" data-demo="Advanced Filters">Advanced Filters</button>
+        </div>
+        <div class="result-bar-view">
+          <button class="btn result-bar-folder-fold" id="fold" aria-label="Toggle all folders">↕ <span>Collapse Folders</span></button>
+          <div class="segmented-control"><button class="segmented-option is-active" id="tree">Tree</button><button class="segmented-option" id="list">List</button></div>
+          <div class="segmented-control"><button class="segmented-option is-active" id="relative">Relative</button><button class="segmented-option" id="full">Full</button></div>
+        </div>
+        <div class="result-bar-scope">
+          <div class="result-bar-scope-description"><b class="result-bar-scope-title">Run Scope</b><span class="result-bar-scope-badge is-neutral"></span></div>
+          <dl class="result-bar-scope-counts"></dl>
+          <button class="btn" id="clear">Clear Scope</button>
+        </div>
+      </section>
+      <div class="results-layout">
+        <aside class="run-scope-panel">
+          <div class="run-scope-head">
+            <span>Run Scope</span>
+            <button class="run-scope-clear-all">Clear Scope</button>
+            <button class="icon-btn run-scope-toggle" aria-label="Toggle Run Scope" aria-expanded="true">☰</button>
+          </div>
+          <div class="run-scope-body">
+            <button class="run-scope-any on">Any Result Type <span>12</span></button>
+            <section class="run-scope-section"><h2 class="run-scope-section-title">Planned actions</h2><div id="actions" class="run-scope-facets"></div></section>
+            <section class="run-scope-section"><h2 class="run-scope-section-title">Reports</h2><div id="reports" class="run-scope-facets"></div></section>
+            <section class="run-scope-section"><h2 class="run-scope-section-title">Folders</h2><div id="folders"></div></section>
+          </div>
+        </aside>
+        <div class="results-viewport"></div>
+      </div>
+      <div class="logpanel" hidden><div class="lp-head">Run log · Sample history</div><div class="logempty">Last compare · 12 differences, 3 identical files.</div></div>
+      <footer class="status"><div class="status-primary"><span class="statusmsg" role="status"></span><span class="counts"></span><span>100%</span></div></footer>
+    </main>
+  </div>
+  <dialog class="demo-dialog"><h2></h2><p></p><form method="dialog"><button class="btn primary">Close preview</button></form></dialog>
+</body>
+</html>

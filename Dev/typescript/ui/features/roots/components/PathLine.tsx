@@ -116,8 +116,9 @@ export function PathLine(props: PathLineProps) {
   return (
     <div className="pathline" ref={scopeRef}>
       <div className="prow">
-        <span className="plabel">source</span>
+        <label className="plabel" htmlFor="workspace-source">Source</label>
         <input
+          id="workspace-source"
           type="text"
           className={inputClassName('source')}
           data-drop="1"
@@ -131,7 +132,7 @@ export function PathLine(props: PathLineProps) {
           onChange={(event) => onDraftChange('source', event.target.value)}
           onKeyDown={(event) => handleRootKey(event, 'source')}
         />
-        <button type="button" className="pbtn" title="Browse…" disabled={!job || mutationBusy} onClick={() => onBrowse('source')}>
+        <button type="button" className="pbtn" title="Browse source folder" disabled={!job || mutationBusy} onClick={() => onBrowse('source')}>
           <FolderOpen size={13} />
         </button>
         <button
@@ -143,8 +144,9 @@ export function PathLine(props: PathLineProps) {
           disabled={!job || mutationBusy || hasDraft}
           onClick={onSwap}
         ><ArrowLeftRight size={13} /></button>
-        <span className="plabel">target</span>
+        <label className="plabel" htmlFor="workspace-target">Target</label>
         <input
+          id="workspace-target"
           type="text"
           className={inputClassName('target')}
           data-drop="1"
@@ -157,13 +159,14 @@ export function PathLine(props: PathLineProps) {
           onChange={(event) => onDraftChange('target', event.target.value)}
           onKeyDown={(event) => handleRootKey(event, 'target')}
         />
-        <button type="button" className="pbtn" title="Browse…" disabled={!job || mutationBusy} onClick={() => onBrowse('target')}>
+        <button type="button" className="pbtn" title="Browse target folder" disabled={!job || mutationBusy} onClick={() => onBrowse('target')}>
           <FolderOpen size={13} />
         </button>
         {targets.length > 1 && (
           <select
             className="target-sel"
-            title="Multi-target job: pick the target to work on"
+            aria-label="Choose target"
+            title={targetValue}
             value={selectedTargetIndex}
             disabled={busy}
             onChange={(event) => onSelectTarget(Number(event.target.value) || 0)}

@@ -33,7 +33,7 @@ export function WorkspaceMainView({
   statusBar,
 }: WorkspaceMainViewProps) {
   return (
-    <div className="app">
+    <div className={toolbar.jobsOpen ? 'app' : 'app jobs-hidden'}>
       <Sidebar {...sidebar} />
       <main className="main">
         <Toolbar {...toolbar} />

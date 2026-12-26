@@ -1,0 +1,134 @@
+/* Scroll the stage history and charts independently so Stop and Cancel stay in reach. */
+.pwin {
+  container-type: size; display: flex; flex-direction: column; height: 100%; overflow: auto;
+  background: var(--window); font-variant-numeric: tabular-nums; line-height: 1.35;
+}
+.pwin > * { flex: none; }
+.pwin .run-details { flex: 1; overflow: auto; min-height: 48px; }
+.pwin .phead {
+  display: flex; align-items: center; gap: 12px; min-height: var(--toolbar-height);
+  padding: 8px 16px; background: var(--fill-toolbar); border-bottom: 1px solid var(--line);
+}
+.pwin .pjob { font-size: var(--text-title); font-weight: 650; }
+.pwin .pphase { color: var(--secondary-ink); overflow-wrap: anywhere; }
+.pwin .pphase svg { vertical-align: middle; }
+.pwin .ppct { margin-left: auto; font-size: 23px; font-weight: 600; color: var(--aqua); }
+.pwin .ppct.paused, .pwin .cnt-warn, .pwin .icon-warn, .pwin .warn .epath { color: var(--gold); }
+.pwin .ppct.err, .pwin .cnt-err, .pwin .btn-stop:not(:disabled) { color: var(--danger); }
+
+.pwin .stagerows { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 14px 0; }
+.pwin .stagerow {
+  display: flex; align-items: center; gap: 7px; flex: auto; min-width: 0;
+  padding: 6px 10px; border-radius: var(--radius-panel); border: none;
+  background: var(--fill-banner); font-size: var(--text-hint);
+}
+.pwin .st-ico { display: inline-flex; flex: none; color: var(--aqua); }
+.pwin .st-name { min-width: 0; font-weight: 600; }
+.pwin .st-detail {
+  margin-left: auto; color: var(--secondary-ink); text-align: right;
+  white-space: normal; overflow-wrap: anywhere;
+}
+
+.pwin:not(.applying) .graphs { display: none; }
+.pwin .graphs {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+  margin: 10px 14px 12px;
+}
+.pwin .gwrap {
+  --graph-color: var(--aqua);
+  color: var(--graph-color); background: var(--fill-list); border-radius: var(--radius-panel);
+  box-shadow: inset 0 0 0 1px var(--glass-edge); padding: 10px 12px;
+}
+.pwin .gwrap:nth-child(2) { --graph-color: var(--sky); }
+.pwin .gcap { display: block; color: var(--secondary-ink); font-size: var(--text-hint); }
+.pwin .grate {
+  display: block; margin-block: 3px; font-size: var(--fs-xl); font-weight: 600;
+  min-height: 1.35em; overflow-wrap: anywhere;
+}
+.pwin .gwrap :is(canvas, svg) { display: block; width: 100%; height: 96px; }
+.pwin .readouts, .pwin .curfile { grid-column: 1 / -1; }
+.pwin .readouts {
+  width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0;
+  background: var(--fill-list); border-radius: var(--radius-panel);
+  overflow-wrap: anywhere; text-align: right;
+}
+.pwin .readouts :is(th, td) { padding: 5px 12px; border: none; line-height: inherit; }
+.pwin .readouts th {
+  font-weight: 500; position: static; background: transparent; white-space: normal; text-align: right;
+}
+.pwin .readouts tbody tr:hover { background: var(--fill-row-hover); }
+.pwin .readouts thead th { border-bottom: 1px solid var(--line); }
+.pwin .readouts th:first-child { width: 18%; text-align: left; }
+.pwin .readouts th:nth-child(2) { width: 47%; }
+.pwin .readouts th, .pwin .curfile, .pwin .errtip, .pwin .emsg {
+  color: var(--secondary-ink); font-size: var(--text-hint);
+}
+/* Preserve the recognizable tail of long paths. Direction isolation keeps drive punctuation in place. */
+.pwin .curfile {
+  direction: rtl; text-align: left; unicode-bidi: isolate;
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+}
+.pwin .curfile:empty { display: none; }
+
+.pwin .errsec, .pwin .countdown {
+  margin: 0 14px 10px; border-radius: var(--radius-panel); font-size: var(--text-hint);
+  background: var(--fill-banner);
+}
+.pwin .errhead, .pwin .countdown {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px;
+}
+.pwin .errhead { width: 100%; border: none; background: none; }
+.pwin .errhead:hover { background: var(--fill-hover); }
+.pwin .cnt-err { font-weight: 600; }
+.pwin .cnt-err:empty, .pwin .cnt-warn:empty { display: none; }
+.pwin .errtip { margin-left: auto; }
+.pwin .errlist { max-height: min(100px, 24cqh); overflow: auto; padding: 0 10px; }
+.pwin .erow { padding: 6px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.pwin .countdown { color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+.pwin .cdtext { overflow-wrap: anywhere; }
+.pwin .countdown[role="alert"] .cdtext { flex: 1 1 96px; max-height: 20cqh; overflow: auto; }
+.pwin .cdbar { flex: 1; height: 6px; background: var(--fill-track); border-radius: 3px; overflow: hidden; }
+.pwin .cdfill {
+  height: 100%; background: var(--gold); width: var(--countdown-progress-width, 0%);
+  transition: width 1s linear;
+}
+
+.pwin .controls {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 10px 14px; background: var(--fill-footer);
+  border-top: 1px solid var(--line); font-size: var(--text-hint);
+}
+.pwin .btn {
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  border: 1px solid var(--glass-edge); border-radius: 99px; padding: 0 12px;
+  min-height: var(--control-height); font-size: var(--text-hint); font-weight: 600;
+  background: var(--glass); color: var(--primary-ink);
+}
+.pwin .btn:hover:not(:disabled) { background: var(--glass-hover); }
+.pwin .btn:disabled, .pwin .wfin select:disabled { color: var(--secondary-ink); background: var(--fill-segments); }
+.pwin .chkline, .pwin .wfin {
+  display: flex; align-items: center; gap: 6px; color: var(--secondary-ink);
+}
+.pwin .chkline input { accent-color: var(--aqua); margin: 0; }
+.pwin .wfin { margin-left: auto; flex-wrap: wrap; }
+.pwin .wfin select {
+  color: var(--primary-ink); background: var(--pane);
+  border: 1px solid var(--line); border-radius: var(--radius-control); padding: 4px 6px;
+}
+.pwin :focus-visible { outline: 2px solid var(--aqua); outline-offset: -2px; }
+
+@container (max-width: 539px) or (max-height: 470px) {
+  .pwin .phead { min-height: 42px; padding: 5px 10px; gap: 8px; }
+  .pwin .ppct { font-size: 18px; }
+  .pwin .stagerows { margin: 6px 10px 0; }
+  .pwin .graphs { margin: 6px 10px 8px; gap: 6px; }
+  .pwin .gwrap { padding: 6px 8px; }
+  .pwin .gwrap :is(canvas, svg) { height: 48px; }
+  .pwin .grate { font-size: var(--fs-lg); }
+  .pwin .readouts :is(th, td) { padding: 2px 8px; }
+  .pwin .controls { padding: 5px 10px; gap: 4px 8px; }
+}
+@container (max-width: 349px) {
+  .pwin .graphs { grid-template-columns: minmax(0, 1fr); }
+  .pwin .readouts :is(th, td) { padding-inline: 4px; }
+}

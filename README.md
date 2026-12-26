@@ -40,8 +40,10 @@ SyncDash/
 │       ├── ui/pages/           workspace and progress controllers, runtime, and views
 │       ├── ui/shared/          focused reusable UI primitive families
 │       ├── ui/windows/         thin independent window composition roots
-│       └── styles.css          design tokens and all styling
-├── Script/                     generators, behavior tests, and architecture audits
+│       ├── styles.css          webview stylesheet entry
+│       └── styles/             shared tokens, controls and window styles
+├── design/                     interactive HTML previews with synthetic data
+├── Script/                     generators, behavior tests, visual checks and architecture audits
 ├── tests/                      Rust integration tests
 ├── tools/builder/              cross-platform project Builder adapter
 └── dist/                       committed frontend output embedded by Tauri
@@ -171,6 +173,12 @@ The supported multi-endpoint topology is hub-and-spoke: create one job and archi
 
 The desktop app provides job and multi-target editing, folder picking and drag-and-drop, path history and health checks, Compare, a two-sided plan table, per-row direction review, identical-item browsing, CSV export, and logs.
 
+Use **Compare** (F5) to build a plan. The toolbar summarizes the selected actions and transfer size.
+**Review sync**, **Review mirror** or **Review enrich** (F9) opens the review for that job. You can
+hide Jobs or collapse Run Scope to make room for long paths. Both panels keep the current selection.
+The bars beside action and report counts show their share of all differences, including results
+outside the current filters.
+
 The result workspace separates three concerns:
 
 - **Result Set** selects Differences or the authenticated Identical snapshot.
@@ -186,6 +194,14 @@ Opening the repository at startup reads every retained result in full. A result 
 Apply is available only for checked executable rows in a current authenticated Differences result. The backend binds authorization to the job identity, revision, target, plan, capabilities, health report, and exact row decisions, then rechecks them before reserving execution.
 
 Long operations run off the UI thread and use a phase-aware progress window with pause, cooperative stop, rates, ETA, errors, and optional post-run actions. AutoScan belongs to the backend and tracks an exact job identity, revision, target, generation, and ticket. Every trigger still performs Compare; AutoApply requires fresh health, explicit session permission, and a one-use authorization.
+
+Progress shows cumulative bytes and item counts side by side. **Active** tracks time since the
+first event, excluding pauses. The final elapsed time includes preparation and pauses. Paused
+and completed charts hold their last reading. Hidden charts redraw when the window returns.
+
+Open the [workspace preview](design/workspace.html) or [progress preview](design/progress.html)
+from the checkout to try both themes with sample data. These previews work offline and have no
+access to the sync engine.
 
 Run logs are streamed under the configured log directory:
 

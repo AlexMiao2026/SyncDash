@@ -19,21 +19,81 @@ Ask once for the specific scope below if the user has not already authorized it.
 - GitHub Actions and other cloud runs require explicit authorization for the target and run, including reruns. Never dispatch automatically when a host is unavailable or a local test fails.
 - Commit only on an explicit request in the current message. Push only when requested. Local test permission does not authorize either.
 
-## Verify
+## Design and visual checks
 
-Report what ran, the host, the result and any meaningful gaps. Preserve release checks and identify missing evidence before release.
+Update the [workspace](../design/workspace.html) or [progress](../design/progress.html) interactive
+HTML first. Settle the layout, colors and interactions with sample data before changing React.
+Keep page-specific code under `Dev/typescript/ui/pages/`, reuse feature components and import
+product styles through `Dev/typescript/styles.css`. Native materials may differ by host.
 
-## Project commands
+Compare the rendered preview and the corresponding product page at the default and minimum
+window sizes. Allow a few minutes per page in a local browser. Record the host, renderer, sizes,
+zoom and states checked. Browser checks leave native window behavior unverified.
 
-Paths below are relative to the repository root.
+| Page | Default / minimum | Check in the rendered UI |
+| --- | --- | --- |
+| Workspace | 1280×760 / 860×560 | Switch jobs and targets, inspect long paths, review Differences and Identical, filter and sort. Apply stays unavailable without a valid scope. |
+| Progress | 620×500 / 440×380 | Inspect running, paused, failed and completed runs. Controls and error details remain reachable as the window shrinks. |
 
-Choose a focused check for the affected behavior. Prefer a narrow Rust or frontend test filter.
+Check keyboard focus, contrast, overflow and increased zoom in both themes. Use fixtures or disposable roots.
+Verify actual host integration on affected platforms when authorized. Cross-compilation and
+static audits cannot verify native rendering or interaction.
 
-- `npm test` runs Rust and frontend tests. Reserve `npm run test:all` for explicit broad coverage.
-- For apply, package, restore, lease or filesystem transactions, consider `npm run test:integration`. For TSX, CSP, IPC registration or permission changes, consider `npm run test:frontend:audit`.
-- Rust options include `cargo fmt --all -- --check`, `cargo check --workspace --all-targets` and `cargo clippy -p syncdash-desktop --all-targets --no-deps -- -D warnings`. Use `npm run typecheck` for TypeScript.
-- For platform seams in `Dev/ARCHITECTURE.md`, prefer native checks on the affected hosts. `npm run check:cross` can identify gaps. Only claim native coverage with native evidence.
-- For changed `#[ts(export_to = ...)]` contracts, run `npm run gen:types`. For frontend delivery, run `npm run build` once for the final changes so the committed `dist/` matches the sources before packaging. Report any pending refresh.
+With an existing Playwright installation resolvable by Node, run
+`node --test Script/visual/desktop.test.cjs` against a refreshed `dist/`. The checks use
+headless Chrome on macOS and Edge on Windows. Allow about 10 seconds and one browser process
+tree. All page requests are intercepted locally. The read-only fixture shares sample files
+with the workspace design and supplies synthetic IPC responses. It cannot approve operations,
+sync files or execute power actions. Keep this separate from the default Node tests.
+
+## Verification levels
+
+Select by risk. Time and resource estimates below assume available dependencies and warm caches.
+Record actual elapsed time when practical. Report the host, results and any missing evidence.
+
+| Level | Trigger | Procedure and acceptance | Estimated cost |
+| --- | --- | --- | --- |
+| 1. Module | Local logic or presentation | Run affected cases and direct consumers below. Confirm the intended behavior and failure paths. Review links and diffs for documentation. | Seconds for Node, seconds to minutes for Rust. Low load after compilation. |
+| 2. Integration | Shared UI, wire contracts, platform seams or filesystem transactions | Add relevant callers, visual checks, audits or integration tests. Confirm authorization, persisted formats and failure handling across the boundary. | Seconds to minutes. Compilers can use multiple cores and substantial memory. |
+| 3. Regression | High-risk changes, major refactors, architecture changes, milestones and release | With authorization, run `npm run test:all`. Require current generated bindings and passing Rust, frontend and audit checks. Track native and release checks separately. | Minutes or longer. High CPU, memory and disk use on a cold build. |
+
+### Module checks
+
+Run commands from the repository root. For frontend cases use
+`node --experimental-strip-types --test Script/tests/run-scope.test.mts`, substituting or
+appending the relevant paths from `Script/tests/`. Check that the selected cases actually ran.
+
+| Area | Focused checks | Expected behavior |
+| --- | --- | --- |
+| Jobs and roots | `job-registry.test.mts`, `root-editor.test.mts` | Selection follows stable identity. Failed saves preserve drafts. |
+| Compare and review | `compare-workspace.test.mts`, `run-scope.test.mts`, `virtual-geometry.test.mts` | Each target retains its review. Filters fail closed. View order leaves execution order intact. |
+| AutoScan and Apply | `autoscan.test.mts`, `execution-safety.test.mts`, `operation-protocol.test.mts` | Stale events and unapproved writes are rejected. |
+| Progress | `progress.test.mts`, `post-run-power-action.test.mts` | Replay preserves phase boundaries. Hidden graphs stop drawing and refresh on return. Power actions need a grant for the completed run. |
+| Retained evidence | `cargo test -p syncdash-desktop compare::evidence::repository::tests` | Expiry preserves evidence. Forget affects only the exact result. |
+| Filesystems | `cargo test -p syncdash --lib fs::vfs::conformance` | Each new synchronous backend must pass `Dev/src/base/fs/vfs/conformance.rs` on its supported lane. |
+| Root leases | `cargo test -p syncdash --lib fs::lock::tests` | A stale owner cannot release another owner's lease. |
+| Apply, packaging and restore | `cargo test -p syncdash --test apply_ops`, substituting `pack_roundtrip` or `version_restore` as appropriate | Changes stay confined and recoverable. |
+
+Use `MemVfs` and the corpus under `Dev/src/application/run/e2e/` for pipeline fixtures.
+`LocalVfs` exercises the host filesystem separately. Live shares and credential-store tests
+are ignored by default and require separate authorization.
+
+### Integration and delivery checks
+
+- For TSX, CSP, IPC registration and permissions, use `npm run typecheck` and `npm run test:frontend:audit` as applicable. For related filesystem transactions, `npm run test:integration` runs all three Cargo integration targets. `npm test` combines Rust library and binary tests with frontend behavior tests.
+- Rust options include `cargo fmt --all -- --check`, `cargo check --workspace --all-targets` and `cargo clippy -p syncdash-desktop --all-targets --no-deps -- -D warnings`. For [platform seams](../Dev/ARCHITECTURE.md#platform-seams), `npm run check:cross` can identify compile gaps.
+- Regenerate changed Rust wire types and rule vectors via `npm run gen:types`. Never hand-edit `Dev/typescript/core/types/generated/`. For frontend delivery run `npm run build` once after final edits and inspect the committed `dist/` diff for both entry points. Report any pending refresh.
+
+### Performance checks
+
+For resource changes, trace the affected code path first. Measure a baseline and repeat on a
+stable host with the same build profile, fixture size, run phase and observation interval.
+Run measurements alone. Compare foreground, hidden and restored windows where relevant. Record
+average and peak usage for affected resources, including CPU, GPU, memory, disk or network.
+Verify that rendering, controls and results are preserved. Keep measurement separate from tests
+and builds.
+
+## Builder
 
 Use the repository Builder for project builds, development launches, optimized artifacts, installers, and running built artifacts. Before any Builder or maintenance action, read `../../0_devControl/builder/skills/builder-workflow/SKILL.md` on macOS or Windows.
 

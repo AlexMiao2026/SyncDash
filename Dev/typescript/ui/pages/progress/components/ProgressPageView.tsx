@@ -1,6 +1,6 @@
-import type { MutableRefObject, RefObject } from 'react';
+import type { RefObject } from 'react';
 import { Check, Pause, Play, RefreshCw, Square, TriangleAlert } from 'lucide-react';
-import { humanDuration, humanSize } from '#core/shared/format.ts';
+import { formatCount, humanDuration, humanSize } from '#core/shared/format.ts';
 import {
   PHASE_LABELS,
   activeElapsedMs,
@@ -21,7 +21,6 @@ import { Graph } from './Graph.tsx';
 
 interface ProgressPageViewProps {
   runState: RunState;
-  runStateRef: MutableRefObject<RunState>;
   presentation: ProgressPresentation;
   runRejectionMessage: string | null;
   formatByteRate: (runState: RunState) => string;
@@ -51,7 +50,6 @@ interface ProgressPageViewProps {
 export function ProgressPageView(props: ProgressPageViewProps) {
   const {
     runState,
-    runStateRef,
     presentation,
     runRejectionMessage,
     formatByteRate,
@@ -90,96 +88,105 @@ export function ProgressPageView(props: ProgressPageViewProps) {
 
   return (
     <div className={'pwin' + (runState.applying ? ' applying' : '')}>
-      <div className="phead">
-        <span className="pjob">SyncDash</span>
-        <span className="pphase" role="status" aria-live="polite" aria-atomic="true">
-          {summaryStatusText !== null
-            ? summaryStatusText
-            : runRejectionMessage ? `Could not start — ${runRejectionMessage}`
-            : runState.running
-              ? <>
-                  {runPaused && <><Pause size={12} /> Paused — </>}
-                  {runState.phase ? PHASE_LABELS[runState.phase] : ''}
-                  {finalizing ? ' — Finalizing' : ''}
-                </>
-              : 'Waiting for a run…'}
-        </span>
-        <span
-          className={'ppct ' + (runState.summary
-            ? (runState.summary.cancelled || runState.summary.errors ? 'err' : 'ok')
-            : runPaused ? 'paused' : '')}
-          role="progressbar"
-          aria-label="Apply progress"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={runState.applying || runState.summary
-            ? roundedCompletionPercentage
-            : undefined}
-          aria-valuetext={progressValueText}
-        >
-          {runState.summary
-            ? (runState.summary.cancelled ? 'Stopped' : `${roundedCompletionPercentage}%`)
-            : runRejectionMessage ? 'Failed'
-            : runState.running
-              ? (runState.applying ? `${roundedCompletionPercentage}%` : '…')
-              : '—'}
-        </span>
-      </div>
-
-      <div className="stagerows">
-        {runState.stages.map((stage) => (
-          <div
-            key={stage.phase}
-            className={'stagerow' + (stage.active ? ' active' : '') + (stage.done ? ' done' : '')}
+      <section className="run-details" aria-label="Run details" tabIndex={0}>
+        <div className="phead">
+          <span className="pjob">SyncDash</span>
+          <span className="pphase" role="status" aria-live="polite" aria-atomic="true">
+            {summaryStatusText !== null
+              ? summaryStatusText
+              : runRejectionMessage ? `Could not start — ${runRejectionMessage}`
+              : runState.running
+                ? <>
+                    {runPaused && <><Pause size={12} /> Paused — </>}
+                    {runState.phase ? PHASE_LABELS[runState.phase] : ''}
+                    {finalizing ? ' — Finalizing' : ''}
+                  </>
+                : 'Waiting for a run…'}
+          </span>
+          <span
+            className={'ppct ' + (runState.summary
+              ? (runState.summary.cancelled || runState.summary.errors ? 'err' : 'ok')
+              : runRejectionMessage ? 'err' : runPaused ? 'paused' : '')}
+            role="progressbar"
+            aria-label="Apply progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={runState.applying || runState.summary
+              ? roundedCompletionPercentage
+              : undefined}
+            aria-valuetext={progressValueText}
           >
-            <span className="st-ico">
-              {stage.active ? <RefreshCw size={13} className="spin" />
-                : stage.failed ? <TriangleAlert size={13} className="icon-err" />
-                  : stage.cancelled ? <Square size={12} />
-                    : stage.done ? <Check size={13} />
-                      : <RefreshCw size={13} />}
-            </span>
-            <span className="st-name">{PHASE_LABELS[stage.phase]}</span>
-            <span className="st-detail">{stage.detail}</span>
+            {runState.summary
+              ? (runState.summary.cancelled ? 'Stopped' : `${roundedCompletionPercentage}%`)
+              : runRejectionMessage ? 'Failed'
+              : runState.running
+                ? (runState.applying ? `${roundedCompletionPercentage}%` : '…')
+                : '—'}
+          </span>
+        </div>
+
+        <div className="stagerows">
+          {runState.stages.map((stage) => (
+            <div
+              key={stage.phase}
+              className={'stagerow' + (stage.active ? ' active' : '') + (stage.done ? ' done' : '')}
+            >
+              <span className="st-ico">
+                {stage.active && runPaused ? <Pause size={13} />
+                  : stage.active ? <RefreshCw size={13} className="spin" />
+                    : stage.failed ? <TriangleAlert size={13} className="icon-err" />
+                      : stage.cancelled ? <Square size={12} />
+                        : stage.done ? <Check size={13} />
+                          : <RefreshCw size={13} />}
+              </span>
+              <span className="st-name">{PHASE_LABELS[stage.phase]}</span>
+              <span className="st-detail">{stage.detail}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="graphs">
+          <Graph
+            caption="Data (cumulative bytes)"
+            metric="bytesDone"
+            runState={runState}
+            rateText={formatByteRate}
+          />
+          <Graph
+            caption="Items (cumulative count)"
+            metric="itemsDone"
+            runState={runState}
+            rateText={formatItemRate}
+          />
+          <table className="readouts" aria-label="Run totals">
+            <thead>
+              <tr><th /><th scope="col">Processed</th><th scope="col">Remaining</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Items</th>
+                <td>{formatCount(runState.completed.items)} / {formatCount(runState.totals.items)}</td>
+                <td>{formatCount(Math.max(0, runState.totals.items - runState.completed.items))}</td>
+              </tr>
+              <tr>
+                <th scope="row">Bytes</th>
+                <td>{humanSize(runState.completed.bytes)} / {humanSize(runState.totals.bytes)}</td>
+                <td>{humanSize(Math.max(0, runState.totals.bytes - runState.completed.bytes))}</td>
+              </tr>
+              <tr>
+                <th scope="row" title="Time since the first run event, excluding pauses">Active</th>
+                <td>{humanDuration(activeElapsedMs(runState))}</td>
+                <td>{estimatedTimeRemaining}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div className="curfile" title={runState.currentPath}>
+            {runState.currentPath ? `‎${runState.currentPath}` : ''}
           </div>
-        ))}
-      </div>
-
-      <div className="graphs">
-        <Graph
-          caption="Data (cumulative bytes)"
-          metric="bytesDone"
-          runRef={runStateRef}
-          rateText={formatByteRate}
-        />
-        <Graph
-          caption="Items (cumulative count)"
-          metric="itemsDone"
-          runRef={runStateRef}
-          rateText={formatItemRate}
-        />
-        <div className="readouts">
-          <div className="rh" /><div className="rh">Processed</div><div className="rh">Remaining</div>
-          <div className="rh">Items</div>
-          <div>{runState.completed.items} / {runState.totals.items}</div>
-          <div>{Math.max(0, runState.totals.items - runState.completed.items)}</div>
-          <div className="rh">Bytes</div>
-          <div>{humanSize(runState.completed.bytes)} / {humanSize(runState.totals.bytes)}</div>
-          <div>{humanSize(Math.max(0, runState.totals.bytes - runState.completed.bytes))}</div>
-          <div className="rh">Time</div>
-          <div>{humanDuration(runState.summary
-            ? runState.summary.elapsed_ms ?? 0
-            : activeElapsedMs(runState))}</div>
-          <div>{estimatedTimeRemaining}</div>
         </div>
-        <div className="curfile" title={runState.currentPath}>
-          {runState.currentPath ? `‎${runState.currentPath}` : ''}
-        </div>
-      </div>
+      </section>
 
-      <div className={'errsec'
-        + (runState.errors.length ? ' show' : '')
-        + (errorDetailsOpen ? ' open' : '')}>
+      <div className="errsec" hidden={!runState.errors.length}>
         <button
           type="button"
           className="errhead"
@@ -189,14 +196,14 @@ export function ProgressPageView(props: ProgressPageViewProps) {
         >
           <TriangleAlert size={14} className={errorCount ? 'icon-err' : 'icon-warn'} />
           <span className="cnt-err">
-            {errorCount ? `${errorCount} ${errorCount === 1 ? 'error' : 'errors'}` : ''}
+            {errorCount ? `${formatCount(errorCount)} ${errorCount === 1 ? 'error' : 'errors'}` : ''}
           </span>
           <span className="cnt-warn">
-            {warningCount ? `${warningCount} ${warningCount === 1 ? 'warning' : 'warnings'}` : ''}
+            {warningCount ? `${formatCount(warningCount)} ${warningCount === 1 ? 'warning' : 'warnings'}` : ''}
           </span>
           <span className="dim errtip">{errorDetailsOpen ? 'Collapse details' : 'Expand details'}</span>
         </button>
-        <div id="progress-errors" className="errlist">
+        <div id="progress-errors" className="errlist" hidden={!errorDetailsOpen}>
           {runState.errors.map((entry, index) => (
             <div key={index} className={'erow' + (entry.warning ? ' warn' : '')}>
               <span className="epath mono">{entry.path}</span>{' '}
@@ -210,7 +217,7 @@ export function ProgressPageView(props: ProgressPageViewProps) {
 
       {powerActionCountdown && (
         <div
-          className="countdown show"
+          className="countdown"
           role="alertdialog"
           aria-labelledby={countdownTitleId}
           aria-describedby={countdownDescriptionId}
@@ -246,7 +253,7 @@ export function ProgressPageView(props: ProgressPageViewProps) {
       )}
 
       {powerActionFailure && (
-        <div className="countdown show" role="alert">
+        <div className="countdown" role="alert">
           <span className="cdtext">{powerActionFailure.error}</span>
           <button
             type="button"

@@ -1,0 +1,85 @@
+/* Palette, type and materials shared by both desktop windows. */
+:root {
+  color-scheme: dark;
+  --primary-ink: #f5f5fa;
+  --secondary-ink: #c2c2cc;
+  --line: #46444c;
+  --pane: #24232b;
+  --highlight: #414047;
+  --aqua: #58e2cb;
+  --mauve: #c5a0ff;
+  --gold: #ffd066;
+  --sky: #8fb9ff;
+  --danger: #ff989b;
+  --on-accent: #151722;
+  --window:
+    radial-gradient(450px at 23% 28%, rgb(255 172 118 / .074), transparent),
+    radial-gradient(490px at 100% 0, rgb(197 160 255 / .046), transparent),
+    linear-gradient(#232328, #17171b 50%, #121317);
+  --glass: rgb(255 255 255 / .075);
+  --glass-hover: rgb(255 255 255 / .13);
+  --glass-edge: rgb(255 255 255 / .09);
+  --shadow: 0 6px 24px rgb(0 0 0 / .3);
+  --shadow-lg: 0 24px 64px rgb(0 0 0 / .55);
+  --scrim: rgb(0 0 0 / .48);
+  --bg: #19191e;
+  --surface: #292931;
+  --text-3: #b0b0bc;
+  --border-strong: #5b5a65;
+}
+
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI",
+    system-ui, "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --text-axis: 11px;
+  --text-small: 11.5px;
+  --text-hint: 12px;
+  --text-row: 12.5px;
+  --text-body: 13px;
+  --text-title: 14px;
+  --toolbar-height: 48px;
+  --control-height: 28px;
+  --radius-segment: 6px;
+  --radius-control: 7px;
+  --radius-panel: 8px;
+  --radius-window: 16px;
+  --fill-list: color-mix(in srgb, var(--secondary-ink) 3%, transparent);
+  --fill-toolbar: color-mix(in srgb, var(--secondary-ink) 4.5%, transparent);
+  --fill-banner: color-mix(in srgb, var(--secondary-ink) 5.5%, transparent);
+  --fill-footer: color-mix(in srgb, var(--secondary-ink) 6.5%, transparent);
+  --fill-row-hover: color-mix(in srgb, var(--secondary-ink) 9%, transparent);
+  --fill-segments: color-mix(in srgb, var(--secondary-ink) 10%, transparent);
+  --fill-hover: color-mix(in srgb, var(--secondary-ink) 12%, transparent);
+  --fill-track: color-mix(in srgb, var(--secondary-ink) 18%, transparent);
+  --text-1: var(--primary-ink);
+  --text-2: var(--secondary-ink);
+  --border: var(--line);
+  --border-subtle: color-mix(in srgb, var(--line) 58%, transparent);
+  --bg-2: var(--pane);
+  --bg-3: var(--highlight);
+  --accent: var(--aqua);
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  --c-blue: var(--sky);
+  --c-orange: var(--gold);
+  --c-green: var(--aqua);
+  --c-red: var(--danger);
+  --c-purple: var(--mauve);
+
+  --fs-micro: var(--text-axis);
+  --fs-sm: var(--text-hint);
+  --fs-base: var(--text-body);
+  --fs-md: var(--text-title);
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --lh-tight: 1.3;
+  --lh: 1.45;
+  --r-xs: 4px;
+  --r-sm: var(--radius-segment);
+  --r: var(--radius-panel);
+  --r-lg: 12px;
+  --r-pill: 999px;
+  --ctl-h: var(--control-height);
+  --ctl-h-sm: 24px;
+  --ring: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+}

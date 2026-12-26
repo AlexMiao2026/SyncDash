@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import { mergeRunEventReplay } from '#core/domain/runs/runEvents.ts';
+import { isCountedEvent, mergeRunEventReplay } from '#core/domain/runs/runEvents.ts';
 import { replayApplyEvents, reportProgressWindowMounted } from '#core/infrastructure/tauri/commands/progress.ts';
 import { listenToProgressWindowEvent as listen } from '#core/infrastructure/tauri/progressWindow.ts';
 import type { PostRunPowerActionReadyDto } from '#core/types/generated/PostRunPowerActionReadyDto.ts';
@@ -11,7 +11,13 @@ import type {
   WhenFinishedAction,
 } from '#core/application/progress/postRunActions.ts';
 import type { ProgressRateSample, RunProgressEvent, RunState } from '#core/application/progress/runstate.ts';
-import { activeElapsedMs, endStage, newRunState, startStage } from '#core/application/progress/runstate.ts';
+import {
+  activeElapsedMs,
+  endStage,
+  newRunState,
+  reconcileProgressPause,
+  startStage,
+} from '#core/application/progress/runstate.ts';
 import { formatStageProgress } from '../model/progressPresentation.ts';
 import type { PausePending, PowerActionFailure, StopState } from '../model/progressPresentation.ts';
 import type { PauseRequest, PendingLaunch, StopRequest } from './progressRuntimeTypes.ts';
@@ -90,6 +96,11 @@ export function useProgressRunEvents({
       setPowerActionFailure(null);
     }
     const currentRunState = runStateRef.current;
+    // The first event starts the live clock. During a cooperative pause, workers can
+    // still publish their last counters after periodic painting has stopped.
+    if (previousRunState !== currentRunState || (currentRunState.pausedSince && isCountedEvent(event))) {
+      requestRender();
+    }
 
     switch (event.kind) {
       case 'phase_start': {
@@ -107,7 +118,7 @@ export function useProgressRunEvents({
         currentRunState.totals = { items: event.items_total ?? 0, bytes: event.bytes_total ?? 0 };
         currentRunState.completed = { items: 0, bytes: 0 };
         currentRunState.samples = [{
-          activeElapsedMs: activeElapsedMs(currentRunState),
+          activeElapsedMs: activeElapsedMs(currentRunState, event.ts_ms),
           bytesDone: 0,
           itemsDone: 0,
         }];
@@ -127,7 +138,7 @@ export function useProgressRunEvents({
                 bytes: Math.max(currentRunState.completed.bytes, event.bytes_done ?? 0),
               };
           const sample: ProgressRateSample = {
-            activeElapsedMs: activeElapsedMs(currentRunState),
+            activeElapsedMs: activeElapsedMs(currentRunState, event.ts_ms),
             bytesDone: currentRunState.completed.bytes,
             itemsDone: currentRunState.completed.items,
           };
@@ -155,7 +166,7 @@ export function useProgressRunEvents({
           };
           currentRunState.currentPath = event.current_path ?? currentRunState.currentPath;
           currentRunState.samples.push({
-            activeElapsedMs: activeElapsedMs(currentRunState),
+            activeElapsedMs: activeElapsedMs(currentRunState, event.ts_ms),
             bytesDone: currentRunState.completed.bytes,
             itemsDone: currentRunState.completed.items,
           });
@@ -179,7 +190,7 @@ export function useProgressRunEvents({
             bytes: event.bytes_total ?? currentRunState.totals.bytes,
           };
           currentRunState.samples.push({
-            activeElapsedMs: activeElapsedMs(currentRunState),
+            activeElapsedMs: activeElapsedMs(currentRunState, event.ts_ms),
             bytesDone: currentRunState.completed.bytes,
             itemsDone: currentRunState.completed.items,
           });
@@ -203,12 +214,11 @@ export function useProgressRunEvents({
         }
         break;
       case 'paused':
-        currentRunState.pausedSince = Date.now();
+        currentRunState.pausedSince = event.ts_ms;
         requestRender();
         break;
       case 'resumed':
-        currentRunState.pausedSince = 0;
-        currentRunState.pausedMs = event.paused_ms ?? currentRunState.pausedMs;
+        reconcileProgressPause(currentRunState, event);
         requestRender();
         break;
       case 'summary': {
@@ -220,8 +230,7 @@ export function useProgressRunEvents({
         setScheduledAutoClose(null);
         currentRunState.summary = event;
         currentRunState.running = false;
-        currentRunState.pausedSince = 0;
-        currentRunState.pausedMs = event.paused_ms ?? currentRunState.pausedMs;
+        reconcileProgressPause(currentRunState, event);
         // Throttling can omit the final progress event before a successful summary arrives.
         if (!event.cancelled
           && (event.errors ?? 0) === 0

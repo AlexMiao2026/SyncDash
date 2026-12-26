@@ -192,6 +192,9 @@ export function createWorkspaceMainPresentation({
     },
     toolbar: {
       job: session.selectedJob,
+      jobsOpen: panels.jobsOpen,
+      onToggleJobs: () => panels.setJobsOpen((value) => !value),
+      logOpen: panels.logOpen,
       hasPlan: !!plan,
       planHeader: plan?.header ?? null,
       runFaults: compareRun.faults,
@@ -315,7 +318,7 @@ export function createWorkspaceMainPresentation({
     } : null,
     results: {
       plan,
-      selectedJobName: session.selectedJob?.name ?? null,
+      hasSelectedJob: session.selectedJob !== null,
       resultView,
       hasDifferences,
       compareActive: compareRun.active,

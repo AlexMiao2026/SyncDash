@@ -1,0 +1,171 @@
+'use strict';
+const find = selector => document.querySelector(selector);
+const state = find('#state');
+const { jobs, differences } = workspaceSample;
+const matches = workspaceSample.identical.map(([path, size]) => [path, 'identical', size]);
+const historyLabels = ['2 min ago · 28 items', 'Yesterday · 314 items', '1 target'];
+const labels = {copy:'Copies', update:'Updates', move:'Moves', delete:'Deletes', conflict:'Conflicts', note:'Notes'};
+const search = find('#search');
+const selectedTypes = new Set();
+const unchecked = new Set();
+const folded = new Set();
+let jobIndex = 0, targetIndex = 0, folder = '', identical = false, tree = true, full = false;
+const demo = (title, message = 'This action is available in the desktop app. Sample files stay unchanged.') => {
+  find('dialog h2').textContent = title;
+  find('dialog p').textContent = message;
+  find('dialog').showModal();
+};
+document.querySelectorAll('[data-demo]').forEach(button => button.onclick = () => demo(button.dataset.demo));
+find('#theme').onchange = event => document.documentElement.dataset.theme = event.target.value;
+find('#toggle').onclick = event => {
+  find('#jobs').hidden = !find('#jobs').hidden;
+  find('.app').classList.toggle('jobs-hidden', find('#jobs').hidden);
+  event.currentTarget.setAttribute('aria-expanded', String(!find('#jobs').hidden));
+};
+find('.run-scope-toggle').onclick = event => {
+  const closed = find('.run-scope-panel').classList.toggle('collapsed');
+  find('.run-scope-head span').hidden = find('.run-scope-clear-all').hidden = closed;
+  event.currentTarget.setAttribute('aria-expanded', String(!closed));
+};
+for (const id of ['log','autoscan']) find('#'+id).onclick = event => {
+  const active = event.currentTarget.classList.toggle('on');
+  event.currentTarget.setAttribute('aria-pressed', String(active));
+  if (id === 'log') find('.logpanel').hidden = !active;
+};
+function clearScope() {
+  selectedTypes.clear();
+  folder = search.value = '';
+  render();
+}
+jobs.forEach(([name, mode], index) => {
+  const row = document.createElement('div');
+  row.className = 'job';
+  row.innerHTML = `<button class="job-select"><span class="jrow1"><span class="name">${name}</span><span class="mode ${mode}">${mode}</span></span><span class="jrow2">${historyLabels[index]}</span></button><button class="jedit" aria-label="Edit ${name}">✎</button>`;
+  row.firstChild.onclick = () => {
+    if (jobIndex === index) return;
+    jobIndex = index;
+    targetIndex = 0;
+    state.value = 'ready';
+    identical = false;
+    unchecked.clear(); folded.clear(); clearScope();
+  };
+  row.lastChild.onclick = () => demo('Edit ' + name);
+  find('.joblist').append(row);
+});
+for (const [type,label] of Object.entries(labels)) {
+  const count = differences.filter(row => row[1] === type).length;
+  const button = document.createElement('button');
+  button.className = 'run-scope-facet result-type-' + type;
+  button.disabled = !count;
+  button.innerHTML = `<span>${label}</span><progress aria-hidden="true" max="12" value="${count}"></progress><span class="run-scope-facet-count">${count}</span>`;
+  button.onclick = () => {
+    if (selectedTypes.has(type)) selectedTypes.delete(type); else selectedTypes.add(type);
+    render();
+  };
+  find(['note','conflict'].includes(type) ? '#reports' : '#actions').append(button);
+}
+for (const name of ['Design','Exports','Sound']) {
+  const button = document.createElement('button');
+  button.className = 'run-scope-any';
+  button.innerHTML = `<span>${name}</span><span>${differences.filter(([path]) => path.startsWith(name+'/')).length}</span>`;
+  button.onclick = () => {folder = folder === name ? '' : name; render()};
+  find('#folders').append(button);
+}
+function render() {
+  const [name, mode, source, ...targets] = jobs[jobIndex];
+  const target = targets[targetIndex];
+  document.querySelectorAll('.job').forEach((row, i) => row.classList.toggle('active', i === jobIndex));
+  find('.tb-job').textContent = name;
+  find('#source').value = source;
+  find('#target').value = target;
+  const picker = find('.target-sel');
+  picker.hidden = targets.length < 2;
+  picker.replaceChildren(...targets.map((root, index) => new Option(`Target ${index + 1}/${targets.length} · ${root}`, index)));
+  picker.selectedIndex = targetIndex;
+  const ready = state.value === 'ready';
+  find('.compare-workspace-notice').hidden = state.value !== 'expired';
+  find('.result-bar').hidden = ready;
+  find('.run-scope-panel').hidden = ready || identical;
+  find('.result-bar-scope').hidden = find('.result-bar-view').hidden = identical;
+  find('[data-demo="Export CSV"]').hidden = identical;
+  for (const [id,active] of Object.entries({differences:!identical,identical,tree,list:!tree,full,relative:!full})) {
+    find('#'+id).classList.toggle('is-active', active);
+  }
+  const rows = (identical ? matches : differences).filter(([path,type]) =>
+    (identical || ((!selectedTypes.size || selectedTypes.has(type)) && (!folder || path.startsWith(folder+'/'))))
+    && path.toLowerCase().includes(search.value.trim().toLowerCase()));
+  find('#fold').hidden = !tree || identical;
+  find('#fold span').textContent = folded.size ? 'Expand Folders' : 'Collapse Folders';
+  const selected = rows.filter(([path,type]) => !unchecked.has(path) && type !== 'conflict' && !identical);
+  const transfer = selected.reduce((n,[,type,size]) => n + (['copy','update'].includes(type) ? size : 0), 0);
+  find('.stats').hidden = ready || identical;
+  find('.stats').innerHTML = ['copy','update','move','delete'].map(type =>
+    `<span class="st result-type-${type}">${type} <b>${selected.filter(row => row[1] === type).length}</b></span>`
+  ).join('') + `<b>${transfer} MiB</b>`;
+  find('#review').textContent = 'Review ' + mode;
+  find('#review').disabled = state.value !== 'review' || !selected.length;
+  find('#review').onclick = () => demo('Review ' + mode, `${selected.length} selected · ${transfer} MiB to transfer. No changes can be applied in the demo.`);
+  find('.run-scope-any').classList.toggle('on', !selectedTypes.size);
+  for (const type of Object.keys(labels)) find('.result-type-'+type).classList.toggle('on', selectedTypes.has(type));
+  document.querySelectorAll('#folders button').forEach(b => b.classList.toggle('on', b.firstChild.textContent === folder));
+  const scope = [folder,...selectedTypes,search.value.trim()].filter(Boolean).join(' · ');
+  find('#clear').disabled = !scope;
+  find('.result-bar-scope-badge').textContent = scope || 'Any Difference';
+  find('.result-bar-scope-counts').innerHTML = [['Found',12],['In Scope',rows.length],['Selected',selected.length]]
+    .map(([label,count]) => `<div class="result-bar-scope-count${label === 'Selected' ? ' result-bar-scope-count-selected' : ''}"><dt>${label}</dt><dd>${count}</dd></div>`).join('');
+  find('.statusmsg').textContent = ready ? 'Ready' : identical ? 'Identical files' : 'Compare complete';
+  find('.counts').textContent = ready ? '' : 'Scanned 13 ⇄ 10 · Identical 3';
+  const viewport = find('.results-viewport');
+  if (ready || !rows.length) {
+    viewport.innerHTML = '<div class="placeholder"><b class="placeholder-title"></b><span class="placeholder-desc"></span></div>';
+    find('.placeholder-title').textContent = ready ? 'Ready to compare' : 'No matching files';
+    find('.placeholder-desc').textContent = ready ? 'Compare both folders to review changes before applying them.' : 'Try a different search or clear the scope.';
+    return;
+  }
+  viewport.innerHTML = '<table class="plan-table"><thead><tr><th>Sync</th><th>Source</th><th class="c-size">Size</th><th>Action</th><th>Target</th></tr></thead><tbody></tbody></table>';
+  let previous = '';
+  for (const [path,type,size,from] of rows) {
+    const [group,file] = path.split('/');
+    if (!identical && tree && previous !== group) {
+      const header = find('tbody').insertRow();
+      header.className = 'folder-group';
+      header.innerHTML = `<td colspan="5"><button class="folder-group-toggle">${folded.has(group) ? '▸' : '▾'}  ${group}</button></td>`;
+      header.querySelector('button').onclick = () => {
+        if (folded.has(group)) folded.delete(group); else folded.add(group);
+        render();
+      };
+      previous = group;
+    }
+    if (tree && !identical && folded.has(group)) continue;
+    const row = find('tbody').insertRow();
+    const value = root => full ? root+'/'+path : (tree && !identical ? file : path);
+    row.innerHTML = `<td></td><td class="c-path">${type === 'delete' ? '—' : value(source)}</td><td class="c-size">${size} MiB</td><td><span class="plan-row-action result-type-${type}">${type}</span></td><td class="c-path">${type === 'copy' ? '—' : from || value(target)}</td>`;
+    if (!identical && type !== 'conflict') {
+      const box = document.createElement('input');
+      box.type = 'checkbox'; box.checked = !unchecked.has(path); box.disabled = state.value === 'expired';
+      box.setAttribute('aria-label','Include '+path);
+      box.onchange = () => {if (box.checked) unchecked.delete(path); else unchecked.add(path); render()};
+      row.cells[0].append(box);
+    }
+  }
+}
+find('.target-sel').onchange = event => {
+  targetIndex = event.target.selectedIndex;
+  state.value = 'ready';
+  identical = false;
+  unchecked.clear(); folded.clear(); clearScope();
+};
+state.onchange = search.oninput = render;
+find('#fold').onclick = () => {
+  if (folded.size) folded.clear();
+  else for (const [path] of differences) folded.add(path.split('/')[0]);
+  render();
+};
+find('#clear').onclick = clearScope;
+find('.run-scope-clear-all').onclick = clearScope;
+find('.run-scope-any').onclick = () => { selectedTypes.clear(); render() };
+find('#compare').onclick = () => {state.value = 'review'; identical = false; unchecked.clear(); clearScope()};
+for (const id of ['differences','identical']) find('#'+id).onclick = () => { identical = id === 'identical'; render() };
+for (const id of ['tree','list']) find('#'+id).onclick = () => { tree = id === 'tree'; render() };
+for (const id of ['relative','full']) find('#'+id).onclick = () => { full = id === 'full'; render() };
+render();

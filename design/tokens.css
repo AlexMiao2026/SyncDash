@@ -1,0 +1,3 @@
+/* Preview windows select a theme independently of the desktop. */
+@import "../Dev/typescript/styles/tokens.css";
+@import "../Dev/typescript/styles/light.css";

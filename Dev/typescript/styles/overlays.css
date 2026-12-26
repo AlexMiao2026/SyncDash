@@ -1,0 +1,304 @@
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scrim);
+  backdrop-filter: blur(2px);
+}
+.sheet {
+  display: flex;
+  flex-direction: column;
+  width: 460px;
+  max-width: 92vw;
+  max-height: 86vh;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  padding: 18px 20px 14px;
+  box-shadow: var(--shadow-lg);
+}
+.sheet h3 { font-size: var(--fs-lg); font-weight: 600; margin-bottom: 14px; }
+/* flex: 1 so a fixed-height sheet (.sheet-xl) hands its whole middle to the body; the
+   content-height sheets are capped by max-height, where it costs nothing */
+.sheet-body { flex: 1; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.sheet-mid { width: 660px; max-width: 92vw; max-height: 82vh; }
+.sheet-xl { width: 1040px; max-width: 96vw; height: 86vh; }
+/* One labelled fact per line — a confirmation's whole job is to spell out what the button will
+   do, so every number gets its own row rather than a sentence */
+.mrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--fs-base);
+}
+.mrow span:first-child { color: var(--text-2); width: 140px; flex: none; }
+.mrow b { font-variant-numeric: tabular-nums; }
+.mrow.danger b { color: var(--c-red); }
+.mrow.warn b { color: var(--c-orange); }
+.review-status {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  color: var(--text-2);
+  line-height: var(--lh);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.review-status.ok {
+  border-color: color-mix(in srgb, var(--c-green) 55%, var(--border));
+  color: var(--c-green);
+}
+.review-status.danger {
+  border-color: color-mix(in srgb, var(--c-red) 55%, var(--border));
+  color: var(--c-red);
+}
+.review-expiry { padding: 0 4px; color: var(--text-2); font-size: var(--fs-sm); user-select: text; }
+.review-section {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+}
+.review-section h4 {
+  margin: 0 0 8px;
+  color: var(--text-1);
+  font-size: var(--fs-base);
+  font-weight: 650;
+}
+.review-section ul { margin: 0; padding-left: 20px; color: var(--text-2); line-height: var(--lh); }
+.review-section li { overflow-wrap: anywhere; user-select: text; }
+.review-section li + li { margin-top: 5px; }
+.review-blockers { border-color: color-mix(in srgb, var(--c-red) 48%, var(--border)); }
+.review-blockers h4 { color: var(--c-red); }
+.review-warnings { border-color: color-mix(in srgb, var(--c-orange) 48%, var(--border)); }
+.review-warnings h4 { color: var(--c-orange); }
+.capability-list { display: flex; flex-direction: column; gap: 8px; }
+.capability-card {
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.capability-card.severity-unavailable { border-left-color: var(--c-red); }
+.capability-card.severity-degraded { border-left-color: var(--c-orange); }
+.capability-card.severity-info { border-left-color: var(--accent); }
+.capability-card header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 10px; }
+.capability-card header > span { color: var(--text-2); font-size: var(--fs-sm); }
+.capability-card .capability-severity { margin-left: auto; }
+.capability-card dl { margin: 8px 0 0; display: grid; gap: 5px; }
+.capability-card dl > div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; }
+.capability-card dt { color: var(--text-2); }
+.capability-card dd { margin: 0; overflow-wrap: anywhere; }
+.btnrow { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.dialog-message { white-space: pre-wrap; font-size: var(--fs-sm); color: var(--text-2); line-height: var(--lh); max-height: 46vh; overflow: auto; user-select: text; }
+/* One long page with a rail that follows it. The rail is a table of contents, not a tab strip:
+   every section is mounted, scrolling moves the highlight, and clicking the rail scrolls the same
+   page. Thirty fields in one flat two-column grid is what made this screen unreadable — but
+   swapping the pane's contents per section, which is what this replaced, only traded that for a
+   page you cannot read straight through. */
+.ed-body { display: flex; gap: 16px; min-height: 0; flex: 1; }
+.ed-nav {
+  flex: none;
+  width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  padding-right: 4px;
+  border-right: 1px solid var(--border);
+}
+/* A left bar rather than a full outline, same as the job list: a ring around a list item
+   competes with the focus ring and makes the rail look like a grid of buttons */
+.ed-nav button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border: none;
+  border-left: 2px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-base);
+  text-align: left;
+}
+.ed-nav button:hover { background: var(--bg-3); color: var(--text-1); }
+.ed-nav button.on { background: var(--bg-3); border-left-color: var(--accent); color: var(--text-1); font-weight: 600; }
+/* position: relative is load-bearing — the scrollspy compares each section's offsetTop against the
+   pane's scrollTop, and without a positioned ancestor those offsets are measured from the sheet
+   instead, so every section activates one early for the whole length of the page. */
+.ed-pane {
+  position: relative;
+  flex: 1; min-width: 0;
+  overflow-y: auto;
+  display: flex; flex-direction: column;
+  gap: 22px;
+  padding-right: 2px;
+}
+/* One titled section, in either sheet: the editor stacks six of them under a rail, settings stacks
+   three with none. Sections need more air between them than the boxes inside one, or the seam
+   between Behavior and Guardrails simply is not there. */
+.ed-section { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 30px; }
+/* The heading stays put while you read the section under it. On a tall section — Filters runs to
+   four boxes — the rail is otherwise the only thing telling you where you are, and it is 180px
+   away on the far side of the pane. --surface, not transparent: rows scroll *under* this.
+   Its rendered height is what useScrollSpy's STICKY_H tracks. */
+.ed-section-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  padding: 2px 0 6px;
+}
+/* A field row: name on top, control under it, one short line of explanation under that. The three
+   differ in size, weight and color — see the typographic-roles block. */
+.ed-field { display: flex; flex-direction: column; gap: 5px; }
+.ed-field-head { display: flex; align-items: center; gap: 6px; }
+.ed-field input[type="text"], .ed-field input[type="number"], .ed-field select, .ed-field textarea {
+  background: var(--bg); color: var(--text-1); border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  padding: 5px 8px; font-size: var(--fs-base); min-height: var(--ctl-h-sm); outline: none; width: 100%;
+}
+.ed-field textarea { min-height: 64px; resize: vertical; font-family: var(--mono); font-size: var(--fs-sm); }
+.ed-field input:focus, .ed-field select:focus, .ed-field textarea:focus { border-color: var(--accent); box-shadow: var(--ring); }
+.ed-field input[aria-invalid="true"], .ed-field select[aria-invalid="true"], .ed-field textarea[aria-invalid="true"] {
+  border-color: var(--c-red);
+}
+@keyframes field-error-pulse {
+  0%, 100% { border-color: var(--c-red); box-shadow: none; }
+  20%, 60% { border-color: var(--c-red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-red) 42%, transparent); }
+  40%, 80% { border-color: var(--c-red); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-red) 22%, transparent); }
+}
+.ed-field .field-error-pulse { animation: field-error-pulse 0.9s ease-out; }
+.ed-field input.good { border-color: var(--c-green); }
+.ed-field input.bad { border-color: var(--c-red); }
+.ed-field input.dropon { border-color: var(--accent); background: var(--accent-soft); }
+/* A boolean puts its control first and its name beside it — the checkbox *is* the subject */
+.ed-check { flex-direction: row; align-items: flex-start; gap: 8px; }
+.ed-check .ed-field-body { display: flex; flex-direction: column; gap: 2px; }
+/* Sub-settings of the row above, marked by a real indent and a rule rather than a '·' glued to
+   the front of the label */
+.ed-child {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 2px 4px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+}
+/* A number or a fixed set of options is never as wide as a path. Left unconstrained they stretch
+   the full pane and the form reads as a column of identical bars. */
+/* ed-kind-* describes an editor control type, not a compare result type. */
+.ed-field.ed-kind-num input, .ed-field.ed-kind-select select { max-width: 240px; }
+.ed-help { display: inline-flex; padding: 0; border: none; background: none; color: var(--text-2); flex: none; }
+.ed-help:hover { color: var(--accent); }
+.ed-help-body { padding: 8px 10px; font-size: var(--fs-sm); line-height: var(--lh); color: var(--text-1); white-space: normal; max-width: 340px; }
+.ed-verdict { display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-sm); }
+.ed-save-error {
+  color: var(--c-red);
+  font-size: var(--fs-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 420px;
+}
+.set-note { color: var(--text-2); padding: 4px 2px 0; }
+.pathrow { display: flex; gap: 5px; align-items: stretch; }
+.pathrow input[type="text"], .pathrow textarea { flex: 1; min-width: 0; }
+/* Load-time migration notice. Amber rather than red: nothing is wrong, but the engine changed
+   the filter's representation on the user's behalf and that has to be said before they read the
+   list. */
+.ed-notice {
+  display: flex; gap: 8px; align-items: flex-start;
+  margin: 0 2px 4px; padding: 8px 11px;
+  border: 1px solid var(--c-orange); border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--c-orange) 14%, transparent);
+  font-size: var(--fs-sm); line-height: var(--lh); color: var(--text-1);
+}
+.ed-notice .edn-mark { color: var(--c-orange); flex: none; display: inline-flex; padding-top: 1px; }
+.ed-notice code { font-family: var(--mono); font-size: var(--fs-micro); color: var(--c-orange); }
+.ed-notice.settings-error {
+  border-color: var(--c-red);
+  background: color-mix(in srgb, var(--c-red) 14%, transparent);
+}
+.ed-notice.settings-error .edn-mark { color: var(--c-red); }
+/* Junk presets are a macro over the exclude list, so they sit directly above it. The pattern
+   count is on the box because "Developer artifacts" alone does not tell you how much it turns off. */
+.junkgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 5px 10px; padding-top: 4px; }
+.junkbox {
+  display: flex; align-items: center; gap: 6px; padding: 4px 8px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-2);
+  font-size: var(--fs-sm); transition: border-color 0.12s, background 0.12s;
+}
+.junkbox:hover { border-color: var(--accent); background: var(--bg-3); }
+.junkbox:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+/* Partly present: some of this preset's lines are in the exclude list and some are not — a state
+   you reach by deleting one line by hand. Shown as its own thing rather than rounded to on or
+   off, because the box's only job is to agree with the text below it. */
+.junkbox:has(input:indeterminate) { border-color: var(--c-orange); background: color-mix(in srgb, var(--c-orange) 14%, transparent); }
+.junkbox .jb-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.junkbox .jb-count { color: var(--text-2); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; flex: none; }
+/* Positioned by JS through the CSSOM — under a CSP nonce a style="" attribute is blocked */
+.advanced-filters-popover {
+  position: fixed; top: var(--floating-panel-top, -9999px); left: var(--floating-panel-left, -9999px); z-index: 115;
+  width: 400px; max-width: calc(100vw - 12px); max-height: calc(100vh - 12px); padding: 12px 14px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r);
+  box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 9px; overflow-y: auto; overscroll-behavior: contain;
+}
+.advanced-filters-head { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-md); font-weight: 600; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.advanced-filters-row { display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-sm); }
+.advanced-filters-row > span:first-child { color: var(--text-2); font-size: var(--fs-sm); }
+.advanced-filters-row textarea, .advanced-filters-row input[type="number"] {
+  background: var(--bg); color: var(--text-1); border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm); padding: 5px 8px; font-size: var(--fs-base); outline: none;
+}
+.advanced-filters-row textarea { min-height: 64px; resize: vertical; font-family: var(--mono); font-size: var(--fs-sm); }
+.advanced-filters-row textarea:focus, .advanced-filters-row input:focus { border-color: var(--accent); box-shadow: var(--ring); }
+.advanced-filters-pair { display: flex; gap: 6px; }
+.advanced-filters-pair input { width: 100%; min-width: 0; }
+.advanced-filters-presets { display: flex; gap: 5px; flex-wrap: wrap; }
+.advanced-filters-stat { font-size: var(--fs-sm); min-height: 18px; color: var(--text-2); }
+.advanced-filters-validation { color: var(--c-red); }
+.advanced-filters-row input[aria-invalid="true"] { border-color: var(--c-red); }
+.advanced-filters-buttons { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; padding-top: 4px; }
+.menu-panel {
+  position: fixed;
+  top: var(--floating-panel-top, -9999px);
+  left: var(--floating-panel-left, -9999px);
+  z-index: 120;
+  min-width: 200px;
+  max-width: 420px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--r-xs);
+  background: transparent;
+  text-align: left;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--accent-soft); }
+.menu-item:disabled { color: var(--text-3); }
+.menu-item-danger { color: var(--c-red); }
+.menu-check { width: 12px; flex: none; display: inline-flex; color: var(--accent); }
+.menu-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.menu-divider { height: 1px; margin: 4px 2px; background: var(--border); }

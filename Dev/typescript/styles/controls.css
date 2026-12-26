@@ -1,0 +1,195 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body, .app, #root { height: 100%; }
+
+body {
+  background: var(--bg);
+  color: var(--text-1);
+  font-family: var(--font);
+  font-size: var(--fs-base);
+  line-height: var(--lh);
+  overflow: hidden;
+  /* This is a tool window, not a web page: page-wide drag selection and the context menu are
+     ours to manage */
+  user-select: none;
+  /* Subpixel AA smears colored fringes against a dark background; grayscale AA is what every
+     desktop UI ships. Only takes effect on WebKit/Blink, which is both of our targets. */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: default; }
+input, textarea, select { font: inherit; color: inherit; }
+input:disabled, button:disabled, select:disabled { -webkit-text-fill-color: currentColor; }
+input, textarea { user-select: text; }
+::placeholder { color: var(--text-3); }
+[hidden] { display: none !important; }
+.mono { font-family: var(--mono); font-size: var(--fs-sm); }
+.dim { color: var(--text-2); }
+.hidden { display: none !important; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.spacer { flex: 1; min-width: 0; }
+/* No margin: both places that use it sit in a flex column whose gap already does the spacing —
+   stacking the two put 22px between a heading and the box it heads */
+.section-title { font-size: var(--fs-lg); font-weight: 600; color: var(--text-1); }
+.field-label { font-size: var(--fs-base); font-weight: 600; color: var(--text-1); }
+.hint { font-size: var(--fs-micro); font-weight: 400; color: var(--text-2); line-height: 1.5; }
+.box {
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  overflow: hidden;
+}
+.box-row { padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); }
+.box-row:last-child { border-bottom: none; }
+/* One focus treatment for the whole app. :focus-visible so a mouse click never paints a ring. */
+:focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--r-sm); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { border-color: var(--accent); }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinner {
+  width: 14px; height: 14px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  flex: none;
+}
+.spin { animation: spin 900ms linear infinite; display: inline-flex; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+  }
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--text-3); background-clip: content-box; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: var(--ctl-h);
+  padding: 0 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--glass-edge);
+  background: var(--glass);
+  color: var(--text-1);
+  font-size: var(--text-row);
+  line-height: var(--lh-tight);
+  transition: transform 0.05s;
+  /* A label never wraps mid-text: a squeezed button moves to the next row whole, or not at all */
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) { background: var(--glass-hover); }
+.btn:active:not(:disabled) { transform: translateY(1px); }
+/* Disabled by color, not opacity: alpha over a tinted button lands somewhere unpredictable,
+   and a disabled control still has to be readable enough to say what it would do */
+.btn:disabled { color: var(--text-3); border-color: var(--glass-edge); background: var(--fill-list); }
+.btn.primary:not(:disabled) { border-color: transparent; color: var(--accent); background: var(--accent-soft); }
+.btn.primary:hover:not(:disabled), .btn.on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.btn.accent:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--on-accent); }
+.btn.accent:not(:disabled) { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
+.btn.danger:not(:disabled) { border-color: var(--c-red); color: var(--c-red); background: color-mix(in srgb, var(--c-red) 9%, transparent); }
+.btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--c-red) 15%, transparent); }
+.btn.on { border-color: transparent; color: var(--accent); background: var(--accent-soft); }
+.btn.on-solid:not(:disabled) { background: var(--c-green); border-color: var(--c-green); color: var(--on-accent); font-weight: 600; }
+/* Result-workspace controls are one step shorter than the primary Compare / run pair. */
+.result-bar .btn, .cmp-panel .btn, .identical-results-head .btn, .advanced-filters-buttons .btn {
+  min-height: var(--ctl-h-sm); padding: 0 10px; font-size: var(--fs-sm); flex: none;
+}
+/* Visible even when disabled: it should read as "there is a button here, it just has nothing
+   to do right now" rather than "this row is missing a button" */
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  flex: none;
+}
+.icon-btn:hover:not(:disabled) { background: var(--bg-3); color: var(--text-1); }
+.icon-btn:disabled { color: var(--text-3); }
+.linkbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  flex: none;
+}
+.linkbtn:hover:not(:disabled) { text-decoration: underline; }
+.linkbtn:disabled { color: var(--text-3); }
+
+.pbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--glass);
+  color: var(--text-1);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-control);
+  padding: 0 10px;
+  min-height: var(--ctl-h-sm);
+  flex: none;
+  font-size: var(--text-row);
+}
+.pbtn:hover { border-color: var(--accent); background: var(--accent-soft); }
+/* Checkboxes render at the OS default ~13px and would vanish next to the text; accent-color
+   themes the native control instead of replacing it, so the platform keeps its own focus ring
+   and hit target. */
+input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; flex: none; }
+/* Note remains deliberately neutral instead of borrowing an executable action hue. */
+.result-type-copy     { --result-type-color: var(--c-green); }
+.result-type-update   { --result-type-color: var(--c-orange); }
+.result-type-move     { --result-type-color: var(--c-blue); }
+.result-type-delete   { --result-type-color: var(--c-red); }
+.result-type-conflict { --result-type-color: var(--c-purple); }
+.result-type-note     { --result-type-color: var(--text-2); }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.chip:hover { background: var(--bg-3); }
+.chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.icon-err { color: var(--c-red); flex: none; }
+.icon-warn { color: var(--c-orange); flex: none; }

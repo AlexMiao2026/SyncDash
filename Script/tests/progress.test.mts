@@ -11,12 +11,21 @@ import {
 import type { CompareProgressEvent } from '#core/domain/compare/compareProgress.ts';
 import { mergeRunEventReplay } from '#core/domain/runs/runEvents.ts';
 import {
+  activeElapsedMs,
+  calculateWindowRate,
   completionPercent,
   endStage,
   newRunState,
+  progressClockRunning,
+  reconcileProgressPause,
   startStage,
 } from '#core/application/progress/runstate.ts';
 import type { ProgressStage } from '#core/application/progress/runstate.ts';
+import { observeGraphClock } from '#ui/pages/progress/components/graphClock.ts';
+import {
+  deriveProgressPresentation,
+  formatStageProgress,
+} from '#ui/pages/progress/model/progressPresentation.ts';
 
 /// The envelope is a discriminated union now, so a fixture cannot claim to be every variant at
 /// once. Building it loosely and asserting the shape at the boundary keeps these cases readable
@@ -119,6 +128,120 @@ const summary = (over: Partial<RunSummaryEvent> = {}): RunSummaryEvent => ({
   sequence: 1, kind: 'summary', run_id: 1, ts_ms: Date.now(), purpose: 'apply',
   done: 0, skipped: 0, errors: 0, bytes_done: 0, elapsed_ms: 0, paused_ms: 0, cancelled: false,
   ...over,
+});
+
+test('Apply time follows event timestamps and freezes during a pause and after Summary', () => {
+  assert.equal(progressClockRunning(newRunState()), false);
+  const run = newRunState(1, 1000);
+  run.applying = true;
+  assert.equal(progressClockRunning(run), true);
+  assert.equal(activeElapsedMs(run, 2500), 1500);
+
+  run.pausedSince = 3000;
+  assert.equal(progressClockRunning(run), false);
+  assert.equal(activeElapsedMs(run, 4500), 2000);
+  reconcileProgressPause(run, {
+    sequence: 3, kind: 'resumed', purpose: 'apply', run_id: 1, ts_ms: 4500, paused_ms: 1500,
+  });
+  assert.equal(progressClockRunning(run), true);
+  assert.equal(activeElapsedMs(run, 5000), 2500);
+
+  run.running = false;
+  run.summary = summary({ ts_ms: 5200, elapsed_ms: 4200, paused_ms: 1500 });
+  assert.equal(progressClockRunning(run), false);
+  assert.equal(activeElapsedMs(run, 60_000), 2700);
+  assert.equal(activeElapsedMs(run, 600_000), 2700);
+});
+
+test('root preparation counts toward wall duration without adding a flat tail to the graph', () => {
+  const run = newRunState(1, 9000);
+  run.samples = [
+    { activeElapsedMs: 0, bytesDone: 0, itemsDone: 0 },
+    { activeElapsedMs: 2000, bytesDone: 4000, itemsDone: 2 },
+  ];
+  assert.equal(activeElapsedMs(run, 10_400), 2000, 'a late worker timestamp cannot reverse the chart');
+  run.running = false;
+  run.summary = summary({ ts_ms: 11_000, elapsed_ms: 10_000, done: 2, bytes_done: 4000 });
+  run.samples.push({ activeElapsedMs: activeElapsedMs(run), bytesDone: 4000, itemsDone: 2 });
+  assert.deepEqual(calculateWindowRate(run, 4000), { bytesPerSecond: 2000, itemsPerSecond: 1 });
+  assert.match(deriveProgressPresentation(run, null).summaryStatusText!, /0:10 elapsed/);
+});
+
+test('a reconnect during a later pause excludes both the completed and current pauses', () => {
+  const run = newRunState(1, 1000);
+  reconcileProgressPause(run, {
+    sequence: 3, kind: 'resumed', purpose: 'apply', run_id: 1, ts_ms: 5000, paused_ms: 3000,
+  });
+  run.pausedSince = 7000;
+  assert.equal(activeElapsedMs(run, 12_000), 3000);
+  reconcileProgressPause(run, {
+    sequence: 5, kind: 'resumed', purpose: 'apply', run_id: 1, ts_ms: 12_000, paused_ms: 8000,
+  });
+  assert.equal(activeElapsedMs(run, 13_000), 4000);
+});
+
+test('a cumulative pause after compacted replay discards only samples beyond the corrected time', () => {
+  const run = newRunState(1, 1000);
+  run.pausedSince = 35_000;
+  run.samples = [
+    { activeElapsedMs: 1000, bytesDone: 200, itemsDone: 1 },
+    { activeElapsedMs: 34_000, bytesDone: 400, itemsDone: 2 },
+  ];
+  reconcileProgressPause(run, {
+    sequence: 8, kind: 'resumed', purpose: 'apply', run_id: 1, ts_ms: 37_000, paused_ms: 32_000,
+  });
+  assert.equal(activeElapsedMs(run, 37_000), 4000);
+  assert.deepEqual(run.samples.map((point) => point.activeElapsedMs), [1000]);
+  assert.equal(calculateWindowRate(run, 4000), null);
+});
+
+test('progress uses grouped en-US counts, singular units and the full terminal duration', () => {
+  const progress = event('progress', 'apply', { items_done: 1792, items_total: 2400, bytes_done: 0 });
+  assert.equal(formatStageProgress(progress), '1,792 / 2,400 items · 0 B');
+  assert.equal(formatStageProgress(event('progress', 'apply', {
+    items_done: 1, items_total: 1, bytes_done: 0,
+  })), '1 / 1 item · 0 B');
+  const run = newRunState(1, 1000);
+  run.running = false;
+  run.summary = summary({ ts_ms: 91_000, done: 2399, errors: 1, elapsed_ms: 90_000, paused_ms: 12_000 });
+  assert.equal(activeElapsedMs(run), 78_000);
+  assert.equal(deriveProgressPresentation(run, null).summaryStatusText,
+    'Done — 2,399 applied, 0 skipped, 1 error · 0 B · 1:30 elapsed');
+});
+
+test('graph painting stops while hidden and after disposal, with one final static frame', (context) => {
+  context.mock.timers.enable({ apis: ['setInterval'] });
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  const setHidden = (hidden: boolean) => {
+    page.hidden = hidden;
+    page.dispatchEvent(new Event('visibilitychange'));
+  };
+  let frames = 0;
+  const paint = () => { frames++; };
+  const stop = observeGraphClock(page, true, paint);
+  context.mock.timers.tick(200);
+  assert.equal(frames, 3);
+  setHidden(true);
+  context.mock.timers.tick(1000);
+  assert.equal(frames, 3);
+  setHidden(false);
+  assert.equal(frames, 4);
+  context.mock.timers.tick(100);
+  assert.equal(frames, 5);
+  stop();
+
+  setHidden(true);
+  const stopFinal = observeGraphClock(page, false, paint);
+  context.mock.timers.tick(1000);
+  assert.equal(frames, 5);
+  setHidden(false);
+  assert.equal(frames, 6);
+  context.mock.timers.tick(1000);
+  assert.equal(frames, 6);
+  stopFinal();
+  setHidden(true);
+  setHidden(false);
+  assert.equal(frames, 6);
 });
 
 test('live progress reserves 100 for a successful Summary', () => {
