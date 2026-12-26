@@ -61,6 +61,7 @@ pub(crate) fn pack_to_open_file(
         crate::log_info!("pack", "note: {skipped_source_side} source-side op(s) not packed (they run locally, not on the peer)");
     }
     for operation in &target_ops {
+        crate::pipeline::name_safety::validate_other_path(operation).map_err(package_error)?;
         RootRelativePath::try_from(operation.path.as_str())
             .map_err(|error| package_error(format!("invalid plan path: {error}")))?;
         if let Some(source) = operation.from.as_deref() {
@@ -69,13 +70,20 @@ pub(crate) fn pack_to_open_file(
         }
     }
 
-    let subplan = Plan {
+    let mut subplan = Plan {
         header: PlanHeader {
             op_count: target_ops.len() as u64,
             ..plan.header.clone()
         },
         ops: target_ops.clone(),
     };
+    // Payloads are materialized under the receiver's exact name. The sender's
+    // original spelling is only needed to read the bytes while packing.
+    for op in &mut subplan.ops {
+        if matches!(op.action, Action::Copy | Action::Update | Action::Delete) {
+            op.from = None;
+        }
+    }
     let mut plan_bytes = Vec::new();
     subplan.write_to(&mut plan_bytes)?;
     let plan_hash = blake3::hash(&plan_bytes).to_hex().to_string();
@@ -108,7 +116,9 @@ pub(crate) fn pack_to_open_file(
         let relative = RootRelativePath::try_from(operation.path.as_str()).map_err(|error| {
             std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
         })?;
-        let mut source_file = source_root.open_read(&relative)?;
+        let origin = RootRelativePath::try_from(operation.other_path())
+            .map_err(|error| package_error(format!("invalid payload source: {error}")))?;
+        let mut source_file = source_root.open_read(&origin)?;
         let metadata = source_file.metadata()?;
         let size = metadata.len();
         let mtime_ms = crate::foundation::time::meta_mtime_ms(&metadata);

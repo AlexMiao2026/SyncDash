@@ -71,6 +71,30 @@ pub(super) struct SftpRead {
     resumed_at: Option<u64>,
 }
 
+impl Drop for SftpRead {
+    fn drop(&mut self) {
+        // russh-sftp 2.3 sends CLOSE on File::drop, but only an acknowledged
+        // close returns its negotiated handle slot. Include short reads, such
+        // as lock checks, and close all parallel handles in the same round trip.
+        let conn = &self.connection;
+        let _ = block_with_timeout(
+            conn.rt.handle(),
+            conn.timeout,
+            "close SFTP reader",
+            None,
+            async {
+                let ranges = async {
+                    if let Some(window) = &mut self.ranges {
+                        window.close().await;
+                    }
+                };
+                let (primary, ()) = tokio::join!(self.file.shutdown(), ranges);
+                primary.map_err(stream_error)
+            },
+        );
+    }
+}
+
 impl SftpRead {
     pub fn open(
         connection: &Arc<Connection>,

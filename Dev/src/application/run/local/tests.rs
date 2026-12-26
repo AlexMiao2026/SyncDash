@@ -217,10 +217,41 @@ fn escalation_honors_cancellation_before_reopening_files() {
 
 #[test]
 fn escalation_rechecks_nonlocal_vfs_roots_instead_of_skipping_them() {
+    let plan = escalate_vfs_pair(false, "suspect.bin");
+    assert_eq!(plan.ops.len(), 1);
+    assert_eq!(plan.ops[0].action, Action::Update);
+    assert!(plan.ops[0].reason.starts_with("escalated:"));
+}
+
+#[test]
+fn escalation_uses_the_exact_spelling_on_each_root() {
+    let plan = escalate_vfs_pair(false, "Suspect.BIN");
+    assert_eq!(plan.ops.len(), 1);
+    let op = &plan.ops[0];
+    assert_eq!(op.action, Action::Update);
+    assert_eq!(op.path, "Suspect.BIN");
+    assert_eq!(op.from.as_deref(), Some("suspect.bin"));
+}
+
+#[test]
+fn escalation_cannot_add_an_update_under_a_conflicting_folder() {
+    let plan = escalate_vfs_pair(true, "tracks/suspect.bin");
+    assert_eq!(plan.header.conflict_count, 2);
+    assert_eq!(plan.ops.len(), 2, "{:?}", plan.ops);
+    assert!(plan.ops.iter().all(|op| op.action == Action::Conflict));
+}
+
+fn escalate_vfs_pair(ambiguous_parent: bool, target_path: &str) -> Plan {
     let source = MemVfs::new("escalate-vfs-source").without(|caps| caps.max_parallel_streams = 1);
     let target = MemVfs::new("escalate-vfs-target").without(|caps| caps.max_parallel_streams = 1);
-    source.seed_bytes("suspect.bin", b"src!", i64::MAX);
-    target.seed_bytes("suspect.bin", b"tgt!", i64::MIN);
+    let suspect = if ambiguous_parent {
+        source.seed_bytes("TRACKS/other.bin", b"keep", 1);
+        "tracks/suspect.bin"
+    } else {
+        "suspect.bin"
+    };
+    source.seed_bytes(suspect, b"src!", i64::MAX);
+    target.seed_bytes(target_path, b"tgt!", i64::MIN);
     let source = Arc::new(source) as Arc<dyn Vfs>;
     let target = Arc::new(target) as Arc<dyn Vfs>;
     let opt = scan::ScanOptions {
@@ -234,17 +265,18 @@ fn escalation_rechecks_nonlocal_vfs_roots_instead_of_skipping_them() {
         scan::scan_root(&source, &opt, &RunCtx::null(), Phase::ScanSource).unwrap();
     let mut target_snapshot =
         scan::scan_root(&target, &opt, &RunCtx::null(), Phase::ScanTarget).unwrap();
-    let sampled_digest = Blake3Digest::hash_bytes(b"same-sample");
-    source_snapshot.entries[0].as_file_mut().unwrap().identity =
-        FileIdentityObservation::SampledBlake3 {
-            digest: sampled_digest.clone(),
-        };
-    target_snapshot.entries[0].as_file_mut().unwrap().identity =
-        FileIdentityObservation::SampledBlake3 {
-            digest: sampled_digest,
-        };
-    source_snapshot.header.evidence = TableEvidence::Sampled;
-    target_snapshot.header.evidence = TableEvidence::Sampled;
+    for snapshot in [&mut source_snapshot, &mut target_snapshot] {
+        for file in snapshot
+            .entries
+            .iter_mut()
+            .filter_map(|entry| entry.as_file_mut())
+        {
+            file.identity = FileIdentityObservation::SampledBlake3 {
+                digest: Blake3Digest::hash_bytes(b"same-sample"),
+            };
+        }
+        snapshot.header.evidence = TableEvidence::Sampled;
+    }
     let job = Job {
         mode: "mirror".into(),
         rigor: "fast".into(),
@@ -258,7 +290,7 @@ fn escalation_rechecks_nonlocal_vfs_roots_instead_of_skipping_them() {
         false,
         &job.compare_opts(),
     );
-    assert!(plan.ops.is_empty());
+    assert_eq!(plan.ops.len(), if ambiguous_parent { 2 } else { 0 });
     let ctx = RunCtx::null();
     let pp = PhaseProgress::begin(&ctx, Phase::Compare, None, 0, 0);
 
@@ -279,9 +311,6 @@ fn escalation_rechecks_nonlocal_vfs_roots_instead_of_skipping_them() {
     .unwrap();
     pp.finish().unwrap();
 
-    assert_eq!(plan.ops.len(), 1);
-    assert_eq!(plan.ops[0].action, Action::Update);
-    assert!(plan.ops[0].reason.starts_with("escalated:"));
     let evidence = compare::evidence::evidence(
         &source_snapshot,
         &target_snapshot,
@@ -289,6 +318,7 @@ fn escalation_rechecks_nonlocal_vfs_roots_instead_of_skipping_them() {
         &job.compare_opts(),
     );
     assert_eq!(evidence.identical_count, 0);
+    plan
 }
 
 /// The generic VFS lane end to end: neither side exposes a retained local root, so this drives

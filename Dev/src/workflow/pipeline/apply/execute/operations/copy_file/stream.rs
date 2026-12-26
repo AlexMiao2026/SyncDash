@@ -34,26 +34,24 @@ fn recheck_source(
     pp: &PhaseProgress<'_>,
 ) -> io::Result<()> {
     let (_, source) = sh.exec_other(&op.side);
+    let origin = op.other_path();
     let changed = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!(
-                "copy source changed during transfer, run Compare again: {}",
-                op.path
-            ),
+            format!("copy source changed during transfer, run Compare again: {origin}"),
         )
     };
     let before = before.ok_or_else(changed)?;
     let stable = || -> io::Result<bool> {
         Ok(source
-            .stat(&op.path)?
+            .stat(origin)?
             .is_some_and(|now| destination::same_entry(before, &now)))
     };
     if before.kind != VfsEntryKind::File
         || op.size.is_some_and(|size| size != before.size)
         || !destination::planned_mtime_matches(
             source.as_ref(),
-            &op.path,
+            origin,
             op.mtime_ms,
             before.mtime_ms,
         )
@@ -71,7 +69,7 @@ fn recheck_source(
             .and_then(crate::model::digest::verifiable_digest)
             .is_none();
     if need_digest
-        && (evidence_hash(sh, source.as_ref(), &op.path, before.size, false, pp)? != stream_hash
+        && (evidence_hash(sh, source.as_ref(), origin, before.size, false, pp)? != stream_hash
             || !stable()?)
     {
         return Err(changed());

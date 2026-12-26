@@ -63,21 +63,12 @@ fn the_same_name_in_nfc_and_nfd_is_one_file() {
 #[ignore = "needs a live SFTP server in SYNCDASH_E2E_SFTP_URL"]
 fn nfc_and_nfd_agree_across_a_real_windows_mac_pair() {
     let base_url = std::env::var("SYNCDASH_E2E_SFTP_URL")
-        .expect("set SYNCDASH_E2E_SFTP_URL to an sftp://user@host/scratch phrase");
-    let open = |url: &str| -> Arc<dyn Vfs> {
-        let v = crate::fs::vfs::open(url).unwrap_or_else(|e| panic!("open {url}: {e}"));
-        v.connect().unwrap_or_else(|e| panic!("connect {url}: {e}"));
-        v
-    };
-    let base = open(&base_url);
-    let name = format!("uni-{}", std::process::id());
-    crate::fs::vfs::conformance::remove_tree(&base, &name).unwrap();
-    base.mkdir_all(&name).unwrap();
-    let tv = open(&format!("{base_url}/{name}"));
+        .expect("set SYNCDASH_E2E_SFTP_URL to ssh://alias/scratch or sftp://user@host/scratch");
+    let base = lanes::live_base("sftp", &base_url);
+    let (name, tv) = lanes::fresh_child(&base, &base_url);
 
-    let local = std::env::temp_dir().join(format!("syncdash-uni-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&local);
-    std::fs::create_dir_all(&local).unwrap();
+    let local = std::env::temp_dir().join(format!("syncdash-uni-{name}"));
+    std::fs::create_dir(&local).unwrap();
     let sv: Arc<dyn Vfs> = Arc::new(LocalVfs::open(local.clone()).unwrap());
 
     place(&sv, NFC_NAME);
@@ -88,7 +79,8 @@ fn nfc_and_nfd_agree_across_a_real_windows_mac_pair() {
     let ops = out.plan.ops.clone();
 
     crate::fs::vfs::conformance::remove_tree(&base, &name).unwrap();
-    let _ = std::fs::remove_dir_all(&local);
+    drop(sv);
+    std::fs::remove_dir_all(&local).unwrap();
 
     assert!(
         ops.is_empty(),

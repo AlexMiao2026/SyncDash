@@ -94,6 +94,22 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
                                 "  protocol {}, mtime precision {} ms, up to {} parallel stream(s)",
                                 c.protocol, c.mtime_precision_ms, c.max_parallel_streams
                             );
+                            if v.resolved_host().is_some() {
+                                use syncdash::foundation::fmt::human_bytes;
+                                match v.free_space() {
+                                    Ok(Some((available, total))) => println!(
+                                        "  server space: {} available of {}",
+                                        human_bytes(available), human_bytes(total)
+                                    ),
+                                    Ok(None) => println!(
+                                        "  server space unavailable (requires statvfs@openssh.com v2)"
+                                    ),
+                                    Err(_) => {
+                                        eprintln!("  server space check failed. Verify the SSH profile and server access.");
+                                        return Ok(1);
+                                    }
+                                }
+                            }
                             Ok(0)
                         }
                         Err(e) => {

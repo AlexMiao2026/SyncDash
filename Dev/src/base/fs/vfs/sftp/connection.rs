@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use russh_sftp::client::SftpSession;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::super::{block_with_timeout, ReconnectGuard};
 use super::{
@@ -18,21 +18,20 @@ use super::{
 pub(super) struct Connector {
     pub spec: EndpointSpec,
     pub traffic: Arc<super::traffic::Traffic>,
-    #[cfg(all(test, target_os = "macos"))]
     pub config: Option<std::path::PathBuf>,
 }
 
 impl Connector {
     pub fn system_command(&self) -> VfsResult<std::process::Command> {
-        let client = super::openssh::client()?;
-        #[cfg(all(test, target_os = "macos"))]
-        let client = {
-            let mut client = client;
-            if let Some(config) = &self.config {
-                client.arg("-F").arg(config);
+        let mut client = super::openssh::client()?;
+        if let Some(config) = &self.config {
+            if !config.is_absolute() || !config.is_file() {
+                return Err(VfsError::unsupported(
+                    "SYNCDASH_SSH_CONFIG must be the absolute path to an existing local OpenSSH configuration file",
+                ));
             }
-            client
-        };
+            client.arg("-F").arg(config);
+        }
         Ok(client)
     }
 
@@ -168,7 +167,7 @@ impl Connection {
             let replacement = self.rt.block_on(async {
                 let attempt = async {
                     tokio::time::sleep(Duration::from_millis(delay)).await;
-                    tokio::time::timeout(self.timeout, self.replacement(guard))
+                    tokio::time::timeout(self.timeout, self.checked_connection(guard))
                         .await
                         .map_err(|_| {
                             VfsError::new(VfsErrorKind::Transient, "SSH reconnect timed out")
@@ -212,7 +211,33 @@ impl Connection {
         Err(state.live().err().expect("all reconnect attempts failed"))
     }
 
-    async fn replacement(&self, guard: Option<&ReconnectGuard>) -> VfsResult<Conn> {
+    // Some SFTP servers corrupt the session on statvfs. Verify the same endpoint,
+    // root and extensions on a disposable connection and leave the live one alone.
+    pub fn available_space(&self) -> VfsResult<(u64, u64)> {
+        block_with_timeout(
+            self.rt.handle(),
+            self.timeout,
+            "SSH free space",
+            Some(&self.connector.spec.display()),
+            async {
+                let probe = self.checked_connection(None).await?;
+                let info = probe
+                    .sftp
+                    .fs_info(&probe.root_abs)
+                    .await
+                    .map_err(|e| map_sftp_err("statvfs", e))?
+                    .ok_or_else(|| VfsError::unsupported("missing statvfs v2"))?;
+                capacity(
+                    info.fragment_size,
+                    info.blocks,
+                    info.blocks_free,
+                    info.blocks_avail,
+                )
+            },
+        )
+    }
+
+    async fn checked_connection(&self, guard: Option<&ReconnectGuard>) -> VfsResult<Conn> {
         let next = super::connect_and_open(&self.connector).await?;
         if next.resolved_host != self.resolved_host
             || next.root_abs != self.root_abs
@@ -220,7 +245,7 @@ impl Connection {
         {
             return Err(VfsError::new(
                 VfsErrorKind::Protocol,
-                "SSH endpoint, root or capabilities changed during reconnect",
+                "SSH endpoint, root or capabilities changed on a new connection",
             ));
         }
         if let Some(guard) = guard {
@@ -228,6 +253,17 @@ impl Connection {
         }
         Ok(next)
     }
+}
+
+// SFTP reports counts in fragments. Root-reserved blocks cannot be budgeted
+// for the login account, even when the filesystem still has free blocks.
+fn capacity(unit: u64, blocks: u64, free: u64, available: u64) -> VfsResult<(u64, u64)> {
+    let invalid = || VfsError::new(VfsErrorKind::Protocol, "invalid SFTP statvfs capacity");
+    if unit == 0 || blocks == 0 || available > free || free > blocks {
+        return Err(invalid());
+    }
+    let total = blocks.checked_mul(unit).ok_or_else(invalid)?;
+    Ok((available * unit, total))
 }
 
 async fn verify_lease(conn: &Conn, guard: &ReconnectGuard) -> VfsResult<()> {
@@ -245,12 +281,14 @@ async fn verify_lease(conn: &Conn, guard: &ReconnectGuard) -> VfsResult<()> {
         if meta.kind != VfsEntryKind::File || meta.size != expected.len() as u64 {
             return Err(lost());
         }
-        let file = conn.sftp.open(path).await.map_err(lookup)?;
+        let mut file = conn.sftp.open(path).await.map_err(lookup)?;
         let mut bytes = Vec::new();
-        file.take(meta.size + 1)
+        (&mut file)
+            .take(meta.size + 1)
             .read_to_end(&mut bytes)
             .await
             .map_err(super::resume::stream_error)?;
+        file.shutdown().await.map_err(super::resume::stream_error)?;
         if &bytes != expected {
             return Err(lost());
         }
@@ -268,6 +306,24 @@ async fn verify_lease(conn: &Conn, guard: &ReconnectGuard) -> VfsResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_uses_login_available_fragments_and_rejects_impossible_counts() {
+        assert_eq!(capacity(1024, 100, 34, 29).unwrap(), (29_696, 102_400));
+        assert_eq!(capacity(4096, 100, 4, 0).unwrap(), (0, 409_600));
+        for (unit, total, free, available) in [
+            (0, 100, 1, 1),
+            (1, 0, 0, 0),
+            (1, 100, 101, 1),
+            (1, 100, 10, 11),
+            (4096, u64::MAX, 1, 1),
+        ] {
+            assert_eq!(
+                capacity(unit, total, free, available).unwrap_err().kind,
+                VfsErrorKind::Protocol
+            );
+        }
+    }
 
     #[test]
     fn backoff_caps_even_when_handshakes_succeed_but_requests_keep_failing() {

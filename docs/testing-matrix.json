@@ -3,6 +3,8 @@
   "example_counts_at": "9c1de05",
   "requires_impact_review": ["shared", "delivery", "frontend-delivery"],
   "additive_checks": [
+    {"paths": ["Dev/src/base/fs/vfs/sftp/openssh.rs", "Dev/src/base/fs/vfs/sftp/connection.rs"], "floor": 2, "add": [], "separate": ["native-host"]},
+    {"paths": ["Dev/src/application/run/e2e/lanes.rs", "Dev/src/application/run/e2e/unicode.rs"], "floor": 2, "add": ["core:fs::vfs::conformance::"], "separate": ["live-sftp"]},
     {"paths": ["Dev/src/base/fs/lock/owner.rs", "Dev/src/base/fs/vfs/partial.rs", "Dev/src/workflow/pipeline/apply/execute/checkpoint/", "Dev/src/workflow/pipeline/apply/execute/operations/copy_file/", "Dev/src/application/run/e2e/openssh/"], "floor": 3, "add": [], "separate": ["loopback-ssh", "live-sftp"]},
     {"paths": ["Dev/src/application/run/local/protection.rs", "Dev/src/application/run/archive/agreement.rs", "Dev/src/workflow/pipeline/apply/execute/destination.rs"], "floor": 3, "add": []},
     {"paths": ["Dev/src-tauri/src/ipc/", "Dev/typescript/core/infrastructure/tauri/", "Dev/src-tauri/permissions/", "Dev/src-tauri/capabilities/"], "floor": 2, "add": ["desktop:ipc::tests::", "audit:ipc-capabilities", "typecheck"]},
@@ -32,6 +34,7 @@
     {"files": ["Dev/src/workflow/pipeline/compare/matching.rs"], "stage": "handoff", "level": 2, "cases": 149, "require": ["ui:recorded-compare", "core:run::archive::"]},
     {"files": ["Dev/typescript/core/domain/compare/runScope.ts", "Dev/typescript/core/domain/runs/logs.ts"], "stage": "handoff", "level": 2, "cases": 69, "require": ["ui:run-scope", "ui:log-parsing", "typecheck"], "exclude": ["core:run::history::"]},
     {"files": ["Dev/src/base/fs/vfs/sftp/resume.rs"], "stage": "handoff", "level": 2, "cases": 49, "separate": ["loopback-ssh", "live-sftp"]},
+    {"files": ["Dev/src/base/fs/vfs/sftp/openssh.rs"], "stage": "handoff", "level": 2, "require": ["core:pipeline::guard::space::", "cli"], "separate": ["native-host", "loopback-ssh", "live-sftp"]},
     {"files": ["Dev/src/application/run/archive/binding.rs"], "stage": "publish", "level": 3, "cases": 954, "require": ["full"]},
     {"files": ["Dev/typescript/core/domain/runs/logs.ts"], "stage": "milestone", "level": 3, "cases": 954, "require": ["full", "typecheck"]},
     {"files": ["Script/tests/recorded-compare.test.mts"], "stage": "handoff", "level": 1, "require": ["ui:recorded-compare"]},
@@ -185,7 +188,7 @@
     "ssh": {
       "paths": ["Dev/src/base/fs/vfs/sftp/", "Dev/src/base/fs/ssh.rs", "Dev/src/workflow/pipeline/scan/ssh_blocks.rs"],
       "floor": 2, "own": ["core:fs::vfs::sftp::", "core:fs::vfs::spec::"],
-      "also": ["core:fs::lock::pending::", "core:pipeline::scan::ssh_blocks::", "core:run::e2e::archive_tier::", "core:pipeline::apply::tests::stale::resume::", "core:run::e2e::lanes::", "core:pipeline::guard::caps::"],
+      "also": ["core:fs::lock::pending::", "core:pipeline::scan::ssh_blocks::", "core:run::e2e::archive_tier::", "core:pipeline::apply::tests::stale::resume::", "core:run::e2e::lanes::", "core:pipeline::guard::caps::", "core:pipeline::guard::space::", "cli"],
       "separate": ["loopback-ssh", "live-sftp"]
     },
     "ftp": {

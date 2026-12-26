@@ -5,6 +5,25 @@ use crate::fs::vfs::Support;
 use std::sync::atomic::AtomicUsize;
 
 #[test]
+fn resumed_updates_use_the_exact_spelling_on_each_root() {
+    let source = Arc::new(MemVfs::new("resume-spelling-source").resuming_transfers());
+    let target = Arc::new(MemVfs::new("resume-spelling-target"));
+    source.seed_bytes("folder/cafe\u{301}.wav", b"new", 1);
+    target.seed_bytes("Folder/caf\u{e9}.wav", b"old", 1);
+    let plan = mirror(&source, &target);
+    assert_eq!(plan.ops.len(), 1);
+    assert_eq!(plan.ops[0].action, Action::Update);
+    let out = execute(&source, &target, &plan.ops);
+    assert_eq!((out.done, out.errors), (1, 0));
+    assert_eq!(
+        target.read_range("Folder/caf\u{e9}.wav", 0, 3).unwrap(),
+        b"new"
+    );
+    assert!(target.stat("folder").unwrap().is_none());
+    assert!(mirror(&source, &target).ops.is_empty());
+}
+
+#[test]
 fn a_resumed_download_rejects_a_changed_source_outside_the_samples() {
     let source = Arc::new(MemVfs::new("download-source").resuming_transfers());
     let target = Arc::new(MemVfs::new("download-target"));

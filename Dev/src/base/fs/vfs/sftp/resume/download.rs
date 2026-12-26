@@ -5,7 +5,7 @@
 use std::io::SeekFrom;
 
 use russh_sftp::client::{fs::File, SftpSession};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, AsyncWriteExt};
 
 use super::{check_parents, fingerprint, map_sftp_err, refused, stream_error, VfsResult};
 
@@ -37,24 +37,42 @@ impl Window {
             return Err(refused("source changed before parallel reads"));
         }
         let open = || async {
-            let file = match session.open(path).await {
+            let mut file = match session.open(path).await {
                 Ok(file) => file,
                 Err(russh_sftp::client::error::Error::Limited(_)) => return Ok(None),
                 Err(error) => return Err(map_sftp_err("range open", error)),
             };
-            let meta = file
+            let observed = file
                 .metadata()
                 .await
-                .map_err(|e| map_sftp_err("range fstat", e))?;
-            if fingerprint(&meta)? != original {
-                return Err(refused("source changed while opening parallel reads"));
-            }
-            Ok(Some(file))
+                .map_err(|e| map_sftp_err("range fstat", e))
+                .and_then(|meta| fingerprint(&meta));
+            let error = match observed {
+                Ok(current) if current == original => return Ok(Some(file)),
+                Ok(_) => refused("source changed while opening parallel reads"),
+                Err(error) => error,
+            };
+            let _ = file.shutdown().await;
+            Err(error)
         };
+        // Drain every open even when one fails. The remaining handles still
+        // belong to the primary session if this reader falls back to one file.
         let (a, b, c, d, e, f, g) =
-            tokio::try_join!(open(), open(), open(), open(), open(), open(), open())?;
-        let [Some(a), Some(b), Some(c), Some(d), Some(e), Some(f), Some(g)] = [a, b, c, d, e, f, g]
+            tokio::join!(open(), open(), open(), open(), open(), open(), open());
+        let mut opened = [a, b, c, d, e, f, g];
+        let [Ok(Some(a)), Ok(Some(b)), Ok(Some(c)), Ok(Some(d)), Ok(Some(e)), Ok(Some(f)), Ok(Some(g))] =
+            opened
         else {
+            for file in opened
+                .iter_mut()
+                .filter_map(|result| result.as_mut().ok())
+                .flatten()
+            {
+                let _ = file.shutdown().await;
+            }
+            for result in opened {
+                result?;
+            }
             crate::log_info!(
                 "sftp",
                 "Server handle limit reached. Continuing on the original reader"
@@ -62,6 +80,19 @@ impl Window {
             return Ok(None);
         };
         Ok(Some(Box::new(Self([a, b, c, d, e, f, g]))))
+    }
+
+    pub(super) async fn close(&mut self) {
+        let [a, b, c, d, e, f, g] = &mut self.0;
+        let _ = tokio::join!(
+            a.shutdown(),
+            b.shutdown(),
+            c.shutdown(),
+            d.shutdown(),
+            e.shutdown(),
+            f.shutdown(),
+            g.shutdown()
+        );
     }
 
     pub(super) async fn read(

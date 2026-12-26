@@ -96,7 +96,7 @@ pub(super) fn generation_of(
     previous.map_or(Generation::New, |index| Generation::Known(index + 1))
 }
 
-/// The subtrees neither side may be judged inside, folded to comparison keys.
+/// The subtrees excluded on both sides, folded to comparison keys.
 ///
 /// A scan that could not read a directory records it rather than aborting, which leaves that
 /// directory in the table with zero children. Zero children is indistinguishable from "children
@@ -104,15 +104,15 @@ pub(super) fn generation_of(
 /// side that could not read them, because the whole risk is the other side's copies being planned
 /// away against evidence nobody gathered.
 ///
-/// Suppressing at the key layer rather than at each decision site is deliberate: `map_of` is the
-/// one door every comparison walks through, so a new decision site cannot forget to ask.
-pub(crate) struct UnreadScope {
+/// A separate scope for colliding spellings keeps those subtrees out of planning and identical
+/// pages without counting them as scan errors.
+pub(crate) struct PathScope {
     prefixes: Vec<String>,
     case_insensitive: bool,
 }
 
-impl UnreadScope {
-    pub(super) fn of(source: &TableArtifact, target: &TableArtifact, ci: bool) -> Self {
+impl PathScope {
+    pub(super) fn unread(source: &TableArtifact, target: &TableArtifact, ci: bool) -> Self {
         let paths = source
             .header
             .unread_paths
@@ -136,9 +136,9 @@ impl UnreadScope {
         self.prefixes.is_empty()
     }
 
-    /// Deleting an ancestor would delete an unread subtree, even if the subtree itself
+    /// Deleting an ancestor would delete an excluded subtree, even if the subtree itself
     /// never entered the comparison. Include the slash to skip neighbors like "docs-old".
-    pub(super) fn encloses_unread(&self, path: &str) -> bool {
+    pub(super) fn encloses(&self, path: &str) -> bool {
         if self.is_empty() {
             return false;
         }
@@ -150,8 +150,8 @@ impl UnreadScope {
             .is_some_and(|path| path.starts_with(&start))
     }
 
-    pub(super) fn covers(&self, path: &str) -> bool {
-        self.covers_key(&norm_key(path, self.case_insensitive))
+    pub(crate) fn covers(&self, path: &str) -> bool {
+        !self.is_empty() && self.covers_key(&norm_key(path, self.case_insensitive))
     }
 
     pub(crate) fn covers_key(&self, mut key: &str) -> bool {
@@ -185,7 +185,6 @@ struct IndexedEntry<'a> {
 enum IndexRows<'a> {
     Ordered {
         entries: &'a [ObservedEntry],
-        kind: ObservedEntryKind,
         uppercase: bool,
     },
     Packed {
@@ -194,7 +193,23 @@ enum IndexRows<'a> {
     },
 }
 
-pub(super) struct EntryIndex<'a>(IndexRows<'a>);
+/// Files, directories and symlinks share a namespace. Discover ambiguous keys
+/// before splitting by kind so neither a sibling nor a descendant can win by scan order.
+pub(super) struct SnapshotIndex<'a> {
+    rows: IndexRows<'a>,
+    pub twins: Vec<&'a ObservedEntry>,
+}
+
+pub(super) struct EntryIndex<'a> {
+    snapshot: &'a SnapshotIndex<'a>,
+    kind: ObservedEntryKind,
+}
+
+pub(super) struct ComparisonIndex<'a> {
+    pub source: SnapshotIndex<'a>,
+    pub target: SnapshotIndex<'a>,
+    pub ambiguous: PathScope,
+}
 
 fn ascii_key<'a>(path: &'a str, uppercase: bool, scratch: &'a mut String) -> &'a str {
     if !uppercase {
@@ -224,22 +239,17 @@ fn ordered_ascii(entries: &[ObservedEntry], uppercase: bool) -> bool {
     true
 }
 
-impl<'a> EntryIndex<'a> {
+impl<'a> SnapshotIndex<'a> {
     pub(super) fn get(&self, key: &str) -> Option<&'a ObservedEntry> {
-        match &self.0 {
-            IndexRows::Ordered {
-                entries,
-                kind,
-                uppercase,
-            } => {
+        match &self.rows {
+            IndexRows::Ordered { entries, uppercase } => {
                 let mut scratch = String::new();
                 let position = entries
                     .binary_search_by(|entry| {
                         ascii_key(entry.path().as_str(), *uppercase, &mut scratch).cmp(key)
                     })
                     .ok()?;
-                let entry = &entries[position];
-                (entry.kind() == *kind).then_some(entry)
+                Some(&entries[position])
             }
             IndexRows::Packed { keys, order } => {
                 let position = order
@@ -249,20 +259,29 @@ impl<'a> EntryIndex<'a> {
             }
         }
     }
+}
+
+impl<'a> EntryIndex<'a> {
+    pub(super) fn get(&self, key: &str) -> Option<&'a ObservedEntry> {
+        self.snapshot
+            .get(key)
+            .filter(|entry| entry.kind() == self.kind)
+    }
 
     fn iter(&self) -> impl Iterator<Item = (&str, &'a ObservedEntry)> {
-        let len = match &self.0 {
+        let rows = &self.snapshot.rows;
+        let len = match rows {
             IndexRows::Ordered { entries, .. } => entries.len(),
             IndexRows::Packed { order, .. } => order.len(),
         };
-        (0..len).filter_map(move |i| match &self.0 {
-            IndexRows::Ordered { entries, kind, .. } => {
+        (0..len).filter_map(move |i| match rows {
+            IndexRows::Ordered { entries, .. } => {
                 let entry = &entries[i];
-                (entry.kind() == *kind).then(|| (entry.path().as_str(), entry))
+                (entry.kind() == self.kind).then(|| (entry.path().as_str(), entry))
             }
             IndexRows::Packed { keys, order } => {
                 let item = &order[i];
-                Some((&keys[item.key.clone()], item.entry))
+                (item.entry.kind() == self.kind).then(|| (&keys[item.key.clone()], item.entry))
             }
         })
     }
@@ -273,7 +292,7 @@ impl<'a> EntryIndex<'a> {
 
     fn needs_uppercase(&self) -> bool {
         matches!(
-            self.0,
+            &self.snapshot.rows,
             IndexRows::Ordered {
                 uppercase: true,
                 ..
@@ -312,59 +331,102 @@ impl<'a> EntryIndex<'a> {
     }
 }
 
-pub(super) fn map_of<'a>(
-    snap: &'a TableArtifact,
-    kind: ObservedEntryKind,
-    unread: &UnreadScope,
-) -> (EntryIndex<'a>, Vec<String>) {
-    let entries = snap.entries.iter().filter(|entry| entry.kind() == kind);
-    let (count, bytes) = entries.clone().fold((0, 0), |(n, bytes), entry| {
-        (n + 1, bytes + entry.path().as_str().len())
-    });
-    if count != 0 && unread.is_empty() && ordered_ascii(&snap.entries, unread.case_insensitive) {
-        return (
-            EntryIndex(IndexRows::Ordered {
-                entries: &snap.entries,
-                kind,
-                uppercase: unread.case_insensitive,
-            }),
-            Vec::new(),
-        );
-    }
-    let mut order = Vec::with_capacity(count);
-    let mut keys = String::with_capacity(bytes);
-    for entry in entries {
-        let start = keys.len();
-        append_norm_key(&mut keys, entry.path().as_str(), unread.case_insensitive);
-        if unread.covers_key(&keys[start..]) {
-            keys.truncate(start);
-            continue;
+impl<'a> SnapshotIndex<'a> {
+    fn new(entries: &'a [ObservedEntry], excluded: &PathScope) -> Self {
+        if excluded.is_empty() && ordered_ascii(entries, excluded.case_insensitive) {
+            return Self {
+                rows: IndexRows::Ordered {
+                    entries,
+                    uppercase: excluded.case_insensitive,
+                },
+                twins: Vec::new(),
+            };
         }
-        order.push(IndexedEntry {
-            key: start..keys.len(),
-            entry,
-        });
+        let mut order = Vec::with_capacity(entries.len());
+        let mut keys = String::with_capacity(
+            entries
+                .iter()
+                .map(|entry| entry.path().as_str().len())
+                .sum(),
+        );
+        for entry in entries {
+            let start = keys.len();
+            append_norm_key(&mut keys, entry.path().as_str(), excluded.case_insensitive);
+            if excluded.covers_key(&keys[start..]) {
+                keys.truncate(start);
+                continue;
+            }
+            order.push(IndexedEntry {
+                key: start..keys.len(),
+                entry,
+            });
+        }
+        order.sort_unstable_by(|a, b| keys[a.key.clone()].cmp(&keys[b.key.clone()]));
+        let mut twins = Vec::new();
+        for group in order.chunk_by(|a, b| keys[a.key.clone()] == keys[b.key.clone()]) {
+            if group.len() > 1 {
+                twins.extend(group.iter().map(|row| row.entry));
+            }
+        }
+        Self {
+            rows: IndexRows::Packed { keys, order },
+            twins,
+        }
     }
 
-    // Equal keys must retain the first observation, including for unsorted input. The
-    // offset is also its original position, which keeps duplicate diagnostics in scan order.
-    order.sort_unstable_by(|a, b| {
-        keys[a.key.clone()]
-            .cmp(&keys[b.key.clone()])
-            .then(a.key.start.cmp(&b.key.start))
-    });
-    let mut duplicates = Vec::new();
-    order.dedup_by(|later, earlier| {
-        if keys[later.key.clone()] != keys[earlier.key.clone()] {
-            return false;
+    fn exclude(&mut self, scope: &PathScope) {
+        if scope.is_empty() {
+            return;
         }
-        duplicates.push((later.key.start, later.entry.path().as_str()));
-        true
-    });
-    duplicates.sort_unstable_by_key(|&(position, _)| position);
-    let paths = duplicates
-        .into_iter()
-        .map(|(_, path)| path.to_owned())
-        .collect();
-    (EntryIndex(IndexRows::Packed { keys, order }), paths)
+        match &mut self.rows {
+            IndexRows::Packed { keys, order } => {
+                order.retain(|row| !scope.covers_key(&keys[row.key.clone()]))
+            }
+            // Only an ordered snapshot without any unread paths uses this representation.
+            IndexRows::Ordered { entries, .. } => *self = Self::new(entries, scope),
+        }
+    }
+
+    pub(super) fn entries(&self, kind: ObservedEntryKind) -> EntryIndex<'_> {
+        EntryIndex {
+            snapshot: self,
+            kind,
+        }
+    }
+
+    pub(super) fn archive(table: &'a TableArtifact, unread: &PathScope) -> Self {
+        let mut index = Self::new(&table.entries, unread);
+        let ambiguous = PathScope::from_paths(
+            index.twins.iter().map(|e| e.path().as_str()),
+            unread.case_insensitive,
+        );
+        index.exclude(&ambiguous);
+        index
+    }
+}
+
+impl<'a> ComparisonIndex<'a> {
+    pub(super) fn new(
+        source: &'a TableArtifact,
+        target: &'a TableArtifact,
+        unread: &PathScope,
+    ) -> Self {
+        let mut source = SnapshotIndex::new(&source.entries, unread);
+        let mut target = SnapshotIndex::new(&target.entries, unread);
+        let ambiguous = PathScope::from_paths(
+            source
+                .twins
+                .iter()
+                .chain(&target.twins)
+                .map(|e| e.path().as_str()),
+            unread.case_insensitive,
+        );
+        source.exclude(&ambiguous);
+        target.exclude(&ambiguous);
+        Self {
+            source,
+            target,
+            ambiguous,
+        }
+    }
 }

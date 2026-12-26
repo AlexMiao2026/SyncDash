@@ -101,6 +101,27 @@ block proofs, publication, competing edits and interruption recovery in disposab
 cargo test --locked -p syncdash --lib openssh_loopback -- --ignored
 ```
 
+For a native Windows client, start PowerShell on Windows (including through `ssh win`).
+Use a trusted Mac alias on the Tailscale route. Set the URL to an existing, empty
+test folder created for this run. The client must have noninteractive SFTP access.
+Use a dedicated local OpenSSH file via `SYNCDASH_SSH_CONFIG` if the default profile
+is unsuitable. Keep the outer SSH environment intact to exercise Windows pipe handling.
+
+```powershell
+$env:SYNCDASH_E2E_SFTP_URL = 'ssh://mac-tail/absolute/path/to/empty-test-folder|timeout=30'
+cargo test --locked -p syncdash --lib -- --ignored --exact --test-threads=1 `
+  run::e2e::lanes::sftp_live_lane `
+  run::e2e::unicode::nfc_and_nfd_agree_across_a_real_windows_mac_pair
+```
+
+Check that two tests ran. For a Linux endpoint, use a separate scratch folder on the
+server and run just `run::e2e::lanes::sftp_live_lane`. Standard SSH sync works with
+an SFTP-only account. The live tests use randomly named subfolders under the supplied
+root and preserve connection options. Check that the folder is empty again afterward.
+Use the same client for Compare and Apply. Repeat in both directions with a temporary
+job, isolated recovery data and independent SHA-256 manifests. See the
+[Windows and Linux checks](sync-audit.md#windows-clients-and-linux-ssh-servers).
+
 For the [many-file test](../Script/performance/ssh-files.mjs), use a trusted `win`
 OpenSSH alias, Python 3 on both hosts and a Mac CLI that matches the checkout. The script
 creates fresh folders on the Mac and under `D:/Code/0_temporary/testing/SyncDash/`.
@@ -124,8 +145,9 @@ Run timing comparisons alone on the same route with the same settings.
 
 To reproduce the [large-file checks](sync-audit.md#ssh-block-updates-and-transfer-management)
 in disposable folders, isolate the job, archive, trash, cache and recovery records. First
-check space on both hosts for the input, full stage and retained originals. SFTP does
-not report free space to SyncDash.
+check space on both hosts for the input, full stage and retained originals.
+`syncdash cred test` can report available space on OpenSSH servers with statvfs v2.
+Check any account quota separately.
 
 1. Create a random 10,000,000,000-byte file on the Mac and a separate 50,000,000,000-byte
    file on Windows. Use a separate pair for each. Record SHA-256 locally on the originating host.

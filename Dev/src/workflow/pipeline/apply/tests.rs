@@ -53,6 +53,31 @@ fn options() -> ApplyOptions {
     }
 }
 
+#[test]
+fn distinct_spellings_read_only_the_planned_origin() {
+    let source = Arc::new(MemVfs::new("spelling-source"));
+    let target: Arc<dyn Vfs> = Arc::new(MemVfs::new("spelling-target"));
+    source.seed_bytes("audio/file", b"correct", 1);
+    source.seed_bytes("Audio/file", b"another", 1);
+    let source: Arc<dyn Vfs> = source;
+    let mut op = copy_op("Audio/file", 7);
+    op.from = Some("audio/file".into());
+    op.hash = Some(blake3::hash(b"correct").to_hex().to_string());
+    let out = apply_vfs(&[op], &source, &target, &options(), &RunCtx::collecting().0);
+    assert_eq!((out.done, out.errors), (1, 0));
+    assert_eq!(target.read_range("Audio/file", 0, 7).unwrap(), b"correct");
+    assert!(target.stat("audio/file").unwrap().is_none());
+}
+
+#[test]
+fn distinct_spellings_cannot_redirect_an_imported_operation() {
+    for from in ["../file", "/file", "other/file", ".syncdash/secret", ""] {
+        let mut op = copy_op("Audio/file", 1);
+        op.from = Some(from.into());
+        assert!(validate_operation_paths(&[op]).is_err(), "{from}");
+    }
+}
+
 fn block_release(root: &Arc<MemVfs>) {
     let weak = Arc::downgrade(root);
     root.set_noreplace_pre_publish_hook(move |path| {

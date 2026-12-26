@@ -40,6 +40,18 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
   staging, server capability checks and leases. System OpenSSH owns the `ssh://` connection.
   A digest of its resolved host, user and port binds the cache, Compare and archive history
   across reconnects. Direct SFTP and peers use the built-in client and OS credential store.
+- **OpenSSH clients.** The initiating host owns both directions. One connector selects the
+  local OpenSSH profile for endpoint resolution, SFTP, probes, reconnects and block helpers.
+  Only the local process can select an alternate file through `SYNCDASH_SSH_CONFIG`.
+  Windows launches the system client with fresh pipes and clears inherited Win32-OpenSSH
+  descriptor state on that child. Interactive login commands and terminal requests are disabled.
+  For `ssh://` with `statvfs@openssh.com` v2, a space query opens a disposable connection,
+  checks the endpoint, root and extensions, and converts available fragments to bytes.
+  The query cannot replace the primary channel or take over a lease. Direct `sftp://`
+  leaves free space unknown.
+  SFTP readers explicitly close file handles, including partial reads and parallel ranges.
+  An acknowledged close releases the client's negotiated handle slot for later operations
+  on the same connection.
 - **SSH delta.** The opt-in `|blocks` root requests a bounded, read-only digest or index
   via `syncdash ssh-blocks` on the validated host. Only the scanner touches the helper's
   local files. Paths travel in structured stdin. `delta` with a local counterpart selects
@@ -52,6 +64,17 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
   For large downloads with whole-file evidence, up to eight read handles fill one
   1 MiB window on that session. A failed window advances no bytes. All handles reopen
   after the endpoint, lease and source checks. The final stream digest covers every range.
+- **Name conflicts.** Compare indexes files, directories and links together by normalized
+  path before matching by kind. Multiple spellings of one key on either side protect the
+  entire subtree on both sides. The planner reports every colliding spelling, skips
+  dependent actions and prevents removal of enclosing directories. Identical results,
+  sample escalation and archive refresh respect the same exclusions.
+- **Per-side paths.** For Copy, Update and Delete, `Op.path` names the executing
+  side. An optional `from` retains a different spelling of the same comparison key
+  on the opposite side. A new child inherits the nearest matched parent directory's
+  spelling. Reversal swaps both names. Apply validates both, reads the origin and
+  stages at the destination. Packages carry the payload under its receiving name.
+  Move keeps its existing meaning of `from` as the old name on the executing side.
 - **Sync history.** The archive binds an ordered root pair and case policy. Refresh compares
   both post-Apply snapshots. Deferred differences and edit-versus-delete conflicts can keep
   their last common generation. Conflicts and ambiguous names cannot establish a new agreement.

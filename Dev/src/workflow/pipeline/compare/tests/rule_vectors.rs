@@ -64,8 +64,7 @@ const BARE: FieldProfile = FieldProfile {
     mode: None,
 };
 
-/// The field profiles a row can arrive in. `renamed` is the awkward one: an operation carries a
-/// single `path`, so a row whose two sides are spelled differently has to derive both from it.
+/// The `renamed` profile covers a move or two spellings of one comparison key.
 /// `folder` is the row the window shortens to "(this folder)" — the derivation it shortens is here,
 /// the shortening itself is not.
 const PROFILES: [FieldProfile; 7] = [
@@ -201,7 +200,12 @@ fn vectors() -> Vec<RuleVector> {
                         side: side.clone(),
                         action: action.clone(),
                         path: profile.path.to_owned(),
-                        from: profile.from.map(str::to_owned),
+                        from: profile.from.map(|from| match action {
+                            Action::Copy | Action::Delete | Action::Update => {
+                                "Docs/new name.txt".to_owned()
+                            }
+                            _ => from.to_owned(),
+                        }),
                         size: profile.size,
                         mtime_ms: profile.mtime_ms,
                         hash: profile.hash.map(str::to_owned),

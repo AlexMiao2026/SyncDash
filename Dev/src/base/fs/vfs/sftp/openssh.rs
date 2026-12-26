@@ -29,6 +29,11 @@ pub(super) fn client() -> VfsResult<Command> {
     let mut command =
         Command::new(std::path::PathBuf::from(windows).join("System32/OpenSSH/ssh.exe"));
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+
+    // Win32-OpenSSH can inherit the outer sshd session's descriptor table
+    // and hang on our new pipes. Only clear the SSH child's copy.
+    // https://github.com/PowerShell/Win32-OpenSSH/issues/2037
+    command.env_remove("c28fc6f98a2c44abbbd89d6a3037d0d9_POSIX_FD_STATE");
     Ok(command)
 }
 
@@ -54,6 +59,7 @@ fn configure(command: &mut Command, spec: &EndpointSpec, helper: Option<&str>) -
             "-oUpdateHostKeys=no",
             "-oClearAllForwardings=yes",
             "-oPermitLocalCommand=no",
+            "-oRemoteCommand=none",
             "-oServerAliveInterval=15",
             "-oServerAliveCountMax=3",
         ])
@@ -369,6 +375,7 @@ mod tests {
         for required in [
             "-oBatchMode=yes",
             "-oStrictHostKeyChecking=yes",
+            "-oRemoteCommand=none",
             "-oConnectTimeout=45",
             "-s",
             "-T",
@@ -379,6 +386,16 @@ mod tests {
         assert!(!args
             .iter()
             .any(|arg| arg == "-l" || arg == "-p" || arg.contains("echo")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_child_uses_its_own_pipe_handles() {
+        let command = client().unwrap();
+        let inherited = std::ffi::OsStr::new("c28fc6f98a2c44abbbd89d6a3037d0d9_POSIX_FD_STATE");
+        assert!(command
+            .get_envs()
+            .any(|(name, value)| name.eq_ignore_ascii_case(inherited) && value.is_none()));
     }
 
     #[test]

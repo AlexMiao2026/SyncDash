@@ -72,8 +72,9 @@ impl Delta {
             return Ok(None);
         };
         progress.set_state(crate::model::event::TransferState::Matching);
+        let remote_path = if upload { &op.path } else { op.other_path() };
         let proof = remote
-            .file_proof(&op.path, len, true, &mut |_| sh.checkpoint(pp))?
+            .file_proof(remote_path, len, true, &mut |_| sh.checkpoint(pp))?
             .ok_or_else(changed)?;
         if proof.full.as_str() != digest
             || proof.blocks.len() as u64 != len.div_ceil(SSH_BLOCK_SIZE)

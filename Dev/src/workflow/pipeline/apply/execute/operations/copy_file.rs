@@ -44,10 +44,13 @@ fn check_source(
         }
         "sample"
     };
-    crate::store::hashcache::discard_disproved(source, &op.path, expected);
+    crate::store::hashcache::discard_disproved(source, op.other_path(), expected);
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
-        format!("copy source {kind} changed after Compare: {}", op.path),
+        format!(
+            "copy source {kind} changed after Compare: {}",
+            op.other_path()
+        ),
     ))
 }
 
@@ -92,8 +95,9 @@ pub(in crate::pipeline::apply::execute) fn execute(
     }
 
     // Keep the original source observation across any reconnect in either direction.
+    let origin = op.other_path();
     let live_meta = if resumable || op.size.is_none() || op.mtime_ms.is_none() {
-        other.stat(&op.path)?
+        other.stat(origin)?
     } else {
         None
     };
@@ -103,7 +107,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
                 && op.size.is_none_or(|size| size == meta.size)
                 && destination::planned_mtime_matches(
                     other.as_ref(),
-                    &op.path,
+                    origin,
                     op.mtime_ms,
                     meta.mtime_ms,
                 )
@@ -111,7 +115,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("copy source changed after Compare: {}", op.path),
+            format!("copy source changed after Compare: {origin}"),
         ));
     }
     let planned_size = match op.size {
@@ -122,7 +126,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
                 .ok_or_else(|| {
                     std::io::Error::new(
                         std::io::ErrorKind::NotFound,
-                        format!("copy source disappeared after compare: {}", op.path),
+                        format!("copy source disappeared after compare: {origin}"),
                     )
                 })?
                 .size
@@ -143,12 +147,14 @@ pub(in crate::pipeline::apply::execute) fn execute(
     if sh.opt.delta && op.action == Action::Update {
         if let (Some(eroot), Some(oroot)) = (exec_local, other_local) {
             let relative = relative_path(&op.path)?;
+            let source_relative = relative_path(origin)?;
             if let Some(before) = &predecessor {
                 sh.check_before_mutation()?;
                 let mut staged = eroot.create_staged(&relative)?;
                 if let Some(delta) = stage_delta_update(
                     oroot,
                     eroot,
+                    &source_relative,
                     &relative,
                     &mut staged,
                     sample.as_mut(),
@@ -220,7 +226,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
                         op,
                         exec,
                         "overwritten",
-                        Some((oroot, &relative)),
+                        Some((oroot, &source_relative)),
                         None,
                         pp,
                     )?;
@@ -316,7 +322,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
             predecessor_digest.as_deref(),
             pp,
         )?;
-        let relative = relative_path(&op.path)?;
+        let relative = relative_path(origin)?;
         let newer = other_local.map(|root| (root, &relative));
         preserve(sh, op, exec, "overwritten", newer, Some(w.as_ref()), pp)?;
     }

@@ -148,11 +148,33 @@ Enter `ssh://[user@]host[:port]/absolute/path` in **Source** or **Target**. The 
 
 1. Configure the system OpenSSH client for noninteractive access. Verify the server fingerprint independently and establish host trust first. SyncDash refuses unknown and changed keys. It uses the configured user, port, identities, agent and jump host when applicable. An explicit `|key=` names an existing local file with an absolute or `~/` path. Never paste passwords or key contents into a job.
 2. Check the directory and advertised extensions with `syncdash cred test "ssh://studio/srv/photos"`. This check does not test write permissions. Apply needs write access on both roots for leases and SFTP v3 with `hardlink@openssh.com`. With the default `fsync = true`, file uploads also require `fsync@openssh.com`. Servers without the required extensions can still participate in Compare.
-3. Select **Compare** or run `syncdash run photos`. Review directions, conflicts, removals and available space before authorizing Apply. SFTP cannot report free space here, so a warning can prevent unattended AutoApply. Keep the archive on a local or mounted filesystem.
+3. Select **Compare** or run `syncdash run photos`. Review directions, conflicts, removals and available space before authorizing Apply. Keep the archive on a local or mounted filesystem.
 
 The SSH network timeout defaults to 20 seconds. Set `|timeout=60` for a slower link (1–86400 seconds). Use a new archive and Compare again after redirecting a host alias. Keep each root distinct even when different names or mounts reach the same storage.
 
-For Windows OpenSSH, use a drive path such as `ssh://win/C:/Data/Photos`. Use forward slashes. Either side can be the source. SyncDash uses Windows filename rules for drive paths and skips Unix permission propagation there.
+### Start on Windows or connect to a Linux server
+
+The computer running SyncDash starts the SSH connection. In **Sync** mode, files can travel in both directions over that connection. The server does not need an SSH login back to the client.
+
+| Start SyncDash on | Local folder | SSH folder |
+|---|---|---|
+| Windows | `D:\Data\Photos` | `ssh://mac-tail/Users/alex/Photos` |
+| Windows or macOS | Any local folder | `ssh://alice@cloud.example.org:2222/srv/photos` |
+| macOS | `/Users/alex/Photos` | `ssh://win/D:/Data/Photos` |
+
+On Windows, check that the system **OpenSSH Client** is available. Configure the alias in `%USERPROFILE%\.ssh\config` for the account running SyncDash. For a Mac on Tailscale, use its tailnet name or address and Mac login. Enable Remote Login on the Mac for that account. Verify the server key before connecting. An alias on the Mac is only available on Windows if you also configure it there.
+
+```sshconfig
+Host mac-tail
+    HostName mac-name.example.ts.net
+    User alex
+```
+
+Run `syncdash cred test "ssh://mac-tail/Users/alex/Photos"` in PowerShell. In the app, select the local folder and enter the SSH path in the other root. Choose **Sync**, save a separate job for this pair, then **Compare**. After reviewing the plan, choose **Apply**. Continue a stopped job on its original client with the same archive and recovery records. When the server is Windows, use forward slashes and the drive letter in its SSH path. SyncDash checks Windows filenames and skips Unix permissions on drive paths.
+
+For a Linux VM, use the absolute path visible to the server's SFTP account. Standard sync can use an SFTP-only login. A jump host or a non-default port can be set in the local OpenSSH profile. For a dedicated profile, set `SYNCDASH_SSH_CONFIG` to the absolute path of a trusted local config file in the environment that launches SyncDash. This selects OpenSSH's `-F` profile. Leave it unset for the system client's normal configuration. A missing or relative profile fails the connection. Jobs cannot supply a profile or proxy command. Interactive login commands and terminal requests are disabled for transfers.
+
+For `ssh://` servers advertising `statvfs@openssh.com` version 2, **cred test** reports available space and Apply checks the writing side before transferring file data. SyncDash uses a separate connection and counts only space available to the login account. Allow for the full staging file and retained originals. Check account quotas separately. A changed endpoint, a missing profile or folder, or inconsistent capacity figures block Apply. If the server lacks the extension or the query times out, review the space warning before Apply. A warning can prevent unattended AutoApply.
 
 ### Changed-block updates
 
@@ -216,7 +238,7 @@ The supported multi-endpoint topology is hub-and-spoke: create one job and archi
 - `.syncdash.lock` anchors an immutable generational lease ledger. Ownership is explicit; a missed heartbeat never guesses that another writer is dead.
 - Preflight blocks a run when a root or required marker is missing, space is insufficient, an SSH alias has changed its resolved host, user or port, or the backend cannot meet the lease or SFTP durability requirements. Delete ratios, free-space reserve, incomplete scans and case mismatches appear in review. Unattended AutoApply stops on warnings or blockers.
 - Replaced or deleted content goes to local trash or, when enabled, the root's `.version_syncDash/` history. Restore is dry-run by default, validates the complete index/manifest and selected payloads, holds the root lease, and retains displaced current content under `.syncdash/restore/<session>/`.
-- Comparison keys normalize Unicode to NFC and fold case by default while I/O preserves each side's original spelling. Windows-illegal names and same-side normalization collisions become explicit plan issues.
+- Comparison keys normalize Unicode to NFC and fold case by default. Each side keeps its own spelling. For example, adding `Audio/track.wav` on Windows uses an existing `audio` folder on Linux. If two names on the same side match one key, Compare marks every colliding spelling as a conflict. Apply protects those paths and their contents on both sides. Rename them to distinct names and Compare again. Windows filename restrictions are checked separately.
 - A subtree no scan could read is excluded from the comparison on both sides rather than treated as empty, so a permission problem on one root can never delete the other root's copies. Entries that vanished mid-walk are the separate, genuinely-absent case and are reported as such.
 
 ## Desktop app

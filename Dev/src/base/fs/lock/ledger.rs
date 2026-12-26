@@ -221,7 +221,17 @@ pub(super) fn lease_identity_is_current(
     anchor: &LockAnchor,
     claim: &LockClaim,
 ) -> bool {
-    verified_lease_records(vfs, anchor, claim).is_ok()
+    match verified_lease_records(vfs, anchor, claim) {
+        Ok(_) => true,
+        Err(error) => {
+            crate::log_warn!(
+                "root-lock",
+                "Could not verify root lock on {}: {error}",
+                vfs.display()
+            );
+            false
+        }
+    }
 }
 
 pub(super) fn release_claim(vfs: &Arc<dyn Vfs>, claim: &LockClaim) -> VfsResult<()> {

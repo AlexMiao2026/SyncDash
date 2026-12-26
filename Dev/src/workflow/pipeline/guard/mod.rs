@@ -84,8 +84,7 @@ impl Verdict {
 /// judge — entry counts, exclusions, walk errors — so it is passed whole rather than unpacked at
 /// the call site.
 ///
-/// Root and space checks go through the `Vfs`, so an sftp root honestly reports "cannot determine"
-/// instead of a number it cannot know.
+/// Root and space checks use the opened filesystem and its negotiated capabilities.
 pub fn run_all_vfs(
     ops: &[Op],
     source: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,

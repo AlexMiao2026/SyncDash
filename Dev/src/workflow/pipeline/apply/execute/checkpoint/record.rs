@@ -79,7 +79,7 @@ impl Slot {
         let key = blake3::hash(&bytes);
         let name =
             RootRelativePath::new(format!("transfer-{}", key.to_hex())).map_err(|_| invalid())?;
-        let binding = serde_json::to_vec(&(
+        let mut binding = serde_json::to_vec(&(
             &op.action,
             op.size,
             op.mtime_ms,
@@ -89,6 +89,11 @@ impl Slot {
             before.map(fingerprint),
             prior_digest,
         ))?;
+        // Keep the receipt slot tied to the destination. Changing only the
+        // source spelling must invalidate a partial transfer in that slot.
+        if let Some(origin) = &op.from {
+            serde_json::to_writer(&mut binding, origin)?;
+        }
         Ok(Some(Self {
             root: root.clone(),
             name,

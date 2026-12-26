@@ -10,6 +10,57 @@ use crate::model::plan::{Action, Side};
 use crate::model::table::ObservedNameRules;
 
 #[test]
+fn distinct_spellings_survive_copy_update_delete_and_reversal() {
+    use super::super::evidence::{evidence, reverse_op, side_paths};
+    let source = snap(
+        "linux",
+        vec![
+            directory("audio"),
+            file("audio/track.wav", "new"),
+            file("audio/sub/new.wav", "added"),
+            file("cafe\u{301}.wav", "changed"),
+        ],
+    );
+    let target = snap(
+        "windows",
+        vec![
+            directory("Audio"),
+            file("Audio/Track.wav", "old"),
+            file("Audio/gone.wav", "deleted"),
+            file("caf\u{e9}.wav", "prior"),
+        ],
+    );
+    let options = CompareOptions::default();
+    let plan = compare(&source, &target, "mirror", None, false, &options);
+    let measurements = evidence(&source, &target, &plan, &options);
+    assert_eq!(plan.ops.len(), 4);
+    for (action, left, right) in [
+        (Action::Update, "audio/track.wav", "Audio/Track.wav"),
+        (Action::Update, "cafe\u{301}.wav", "caf\u{e9}.wav"),
+        (Action::Copy, "audio/sub/new.wav", "Audio/sub/new.wav"),
+        (Action::Delete, "audio/gone.wav", "Audio/gone.wav"),
+    ] {
+        let (i, op) = plan
+            .ops
+            .iter()
+            .enumerate()
+            .find(|(_, op)| op.path == right)
+            .unwrap();
+        assert_eq!(op.action, action);
+        assert_eq!(op.from.as_deref(), Some(left));
+        let present = (
+            (action != Action::Delete).then_some(left),
+            (action != Action::Copy).then_some(right),
+        );
+        assert_eq!(side_paths(op), present);
+        let reversed = reverse_op(op, &measurements.metas[i]).unwrap();
+        assert_eq!(reversed.path, left);
+        assert_eq!(reversed.from.as_deref(), Some(right));
+        assert_eq!(side_paths(&reversed), present);
+    }
+}
+
+#[test]
 fn case_sensitive_mode_flags_a_write_that_would_clobber_a_case_twin() {
     // With case_sensitive = true, Foo.txt and foo.txt are two files,
     // but on NTFS/APFS writing the former silently overwrites the latter.
@@ -143,34 +194,102 @@ fn three_way_folding_refuses_every_member_of_the_group() {
     assert!(op.reason.contains("'A.TXT'"), "{}", op.reason);
 }
 
-/// Case-insensitive mode declares the two names to be one file, so they are matched, deduplicated,
-/// and reported as normalization twins — never re-litigated as a collision.
+/// A case-insensitive key can match a single spelling per side. Two files on
+/// one side are separate versions even when the destination has neither.
 #[test]
-fn case_insensitive_mode_reports_twins_instead_of_collisions() {
-    let s = snap("windows", vec![file("Foo.txt", "A"), file("foo.txt", "B")]);
-    let t = snap("windows", vec![]);
-    let opts = CompareOptions {
-        case_insensitive: true,
-        ..Default::default()
-    };
-    let plan = compare(&s, &t, "mirror", None, false, &opts);
-    assert!(
-        plan.ops
-            .iter()
-            .all(|o| !o.reason.contains("case-collision")),
-        "{:?}",
-        actions(&plan)
+fn folded_twins_are_all_conflicts_in_either_direction() {
+    let twins = snap_vfs(
+        "sftp",
+        ObservedNameRules::Unknown,
+        vec![file("Foo.txt", "A"), file("foo.txt", "B")],
     );
-    assert_eq!(
-        plan.ops.iter().filter(|o| o.action == Action::Copy).count(),
-        1,
-        "{:?}",
-        actions(&plan)
+    let empty = snap("windows", vec![]);
+    for (source, target, side) in [
+        (&twins, &empty, Side::Source),
+        (&empty, &twins, Side::Target),
+    ] {
+        for mode in ["sync", "mirror", "enrich"] {
+            let plan = compare(
+                source,
+                target,
+                mode,
+                None,
+                false,
+                &CompareOptions::default(),
+            );
+            assert_eq!(
+                actions(&plan),
+                [("conflict", "Foo.txt"), ("conflict", "foo.txt")]
+            );
+            assert_eq!(plan.header.conflict_count, 2);
+            assert!(plan
+                .ops
+                .iter()
+                .all(|op| op.side == side && op.reason.contains("duplicate-after-normalization")));
+        }
+    }
+}
+
+#[test]
+fn ambiguous_subtrees_suppress_both_sides_and_keep_siblings_executable() {
+    let source = snap(
+        "linux",
+        vec![
+            directory("a/Media"),
+            directory("a/media"),
+            file("a/Media/one", "upload"),
+            file("a/media/two", "reverse"),
+            file("a/media-old/ok", "safe"),
+            file("tracks", "same"),
+            directory("Tracks"),
+            file("Tracks/in", "child"),
+        ],
     );
-    assert!(plan
-        .ops
-        .iter()
-        .any(|o| o.action == Action::Note && o.reason.contains("duplicate-after-normalization")));
+    let target = snap(
+        "windows",
+        vec![
+            directory("a"),
+            directory("a/media"),
+            file("a/media/other", "upload"),
+            file("TRACKS", "old"),
+        ],
+    );
+    let archive = snap(
+        "windows",
+        vec![
+            arch("a/media/other", "upload", &[]),
+            arch("tracks", "old", &[]),
+        ],
+    );
+    for policy in [
+        ConflictPolicy::Report,
+        ConflictPolicy::Newer,
+        ConflictPolicy::Copy,
+    ] {
+        let options = CompareOptions {
+            conflict: policy,
+            sync_mode: true,
+            ..Default::default()
+        };
+        for (mode, history) in [("sync", Some(&archive)), ("mirror", None), ("enrich", None)] {
+            let plan = compare(&source, &target, mode, history, true, &options);
+            assert_eq!(plan.header.conflict_count, 4, "{:?}", actions(&plan));
+            assert_eq!(plan.header.source_unread_entries, 0);
+            assert_eq!(plan.header.target_unread_entries, 0);
+            let writes: Vec<_> = plan
+                .ops
+                .iter()
+                .filter(|op| op.action.is_executable())
+                .map(|op| (&op.action, op.path.as_str()))
+                .collect();
+            assert_eq!(
+                writes,
+                [(&Action::Copy, "a/media-old/ok")],
+                "{:?}",
+                actions(&plan)
+            );
+        }
+    }
 }
 
 /// A VFS observation records its protocol in `header.os`, while `vfs.name_rules` records the
@@ -339,7 +458,7 @@ fn posix_targets_keep_names_windows_would_reject() {
 }
 
 #[test]
-fn normalization_twins_reported_not_merged() {
+fn same_side_unicode_twins_are_conflicts_even_with_a_matching_peer() {
     let s = snap(
         "linux",
         vec![
@@ -349,8 +468,8 @@ fn normalization_twins_reported_not_merged() {
     );
     let t = snap("windows", vec![file("caf\u{00e9}.txt", "h1")]);
     let plan = compare(&s, &t, "mirror", None, false, &CompareOptions::default());
-    assert!(plan
-        .ops
-        .iter()
-        .any(|o| o.action == Action::Note && o.reason.contains("duplicate-after-normalization")));
+    assert_eq!(plan.header.conflict_count, 2, "{:?}", actions(&plan));
+    assert!(plan.ops.iter().all(|op| op.action == Action::Conflict));
+    let facts = evidence::evidence(&s, &t, &plan, &CompareOptions::default());
+    assert_eq!(facts.identical_count, 0);
 }

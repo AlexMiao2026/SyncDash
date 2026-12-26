@@ -5,11 +5,84 @@ use std::collections::HashMap;
 use crate::foundation::names::windows_name_fault;
 use crate::foundation::text::{append_norm_key, fold};
 use crate::fs::vfs::NameRules;
-use crate::model::plan::{Action, Op, Side};
-use crate::model::table::TableArtifact;
+use crate::model::plan::{Action, Op, PriorEntry, Side};
+use crate::model::table::{ObservedEntryKind, TableArtifact};
 
 use super::super::super::name_safety::{hazard_sides, NameRoles};
 use super::super::matching::name_rules::name_rules_of;
+use super::super::matching::ComparisonIndex;
+
+/// A new child inherits the closest existing parent's spelling. A source-only
+/// subdirectory may be several levels below that parent.
+fn translated_parent(path: &str, parents: &HashMap<&str, &str>) -> Option<String> {
+    if parents.is_empty() {
+        return None;
+    }
+    let mut prefix = path;
+    while let Some((parent, _)) = prefix.rsplit_once('/') {
+        if let Some(dest) = parents.get(parent) {
+            return Some(format!("{dest}{}", &path[parent.len()..]));
+        }
+        prefix = parent;
+    }
+    None
+}
+
+/// Bind each spelling and predecessor together after automatic conflict and
+/// retention decisions. Comparison keys never become filesystem paths.
+pub(super) fn bind_entries(index: &ComparisonIndex<'_>, ci: bool, ops: &mut [Op]) {
+    let left = index.source.entries(ObservedEntryKind::Directory);
+    let right = index.target.entries(ObservedEntryKind::Directory);
+    let mut to_source = HashMap::new();
+    let mut to_target = HashMap::new();
+    for (source, target) in left.paired(&right) {
+        let Some(target) = target else { continue };
+        let (a, b) = (source.path().as_str(), target.path().as_str());
+        if a != b {
+            to_target.insert(a, b);
+            to_source.insert(b, a);
+        }
+    }
+    let mut key = String::new();
+    for op in ops {
+        let (exec, other, destinations, origins) = match op.side {
+            Side::Target => (&index.target, &index.source, &to_target, &to_source),
+            Side::Source => (&index.source, &index.target, &to_source, &to_target),
+        };
+        match op.action {
+            Action::Copy | Action::Move => {
+                if let Some(path) = translated_parent(&op.path, destinations) {
+                    let origin = std::mem::replace(&mut op.path, path);
+                    if op.action == Action::Copy {
+                        op.from = Some(origin);
+                    }
+                }
+            }
+            Action::Delete | Action::Update | Action::Chmod => {
+                if op.action == Action::Delete {
+                    op.from = translated_parent(&op.path, origins);
+                }
+                key.clear();
+                append_norm_key(&mut key, &op.path, ci);
+                let Some(dest) = exec.get(&key) else { continue };
+                if op.action == Action::Update {
+                    if let Some(src) = other.get(&key).filter(|src| src.kind() == dest.kind()) {
+                        op.bind_update_paths(dest.path().as_str(), src.path().as_str());
+                    }
+                }
+                if let Some(file) = dest.as_file().filter(|_| op.link.is_none()) {
+                    if op.action == Action::Delete {
+                        op.hash = file.identity.plan_hash();
+                        op.size = Some(file.size);
+                    } else {
+                        op.prior = Some(Box::new(PriorEntry::file(file)));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
 
 /// Copy and Move are the actions that bring a *new* name into existence on the side they run on.
 /// Update writes a name the destination snapshot already holds, so it is covered by the existing-

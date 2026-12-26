@@ -14,7 +14,26 @@
 
 use crate::foundation::names::WindowsNameFault;
 use crate::fs::vfs::NameRules;
-use crate::model::plan::Action;
+use crate::model::plan::{Action, Op};
+
+/// A spelling retained for the other root is a path input in a saved plan.
+/// It cannot turn a copy or its reversal into an arbitrary rename.
+pub(crate) fn validate_other_path(op: &Op) -> Result<(), String> {
+    if !matches!(op.action, Action::Copy | Action::Update | Action::Delete) {
+        return Ok(());
+    }
+    let Some(other) = op.from.as_deref() else {
+        return Ok(());
+    };
+    let relative = crate::foundation::path::RootRelativePath::try_from(other)
+        .map_err(|_| format!("unsafe counterpart path: {other}"))?;
+    if crate::foundation::names::is_internal_artifact_path(&relative)
+        || crate::foundation::text::fold(other) != crate::foundation::text::fold(&op.path)
+    {
+        return Err(format!("invalid counterpart path for {}: {other}", op.path));
+    }
+    Ok(())
+}
 
 /// What an operation does with names, which decides whether a fault can reach it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

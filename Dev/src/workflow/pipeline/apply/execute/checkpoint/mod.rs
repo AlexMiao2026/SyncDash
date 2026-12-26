@@ -73,7 +73,7 @@ impl Inputs<'_> {
                 .hash
                 .as_deref()
                 .is_some_and(crate::model::digest::is_blake3_hex);
-        let mut reader = other.open_transfer_read(&op.path, verify_full)?;
+        let mut reader = other.open_transfer_read(op.other_path(), verify_full)?;
         let mut slot = None;
         if let Some(meta) = self.source {
             slot = Slot::for_copy(sh, op, meta, self.before, self.prior_digest)?;

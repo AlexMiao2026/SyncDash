@@ -151,27 +151,63 @@ fn unsupported_remote_lease_leaves_both_roots_untouched() {
     assert!(target.read_dir("").unwrap().is_empty());
 }
 
-fn live_lane(lane: &str, base_url: &str, pipeline_required: bool) {
-    let open = |url: &str| -> Arc<dyn Vfs> {
-        let root =
-            crate::fs::vfs::open(url).unwrap_or_else(|error| panic!("opening '{url}': {error}"));
-        root.connect()
-            .unwrap_or_else(|error| panic!("connecting to '{url}': {error}"));
-        root
+pub(super) fn live_base(lane: &str, url: &str) -> Arc<dyn Vfs> {
+    use crate::fs::vfs::spec::{parse, RootSpec};
+    let RootSpec::Endpoint(spec) = parse(url) else {
+        panic!("expected a network scratch folder")
     };
+    assert!(spec.scheme == lane || (lane == "sftp" && spec.scheme == "ssh"));
+    assert!(!spec.root.is_empty(), "choose a dedicated scratch folder");
+    let base = crate::run::roots::resolve_root(url).expect("open live scratch folder");
+    assert_eq!(
+        base.stat("").unwrap().unwrap().kind,
+        crate::fs::vfs::VfsEntryKind::Directory
+    );
+    base
+}
 
-    let base = open(base_url);
+fn child_url(url: &str, name: &str) -> String {
+    let url = url.trim();
+    let (path, options) = url.split_at(url.find('|').unwrap_or(url.len()));
+    format!("{}/{name}{options}", path.trim_end_matches('/'))
+}
+
+#[test]
+fn live_subfolders_keep_ssh_options_outside_the_path() {
+    assert_eq!(
+        child_url(
+            "ssh://vm/srv/folder A/|timeout=27|key=~/.ssh/cloud|blocks",
+            "unique"
+        ),
+        "ssh://vm/srv/folder A/unique|timeout=27|key=~/.ssh/cloud|blocks"
+    );
+    assert_eq!(
+        child_url("ssh://vm/srv/data", "unique"),
+        "ssh://vm/srv/data/unique"
+    );
+}
+
+pub(super) fn fresh_child(base: &Arc<dyn Vfs>, url: &str) -> (String, Arc<dyn Vfs>) {
+    let name = format!("e2e-{}", crate::fs::vfs::random_name_token().unwrap());
+    assert!(base.stat(&name).unwrap().is_none());
+    base.mkdir_all(&name).expect("create a private test folder");
+    let child = crate::run::roots::resolve_root(&child_url(url, &name)).expect("open test folder");
+    assert_eq!(child.resolved_host(), base.resolved_host());
+    assert!(child.read_dir("").unwrap().is_empty());
+    (name, child)
+}
+
+fn live_lane(lane: &str, base_url: &str, pipeline_required: bool) {
+    let base = live_base(lane, base_url);
+    if base.resolved_host().is_some() && base.caps().free_space.yes() {
+        let (available, total) = base.free_space().unwrap().expect("SSH statvfs v2");
+        assert!(total > 0 && available <= total);
+    }
     let mut roots = Vec::new();
-    let mut serial = 0usize;
     let mut fresh_root = || {
-        serial += 1;
-        let name = format!("e2e-{}-{serial}", std::process::id());
-        conformance::remove_tree(&base, &name)
-            .unwrap_or_else(|error| panic!("clearing '{name}': {error}"));
-        base.mkdir_all(&name)
-            .unwrap_or_else(|error| panic!("creating '{name}': {error}"));
-        roots.push(name.clone());
-        open(&format!("{base_url}/{name}"))
+        let (name, root) = fresh_child(&base, base_url);
+        roots.push(name);
+        root
     };
 
     let source = fresh_root();
@@ -196,7 +232,7 @@ fn live_lane(lane: &str, base_url: &str, pipeline_required: bool) {
 #[ignore = "needs a live SFTP server in SYNCDASH_E2E_SFTP_URL"]
 fn sftp_live_lane() {
     let url = std::env::var("SYNCDASH_E2E_SFTP_URL")
-        .expect("set SYNCDASH_E2E_SFTP_URL to an sftp://user@host/scratch phrase");
+        .expect("set SYNCDASH_E2E_SFTP_URL to ssh://alias/scratch or sftp://user@host/scratch");
     live_lane("sftp", &url, true);
 }
 

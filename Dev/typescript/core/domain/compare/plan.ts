@@ -65,12 +65,14 @@ function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOper
   if (reverseCache.has(operation)) return reverseCache.get(operation) ?? null;
   const side = operation.side === 'source' ? 'target' : 'source';
   const reason = `reversed(${operation.reason})`;
+  const path = operation.from ?? operation.path;
+  const from = operation.from == null ? null : operation.path;
   let reversedOperation: PlanOperation | null;
   switch (operation.action) {
     case 'copy':
       // The delete still acts on the measured entry, including its digest or link target.
       reversedOperation = {
-        ...operation, side, action: 'delete', from: null, reason,
+        ...operation, side, action: 'delete', path, from, reason,
       };
       break;
     case 'update': {
@@ -81,7 +83,7 @@ function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOper
           break;
         }
         reversedOperation = {
-          ...operation, side, from: null, size: null, mtime_ms: null, hash: null, reason,
+          ...operation, side, path, from, size: null, mtime_ms: null, hash: null, reason,
           ...(prior && { link: prior.link, prior: { kind: 'symlink', link: operation.link } }),
         };
         break;
@@ -93,7 +95,7 @@ function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOper
         break;
       }
       reversedOperation = {
-        ...operation, side, from: null, size: origin.size, mtime_ms: null, hash: null, reason,
+        ...operation, side, path, from, size: origin.size, mtime_ms: null, hash: null, reason,
       };
       if (prior?.kind === 'file' && operation.size != null && operation.mtime_ms != null) {
         reversedOperation.prior = {
@@ -108,7 +110,7 @@ function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOper
     }
     case 'delete':
       reversedOperation = {
-        ...operation, side, action: 'copy', from: null, mtime_ms: null, reason,
+        ...operation, side, action: 'copy', path, from, mtime_ms: null, reason,
       };
       break;
     default:
@@ -178,20 +180,19 @@ export function resultTypeOf(operation: PlanOperation): ResultType {
 }
 
 /// Returns paths that exist at compare time, before executing the operation.
-/// Copies and deletes have one present side; moves use `from` on the executing side.
+/// Copies and updates retain the other root's spelling. Moves use `from` on the executing side.
 /// Mirrors `pipeline::compare::evidence::side_paths`, which the CSV export and File-Manager reveal
 /// read. Shortening a rendered path is this layer's own and deliberately has no Rust counterpart.
 export function sidePaths(operation: PlanOperation): [string | null, string | null] {
   const executesOnTarget = operation.side === 'target';
+  const origin = operation.from ?? operation.path;
   switch (operation.action) {
     case 'copy':
-      return executesOnTarget ? [operation.path, null] : [null, operation.path];
-    case 'move': {
-      const currentPath = operation.from ?? operation.path;
-      return executesOnTarget
-        ? [operation.path, currentPath]
-        : [currentPath, operation.path];
-    }
+      return executesOnTarget ? [origin, null] : [null, origin];
+    case 'update':
+      return executesOnTarget ? [origin, operation.path] : [operation.path, origin];
+    case 'move':
+      return executesOnTarget ? [operation.path, origin] : [origin, operation.path];
     case 'delete':
     case 'delete_dir':
       return executesOnTarget ? [null, operation.path] : [operation.path, null];

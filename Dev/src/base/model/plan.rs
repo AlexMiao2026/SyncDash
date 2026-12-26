@@ -134,6 +134,9 @@ pub struct Op {
     pub side: Side,
     pub action: Action,
     pub path: String,
+    // Move names the old entry on the executing root. Copy, Update and Delete
+    // retain the other root's spelling here only when it differs, including
+    // the parent spelling needed to reverse a deletion.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -152,6 +155,26 @@ pub struct Op {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub mode: Option<u32>,
     pub reason: String,
+}
+
+impl Op {
+    /// The name on the other root. A Move's `from` stays on the executing root.
+    pub(crate) fn other_path(&self) -> &str {
+        match self.action {
+            Action::Copy | Action::Update | Action::Delete => {
+                self.from.as_deref().unwrap_or(&self.path)
+            }
+            _ => &self.path,
+        }
+    }
+
+    pub(crate) fn bind_update_paths(&mut self, destination: &str, origin: &str) {
+        debug_assert_eq!(self.action, Action::Update);
+        if self.path != destination {
+            destination.clone_into(&mut self.path);
+        }
+        self.from = (destination != origin).then(|| origin.to_owned());
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, ts_rs::TS)]

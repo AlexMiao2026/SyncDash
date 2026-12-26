@@ -17,7 +17,8 @@ use super::entries::{observed_file, observed_path, push_unpaired_file};
 use super::matching::moves::{detect_moves, move_reason};
 use super::matching::Generation::{Known, New};
 use super::matching::{
-    evidence_missing, files_equal, generation_of, map_of, matches_archive, UnreadScope,
+    evidence_missing, files_equal, generation_of, matches_archive, ComparisonIndex, PathScope,
+    SnapshotIndex,
 };
 use super::policy::CompareOptions;
 
@@ -36,7 +37,7 @@ fn unread_paths(snapshot: &TableArtifact) -> Vec<String> {
 /// side's own unread paths": a subtree only the *other* side could not read is suppressed here
 /// too, and that is exactly the count worth showing — those are the entries that would otherwise
 /// have been planned away.
-fn suppressed_entries(snapshot: &TableArtifact, unread: &UnreadScope) -> u64 {
+fn suppressed_entries(snapshot: &TableArtifact, unread: &PathScope) -> u64 {
     if unread.is_empty() {
         return 0;
     }
@@ -57,40 +58,27 @@ pub fn compare(
 ) -> Plan {
     let ci = copts.case_insensitive;
     let win = copts.mtime_window_ms;
-    let unread = UnreadScope::of(source, target, ci);
-    let (s_files, s_dups) = map_of(source, ObservedEntryKind::File, &unread);
-    let (t_files, t_dups) = map_of(target, ObservedEntryKind::File, &unread);
-    let mut ops: Vec<Op> = Vec::new();
-
-    for d in s_dups {
-        ops.push(Op {
-            prior: None,
-            side: Side::Source,
-            action: Action::Note,
-            path: d,
-            from: None,
-            size: None,
-            mtime_ms: None,
-            hash: None,
-            link: None,
-            mode: None,
-            reason: "duplicate-after-normalization (kept first; NFC/case twin)".into(),
-        });
-    }
-    for d in t_dups {
-        ops.push(Op {
-            prior: None,
-            side: Side::Target,
-            action: Action::Note,
-            path: d,
-            from: None,
-            size: None,
-            mtime_ms: None,
-            hash: None,
-            link: None,
-            mode: None,
-            reason: "duplicate-after-normalization (kept first; NFC/case twin)".into(),
-        });
+    let unread = PathScope::unread(source, target, ci);
+    let index = ComparisonIndex::new(source, target, &unread);
+    let s_files = index.source.entries(ObservedEntryKind::File);
+    let t_files = index.target.entries(ObservedEntryKind::File);
+    let mut ops = Vec::new();
+    for (side, entries) in [(Side::Source, &index.source), (Side::Target, &index.target)] {
+        for entry in &entries.twins {
+            ops.push(Op {
+                prior: None,
+                side: side.clone(),
+                action: Action::Conflict,
+                path: observed_path(entry),
+                from: None,
+                size: None,
+                mtime_ms: None,
+                hash: None,
+                link: None,
+                mode: None,
+                reason: "duplicate-after-normalization: multiple names on this side match the same path. Rename them and compare again.".into(),
+            });
+        }
     }
 
     match mode {
@@ -189,13 +177,16 @@ pub fn compare(
                         "gone-from-source",
                     );
                 }
-                let (s_dirs, _) = map_of(source, ObservedEntryKind::Directory, &unread);
-                let (t_dirs, _) = map_of(target, ObservedEntryKind::Directory, &unread);
+                let s_dirs = index.source.entries(ObservedEntryKind::Directory);
+                let t_dirs = index.target.entries(ObservedEntryKind::Directory);
                 for (te, source_entry) in t_dirs.paired(&s_dirs) {
                     // An ancestor of an unread subtree stays: removing it would remove the subtree
                     // too, which is the loss the suppression exists to prevent arriving one level
                     // up. The directory outliving its contents is the safe half of that trade.
-                    if source_entry.is_none() && !unread.encloses_unread(te.path().as_str()) {
+                    if source_entry.is_none()
+                        && !unread.encloses(te.path().as_str())
+                        && !index.ambiguous.encloses(te.path().as_str())
+                    {
                         ops.push(Op {
                             prior: None,
                             side: Side::Target,
@@ -218,7 +209,8 @@ pub fn compare(
             }
         }
         "sync" => {
-            let arch_files = archive.map(|a| map_of(a, ObservedEntryKind::File, &unread).0);
+            let history = archive.map(|a| SnapshotIndex::archive(a, &unread));
+            let arch_files = history.as_ref().map(|a| a.entries(ObservedEntryKind::File));
             let archive_entry = |entry: &ObservedEntry| {
                 let key = crate::foundation::text::norm_key(entry.path().as_str(), ci);
                 arch_files.as_ref()?.get(&key)
@@ -554,38 +546,15 @@ pub fn compare(
         other => panic!("unknown mode: {other}"),
     }
 
-    symlinks::plan(source, target, mode, &unread, &mut ops);
+    symlinks::plan(&index, mode, &mut ops);
 
     permissions::apply(source, target, mode, copts, &s_files, &t_files, &mut ops);
 
     names::reject_case_collisions(source, target, ci, &mut ops);
 
     conflict_policy::resolve(source, target, copts, &s_files, &t_files, &mut ops);
-
-    // Bind the losing entry to the immutable plan, including operations
-    // introduced by conflict resolution and retention.
-    for op in &mut ops {
-        if op.link.is_some()
-            || !matches!(op.action, Action::Update | Action::Chmod | Action::Delete)
-        {
-            continue;
-        }
-        let files = match op.side {
-            Side::Source => &s_files,
-            Side::Target => &t_files,
-        };
-        let key = crate::foundation::text::norm_key(&op.path, ci);
-        if let Some(entry) = files.get(&key) {
-            let file = observed_file(entry);
-            if op.action == Action::Delete {
-                op.hash = file.identity.plan_hash();
-                op.size = Some(file.size);
-            } else {
-                op.prior = Some(Box::new(crate::model::plan::PriorEntry::file(file)));
-            }
-        }
-    }
-    drop((s_files, t_files));
+    names::bind_entries(&index, ci, &mut ops);
+    drop(index);
     names::validate_backend_legality(source, target, &mut ops);
 
     order_operations(&mut ops);

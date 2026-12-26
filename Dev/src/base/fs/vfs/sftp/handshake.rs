@@ -19,6 +19,7 @@ pub(super) struct Extensions {
     pub hardlink: Support,
     pub fsync: Support,
     pub copy_data: Support,
+    pub statvfs: Support,
 }
 
 struct VersionReader<R> {
@@ -62,7 +63,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for VersionReader<R> {
 }
 
 fn decode_version(reply: &[u8]) -> io::Result<Extensions> {
-    use russh_sftp::extensions::{FSYNC, HARDLINK};
+    use russh_sftp::extensions::{FSYNC, HARDLINK, STATVFS};
     let mut body = bytes::Bytes::copy_from_slice(reply);
     let Ok(Packet::Version(version)) = Packet::try_from(&mut body) else {
         return Err(io::Error::new(
@@ -76,14 +77,15 @@ fn decode_version(reply: &[u8]) -> io::Result<Extensions> {
             "SFTP version 3 required",
         ));
     }
-    let advertised = |key: &str| match version.extensions.get(key).map(String::as_str) {
-        Some("1") => Support::Yes,
+    let advertised = |key: &str, expected: &str| match version.extensions.get(key) {
+        Some(value) if value == expected => Support::Yes,
         _ => Support::No,
     };
     Ok(Extensions {
-        hardlink: advertised(HARDLINK),
-        fsync: advertised(FSYNC),
-        copy_data: advertised("copy-data"),
+        hardlink: advertised(HARDLINK, "1"),
+        fsync: advertised(FSYNC, "1"),
+        copy_data: advertised("copy-data", "1"),
+        statvfs: advertised(STATVFS, "2"),
     })
 }
 
@@ -143,6 +145,7 @@ mod tests {
     fn server_must_advertise_the_exact_version_of_each_extension() {
         let mut packet = vec![2, 0, 0, 0, 3];
         assert_eq!(decode_version(&packet).unwrap().hardlink, Support::No);
+        assert_eq!(decode_version(&packet).unwrap().statvfs, Support::No);
         for field in [
             "hardlink@openssh.com",
             "1",
@@ -150,6 +153,8 @@ mod tests {
             "9",
             "copy-data",
             "1",
+            "statvfs@openssh.com",
+            "2",
         ] {
             packet.extend((field.len() as u32).to_be_bytes());
             packet.extend(field.as_bytes());
@@ -158,6 +163,9 @@ mod tests {
         assert_eq!(features.hardlink, Support::Yes);
         assert_eq!(features.fsync, Support::No);
         assert_eq!(features.copy_data, Support::Yes);
+        assert_eq!(features.statvfs, Support::Yes);
+        *packet.last_mut().unwrap() = b'1';
+        assert_eq!(decode_version(&packet).unwrap().statvfs, Support::No);
         packet[4] = 4;
         assert!(decode_version(&packet).is_err());
         assert!(decode_version(&[]).is_err());

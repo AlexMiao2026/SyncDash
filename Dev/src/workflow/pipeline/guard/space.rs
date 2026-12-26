@@ -1,12 +1,11 @@
-//! The free-space gate. The probe itself is `foundation::disk`; the policy is here — how much
-//! headroom a plan needs, and what to say when it is not there.
+//! The writing root supplies available bytes. Apply reserves headroom and the job's margin.
 
 use super::Verdict;
 use crate::foundation::fmt::human_bytes;
 
 /// The writing side needs `need` bytes, and must still have `min_free_pct` of the volume free
-/// afterwards. A backend that cannot report free space degrades to a warning, never a block —
-/// refusing a plan because a protocol root will not answer would strand every sftp job.
+/// afterwards. Missing support degrades to a warning. An SSH probe that contradicts
+/// the original session cannot authorize writes.
 pub(super) fn check_space(
     label: &str,
     v: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
@@ -17,12 +16,32 @@ pub(super) fn check_space(
     if need == 0 {
         return;
     }
-    let Some((avail, total)) = v.free_space().ok().flatten() else {
-        out.warnings.push(format!(
-            "{label}: cannot determine free space on {}",
-            v.display()
-        ));
-        return;
+    use crate::fs::vfs::error::VfsErrorKind;
+    let (avail, total) = match v.free_space() {
+        Ok(Some(space)) => space,
+        Err(error)
+            if v.resolved_host().is_some()
+                && matches!(
+                    error.kind,
+                    VfsErrorKind::Auth
+                        | VfsErrorKind::Protocol
+                        | VfsErrorKind::Unsupported
+                        | VfsErrorKind::NotFound
+                ) =>
+        {
+            out.blockers.push(format!(
+                "{label}: SSH free space check failed on {}. Verify the host, profile and folder, then run Compare again",
+                v.display()
+            ));
+            return;
+        }
+        _ => {
+            out.warnings.push(format!(
+                "{label}: cannot determine free space on {}",
+                v.display()
+            ));
+            return;
+        }
     };
     let need_padded = need.saturating_add(need / 10);
     let reserve = if min_free_pct > 0.0 {

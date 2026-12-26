@@ -1,13 +1,13 @@
 //! Advance a path's history only when the two post-Apply observations agree. Unselected
 //! differences, late edits and edit-versus-delete conflicts keep their last common generation.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::foundation::text::norm_key;
 use crate::job::Job;
 use crate::model::plan::{Action, Plan};
 use crate::model::table::{roll_generations, ObservedEntry, TableArtifact, TableKind};
-use crate::pipeline::compare::{files_equal, matches_archive, UnreadScope};
+use crate::pipeline::compare::{files_equal, matches_archive, PathScope};
 
 fn agreed(source: &ObservedEntry, target: &ObservedEntry, window: i64, escalate: bool) -> bool {
     match (source, target) {
@@ -32,7 +32,6 @@ fn agreed(source: &ObservedEntry, target: &ObservedEntry, window: i64, escalate:
 struct Pair<'a> {
     source: Option<&'a ObservedEntry>,
     target: Option<&'a ObservedEntry>,
-    ambiguous: bool,
 }
 
 pub(super) fn reconcile(
@@ -52,13 +51,14 @@ pub(super) fn reconcile(
             w.max(i64::from(vfs.mtime_precision_ms))
         });
     let escalate = job.rigor_resolved().escalate;
-    let conflicts: HashSet<_> = plan
-        .ops
-        .iter()
-        .filter(|op| op.action == Action::Conflict)
-        .map(|op| norm_key(&op.path, ci))
-        .collect();
-    let unread = UnreadScope::from_paths(
+    let conflicts = PathScope::from_paths(
+        plan.ops
+            .iter()
+            .filter(|op| op.action == Action::Conflict)
+            .map(|op| op.path.as_str()),
+        ci,
+    );
+    let unread = PathScope::from_paths(
         source
             .header
             .unread_paths
@@ -77,6 +77,7 @@ pub(super) fn reconcile(
 
     // Detect collisions across kinds too. No spelling gets to stand in for its twin.
     let mut pairs = HashMap::<String, Pair>::with_capacity(source.entries.len());
+    let mut collisions = Vec::new();
     for (left, entries) in [(true, &source.entries), (false, &target.entries)] {
         for entry in entries {
             let pair = pairs
@@ -87,18 +88,23 @@ pub(super) fn reconcile(
             } else {
                 &mut pair.target
             };
-            pair.ambiguous |= slot.replace(entry).is_some();
+            if slot.replace(entry).is_some() {
+                collisions.push(entry.path().as_str());
+            }
         }
     }
+    // A folder can gain a twin after Compare. Its children may still have
+    // unique keys, but their common parent is no longer unambiguous.
+    let ambiguous = PathScope::from_paths(collisions.into_iter(), ci);
     let mut rows = Vec::with_capacity(source.entries.len());
     pairs.retain(|key, pair| {
-        if pair.ambiguous {
+        if ambiguous.covers_key(key) {
             return false;
         }
         if let (Some(left), Some(right)) = (pair.source, pair.target) {
             // Two conflicting versions must be judged afresh. A lone survivor instead needs
             // its old baseline, or the next Compare mistakes it for a new file to copy back.
-            if conflicts.contains(key) {
+            if conflicts.covers_key(key) {
                 return false;
             }
             if !unread.covers_key(key) && agreed(left, right, window, escalate) {

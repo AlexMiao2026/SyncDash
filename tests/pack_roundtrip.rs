@@ -102,6 +102,24 @@ fn packs_and_applies_a_copy() {
     assert_eq!(std::fs::read(tgt.join("two.bin")).unwrap(), vec![7u8; 5000]);
 }
 
+#[test]
+fn package_payload_uses_the_exact_spelling_on_each_root() {
+    let src = tmp("src-names");
+    let tgt = tmp("tgt-names");
+    let out = tmp("pkg-names").join("p.tar");
+    write(&src, "Audio/file", b"original");
+    let mut op = copy_op("audio/file");
+    op.from = Some("Audio/file".into());
+    let plan = plan_of(&tgt.to_string_lossy(), vec![op]);
+    pack::pack(&plan, &src, &out, None).unwrap();
+    let (done, _, errors) = pack::apply_pack(&out, Some(&tgt), true, false, false).unwrap();
+    assert_eq!((done, errors), (1, 0));
+    assert_eq!(std::fs::read(tgt.join("audio/file")).unwrap(), b"original");
+    assert!(std::fs::read_dir(tgt)
+        .unwrap()
+        .any(|e| e.unwrap().file_name() == "audio"));
+}
+
 #[cfg(unix)]
 #[test]
 fn package_metadata_is_applied_by_the_leased_write_transaction() {

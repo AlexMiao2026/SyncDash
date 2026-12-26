@@ -520,11 +520,11 @@ fn identical_rows_report_drift_against_the_window_the_comparison_used() {
 }
 
 #[test]
-fn retained_pages_keep_normalized_order_first_spelling_and_unread_scope() {
+fn retained_pages_keep_key_order_and_exclude_twins_and_unread_paths() {
     use super::super::evidence::evidence_with_identical_rows;
 
     // Compare can also receive in-memory inputs whose byte order differs from both scan
-    // order and key order. The first spelling wins even if its twin sorts earlier by bytes.
+    // order and key order. Neither spelling of an ambiguous key belongs on an identical page.
     let source = snap_unread(
         "macos",
         vec![
@@ -554,17 +554,22 @@ fn retained_pages_keep_normalized_order_first_spelling_and_unread_scope() {
     let plan = compare(&source, &target, "mirror", None, false, &options);
     assert_eq!(
         actions(&plan),
-        [("note", "B.wav"), ("note", "cafe\u{0301}.wav")]
+        [
+            ("conflict", "B.wav"),
+            ("conflict", "Café.wav"),
+            ("conflict", "b.wav"),
+            ("conflict", "cafe\u{0301}.wav")
+        ]
     );
     let (facts, index) = evidence_with_identical_rows(&source, &target, &plan.ops, &options);
     let (total, rows) = index.page("", 0, usize::MAX);
-    assert_eq!(total, 5);
-    assert_eq!((facts.identical_count, facts.identical_bytes), (5, 14));
+    assert_eq!(total, 3);
+    assert_eq!((facts.identical_count, facts.identical_bytes), (3, 3));
     assert_eq!(facts.metas[1].src.unwrap().mtime_ms, i64::MAX);
-    assert!(rows[2].mtime_outside_window);
+    assert_eq!(facts.metas[3].src.unwrap().mtime_ms, 0);
     assert_eq!(
         rows.iter().map(|row| row.path.as_str()).collect::<Vec<_>>(),
-        ["a.wav", "b.wav", "Café.wav", "ß.wav", "z.wav"]
+        ["a.wav", "ß.wav", "z.wav"]
     );
     for (query, offset, limit) in [
         ("", 1, 2),
@@ -581,7 +586,7 @@ fn retained_pages_keep_normalized_order_first_spelling_and_unread_scope() {
             identical_page(&source, &target, &options, query, offset, limit)
         );
     }
-    assert_eq!(index.page("  CAFÉ ", 0, 1).1, rows[2..3]);
+    assert_eq!(index.page("  CAFÉ ", 0, 1).0, 0);
 }
 
 #[test]

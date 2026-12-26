@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::plan::{Action, Op, Plan, PriorEntry, Side};
 use crate::model::table::{ObservedEntry, ObservedEntryKind, ObservedFile, TableArtifact};
 
-use super::matching::{files_equal, map_of, mtime_outside_window, EntryIndex, UnreadScope};
+use super::matching::{files_equal, mtime_outside_window, ComparisonIndex, EntryIndex, PathScope};
 use super::CompareOptions;
 use crate::foundation::text::append_norm_key;
 
@@ -124,16 +124,23 @@ fn collect_evidence(
     mut on_identical: impl FnMut(&ObservedFile, &ObservedFile),
 ) -> Evidence {
     let ci = copts.case_insensitive;
-    let unread = UnreadScope::of(source, target, ci);
-    let (s_files, _) = map_of(source, ObservedEntryKind::File, &unread);
-    let (t_files, _) = map_of(target, ObservedEntryKind::File, &unread);
-    let (s_dirs, _) = map_of(source, ObservedEntryKind::Directory, &unread);
-    let (t_dirs, _) = map_of(target, ObservedEntryKind::Directory, &unread);
+    let index = ComparisonIndex::new(source, target, &PathScope::unread(source, target, ci));
+    let s_files = index.source.entries(ObservedEntryKind::File);
+    let t_files = index.target.entries(ObservedEntryKind::File);
 
     let meta = |entry: &ObservedEntry| SideMeta {
         size: entry.size(),
         mtime_ms: entry.mtime_ms(),
     };
+    // Conflict rows can show the exact observed spelling, never another member of the group.
+    let exact = |entries: &[&ObservedEntry]| {
+        entries
+            .iter()
+            .map(|entry| (entry.path().as_str().to_owned(), meta(entry)))
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+    let source_twins = exact(&index.source.twins);
+    let target_twins = exact(&index.target.twins);
     let mut path = String::new();
     let mut from = String::new();
     let metas = operations
@@ -153,8 +160,18 @@ fn collect_evidence(
                 (&path, &path)
             };
             RowMeta {
-                src: s_files.get(s_key).or_else(|| s_dirs.get(s_key)).map(meta),
-                dst: t_files.get(t_key).or_else(|| t_dirs.get(t_key)).map(meta),
+                src: index
+                    .source
+                    .get(s_key)
+                    .filter(|entry| entry.kind() != ObservedEntryKind::Symlink)
+                    .map(meta)
+                    .or_else(|| source_twins.get(&op.path).copied()),
+                dst: index
+                    .target
+                    .get(t_key)
+                    .filter(|entry| entry.kind() != ObservedEntryKind::Symlink)
+                    .map(meta)
+                    .or_else(|| target_twins.get(&op.path).copied()),
             }
         })
         .collect();
@@ -289,9 +306,9 @@ pub fn identical_page(
 ) -> (u64, Vec<IdenticalRow>) {
     let ci = compare_options.case_insensitive;
     let window_ms = compare_options.mtime_window_ms;
-    let unread = UnreadScope::of(source, target, ci);
-    let (source_files, _) = map_of(source, ObservedEntryKind::File, &unread);
-    let (target_files, _) = map_of(target, ObservedEntryKind::File, &unread);
+    let index = ComparisonIndex::new(source, target, &PathScope::unread(source, target, ci));
+    let source_files = index.source.entries(ObservedEntryKind::File);
+    let target_files = index.target.entries(ObservedEntryKind::File);
     select_identical_page(
         identical_files(&source_files, &target_files, window_ms),
         query,
@@ -354,26 +371,31 @@ pub fn reverse_op(operation: &Op, metadata: &RowMeta) -> Option<Op> {
         Side::Target => Side::Source,
     };
     let reason = format!("reversed({})", operation.reason);
+    let swap_paths = || {
+        let mut reversed = operation.clone();
+        if let Some(other) = &mut reversed.from {
+            std::mem::swap(&mut reversed.path, other);
+        }
+        reversed
+    };
     match operation.action {
         // Copy and Delete reverse around the same existing entry. Its digest or link
         // target must still guard the delete or supply the copied content.
         Action::Copy => Some(Op {
             side: opposite_side,
             action: Action::Delete,
-            from: None,
             reason,
-            ..operation.clone()
+            ..swap_paths()
         }),
         // The retained origin becomes the entry that must survive until
         // publication. Swap both content proofs, including link targets.
         Action::Update => {
             let mut reversed = Op {
                 side: opposite_side,
-                from: None,
                 mtime_ms: None,
                 hash: None,
                 reason,
-                ..operation.clone()
+                ..swap_paths()
             };
             if let Some(link) = &operation.link {
                 reversed.size = None;
@@ -421,10 +443,9 @@ pub fn reverse_op(operation: &Op, metadata: &RowMeta) -> Option<Op> {
         Action::Delete => Some(Op {
             side: opposite_side,
             action: Action::Copy,
-            from: None,
             mtime_ms: None,
             reason,
-            ..operation.clone()
+            ..swap_paths()
         }),
         _ => None,
     }
@@ -486,11 +507,15 @@ pub fn side_paths(operation: &Op) -> (Option<&str>, Option<&str>) {
     match operation.action {
         Action::Copy => {
             if executes_on_target {
-                (Some(&operation.path), None)
+                (Some(operation.other_path()), None)
             } else {
-                (None, Some(&operation.path))
+                (None, Some(operation.other_path()))
             }
         }
+        Action::Update if executes_on_target => {
+            (Some(operation.other_path()), Some(&operation.path))
+        }
+        Action::Update => (Some(&operation.path), Some(operation.other_path())),
         Action::Move => {
             let current = operation.from.as_deref().unwrap_or(&operation.path);
             if executes_on_target {

@@ -126,7 +126,14 @@ fn baselines<'a>(
                     Action::Update | Action::Chmod | Action::Delete | Action::Move
                 )
         })
-        .map(|op| (norm_key(op.from.as_deref().unwrap_or(&op.path), ci), None))
+        .map(|op| {
+            let path = if op.action == Action::Move {
+                op.from.as_deref().unwrap_or(&op.path)
+            } else {
+                &op.path
+            };
+            (norm_key(path, ci), None)
+        })
         .collect();
     if !wanted.is_empty() {
         for file in archive
@@ -181,7 +188,11 @@ pub(super) fn strengthen(
                 _ => return Err(missing()),
             },
             Action::Delete | Action::Move if op.link.is_none() => (
-                op.from.as_deref().unwrap_or(&op.path),
+                if op.action == Action::Move {
+                    op.from.as_deref().unwrap_or(&op.path)
+                } else {
+                    &op.path
+                },
                 op.size.ok_or_else(missing)?,
                 op.mtime_ms,
                 &mut op.hash,
@@ -206,7 +217,9 @@ pub(super) fn strengthen(
         }
         if baseline.is_some_and(|proof| hash.as_deref() != Some(proof.as_str())) {
             if let Some(from) = op.from.take() {
-                op.path = from;
+                if op.action == Action::Move {
+                    op.path = from;
+                }
             }
             op.action = Action::Conflict;
             op.reason = "content-changed-outside-sample".into();
@@ -215,7 +228,7 @@ pub(super) fn strengthen(
             && !strengthen_hash(
                 other,
                 origin.as_str(),
-                &op.path,
+                op.from.as_deref().unwrap_or(&op.path),
                 op.size.ok_or_else(missing)?,
                 &mut op.hash,
                 use_cache,

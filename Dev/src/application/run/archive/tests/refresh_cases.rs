@@ -270,9 +270,13 @@ fn unread_subtrees_and_name_collisions_cannot_establish_agreement() {
         root.seed_bytes("docs/a", b"keep out", 10);
         root.seed_bytes("docs-old/b", b"agreed", 10);
         root.seed_bytes("twin", b"one", 10);
+        root.seed_bytes("music/agreed", b"under a late collision", 10);
     }
     fixture.source.seed_bytes("TWIN", b"two", 10);
     let mut compared = fixture.compare();
+    // A second spelling can appear between Compare and the post-Apply scans.
+    fixture.source.seed_bytes("MUSIC/other", b"late", 10);
+    compared.source = fixture.compare().source;
     compared
         .target
         .header

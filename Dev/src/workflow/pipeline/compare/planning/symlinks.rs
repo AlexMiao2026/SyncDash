@@ -1,20 +1,14 @@
 //! Direct-symlink comparison, kept separate from regular-file evidence.
 
 use crate::model::plan::{Action, Op, Side};
-use crate::model::table::{ObservedEntry, ObservedEntryKind, TableArtifact};
+use crate::model::table::{ObservedEntry, ObservedEntryKind};
 
 use super::super::entries::observed_symlink;
-use super::super::matching::{map_of, UnreadScope};
+use super::super::matching::ComparisonIndex;
 
-pub(super) fn plan(
-    source: &TableArtifact,
-    target: &TableArtifact,
-    mode: &str,
-    unread: &UnreadScope,
-    operations: &mut Vec<Op>,
-) {
-    let (source_links, _) = map_of(source, ObservedEntryKind::Symlink, unread);
-    let (target_links, _) = map_of(target, ObservedEntryKind::Symlink, unread);
+pub(super) fn plan(index: &ComparisonIndex<'_>, mode: &str, operations: &mut Vec<Op>) {
+    let source_links = index.source.entries(ObservedEntryKind::Symlink);
+    let target_links = index.target.entries(ObservedEntryKind::Symlink);
     let link_operation = |side: Side, action: Action, entry: &ObservedEntry, reason: &str| {
         let symlink = observed_symlink(entry);
         Op {

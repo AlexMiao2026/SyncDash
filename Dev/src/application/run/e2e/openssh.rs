@@ -78,7 +78,10 @@ impl server::Handler for Server {
     ) -> Result<(), Self::Error> {
         assert_eq!(name, "sftp");
         let mut stream = self.channel.take().unwrap().into_stream();
-        let mut child = tokio::process::Command::new("/usr/libexec/sftp-server")
+        // Make a leaked client-side handle count observable in one short run.
+        // Only this fixture's SFTP subprocess inherits the descriptor limit.
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "ulimit -n 64 && exec /usr/libexec/sftp-server"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
@@ -181,7 +184,7 @@ fn openssh_loopback() {
         }
     });
     fs::write(&config, format!(
-        "Host cloud-test alternate\n HostName 127.0.0.1\n HostKeyAlias fixture-key\n Port {port}\n User fixture\n IdentityAgent none\n IdentitiesOnly yes\n IdentityFile \"{}\"\n UserKnownHostsFile \"{}\"\n GlobalKnownHostsFile none\n",
+        "Host cloud-test alternate\n HostName 127.0.0.1\n HostKeyAlias fixture-key\n Port {port}\n User fixture\n RemoteCommand /bin/false\n RequestTTY force\n IdentityAgent none\n IdentitiesOnly yes\n IdentityFile \"{}\"\n UserKnownHostsFile \"{}\"\n GlobalKnownHostsFile none\n",
         client.display(), known.display()
     )).unwrap();
     let open_alias = |alias: &str, path: &Path| {
@@ -235,6 +238,8 @@ fn openssh_loopback() {
     let parent = open_alias("alternate", &base).unwrap();
     assert!(crate::run::roots::check_resolved_pair(parent.as_ref(), cloud.as_ref()).is_err());
     drop(parent);
+    let (available, total) = cloud.free_space().unwrap().expect("OpenSSH statvfs v2");
+    assert!(total > 0 && available <= total);
     let mut private = cloud
         .open_write(
             "private",
@@ -249,6 +254,13 @@ fn openssh_loopback() {
     private.seal(true).unwrap();
     private.commit_noreplace().unwrap();
     assert_eq!(cloud.stat("private").unwrap().unwrap().mode, Some(0o640));
+    for _ in 0..40 {
+        // Both partial readers and range reads must return their negotiated slots.
+        let mut byte = [0];
+        std::io::Read::read_exact(&mut cloud.open_read("private").unwrap(), &mut byte).unwrap();
+        assert_eq!(&byte, b"p");
+        assert_eq!(cloud.read_range("private", 1, 3).unwrap(), b"riv");
+    }
     cloud.remove_file("private").unwrap();
     let sync_dir = base.join("sync");
     fs::create_dir(&sync_dir).unwrap();
@@ -279,6 +291,22 @@ fn openssh_loopback() {
         Some(next.plan.header.target_host.as_str()),
         cloud.resolved_host()
     );
+    // Changing an alias cannot authorize a space check on a different host.
+    // The original session must remain readable without reconnecting.
+    let original_config = fs::read_to_string(&config).unwrap();
+    fs::write(&config, original_config.replace("127.0.0.1", "localhost")).unwrap();
+    let error = cloud.free_space().unwrap_err();
+    assert!(error.detail.contains("endpoint"), "{error}");
+    let blocked = crate::run::local::preflight_resolved(&job, &plan, &plan.ops, &local, &cloud);
+    assert!(
+        blocked
+            .blockers
+            .iter()
+            .any(|message| message.contains("SSH free space")),
+        "{blocked:?}"
+    );
+    assert!(cloud.stat("photo.raw").unwrap().is_some());
+    fs::write(&config, &original_config).unwrap();
     let mut stale = plan;
     stale.header.target_host = "previous-ssh-destination".into();
     let refused = crate::run::local::preflight_resolved(&job, &stale, &stale.ops, &local, &cloud);
@@ -316,7 +344,6 @@ fn openssh_loopback() {
 
     // A new connection to a different endpoint must not authorize a read or a write.
     let isolated = open(&base).unwrap();
-    let original_config = fs::read_to_string(&config).unwrap();
     fs::write(&config, original_config.replace("127.0.0.1", "localhost")).unwrap();
     disconnect();
     let error = isolated.stat("sync").unwrap_err();

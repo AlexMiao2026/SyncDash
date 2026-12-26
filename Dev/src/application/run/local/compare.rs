@@ -292,20 +292,40 @@ pub(super) fn escalate_sampled_disagreements(
     } = target;
     // The same equality window used by the comparison above. Protocol roots such as FTP can be
     // coarser than the job default, and that precision must not manufacture escalation work.
-    let slack_ms = job
-        .compare_opts()
+    let options = job.compare_opts();
+    let slack_ms = options
         .mtime_window_ms
         .max(source.caps().mtime_precision_ms as i64)
         .max(target.caps().mtime_precision_ms as i64);
 
-    let target_by_path: std::collections::HashMap<&str, (usize, &ObservedFile)> = t
+    // Escalation reads the raw snapshots. A matching spelling inside a conflicting
+    // or unread folder cannot reintroduce an Update excluded by the planner.
+    let excluded = compare::PathScope::from_paths(
+        plan.ops
+            .iter()
+            .filter(|op| op.action == Action::Conflict)
+            .map(|op| op.path.as_str())
+            .chain(
+                plan.header
+                    .source_unread_paths
+                    .iter()
+                    .chain(&plan.header.target_unread_paths)
+                    .map(String::as_str),
+            ),
+        options.case_insensitive,
+    );
+    let sampled_key = |file: &ObservedFile| {
+        matches!(file.identity, FileIdentityObservation::SampledBlake3 { .. }).then(|| {
+            crate::foundation::text::norm_key(file.path.as_str(), options.case_insensitive)
+        })
+    };
+    let target_by_path: std::collections::HashMap<_, _> = t
         .entries
         .iter()
         .enumerate()
         .filter_map(|(index, entry)| {
-            entry
-                .as_file()
-                .map(|file| (file.path.as_str(), (index, file)))
+            let file = entry.as_file()?;
+            Some((sampled_key(file)?, (index, file)))
         })
         .collect();
     let suspects: Vec<(usize, usize, &ObservedFile, &ObservedFile)> = s
@@ -314,7 +334,7 @@ pub(super) fn escalate_sampled_disagreements(
         .enumerate()
         .filter_map(|(source_index, entry)| {
             let source_entry = entry.as_file()?;
-            let &(target_index, target_entry) = target_by_path.get(source_entry.path.as_str())?;
+            let &(target_index, target_entry) = target_by_path.get(&sampled_key(source_entry)?)?;
             Some((source_index, target_index, source_entry, target_entry))
         })
         .filter(|(_, _, source_entry, target_entry)| {
@@ -325,6 +345,7 @@ pub(super) fn escalate_sampled_disagreements(
                     FileIdentityObservation::SampledBlake3 { digest: right }
                 ) if left == right
                     && compare::mtime_outside_window(source_entry.mtime_ms, target_entry.mtime_ms, slack_ms)
+                    && !excluded.covers(source_entry.path.as_str())
             )
         })
         .collect();
@@ -438,6 +459,7 @@ pub(super) fn escalate_sampled_disagreements(
             };
         if let Some(op) = operation.as_mut().filter(|op| op.action == Action::Update) {
             let old = t.entries[target_index].as_file().unwrap();
+            op.bind_update_paths(old.path.as_str(), s.entries[source_index].path().as_str());
             op.prior = Some(Box::new(crate::model::plan::PriorEntry::file(old)));
         }
         if let Some(operation) = operation {

@@ -35,6 +35,7 @@ pub(super) fn validate_operation_paths(
                 op.path
             ));
         }
+        crate::pipeline::name_safety::validate_other_path(op)?;
         if matches!(op.action, Action::Move) {
             let from = op
                 .from
@@ -84,7 +85,7 @@ pub(super) fn validate_operation_paths(
         }
         if mutates_path(op) {
             let mutation_key = (op.side == Side::Source, op.path.as_str());
-            let can_recreate = op.action == Action::Update && op.from.is_none();
+            let can_recreate = op.action == Action::Update;
             if mutations.insert(mutation_key, can_recreate).is_some() {
                 return Err(format!(
                     "duplicate mutation for {} path: {}",

@@ -4,6 +4,7 @@
 //!
 //! Each root shares one primary, multiplexed channel. An opted-in SSH root can
 //! open auxiliary channels for file proofs and private copy-data operations.
+//! A server space query uses a separate OpenSSH session, never a transfer channel.
 //! The reconnect coordinator replaces a failed primary channel once for all
 //! callers. Apply alone can resume staged writes. The private two-thread
 //! Tokio runtime stays behind the synchronous VFS.
@@ -68,8 +69,9 @@ impl SftpBackend {
             connector: Connector {
                 spec,
                 traffic: Arc::default(),
-                #[cfg(all(test, target_os = "macos"))]
-                config: None,
+                // OpenSSH profiles can run proxy commands. Only the local process
+                // chooses the file, once for all connections belonging to this root.
+                config: std::env::var_os("SYNCDASH_SSH_CONFIG").map(Into::into),
             },
             rt: Arc::new(rt),
             timeout,
@@ -97,6 +99,16 @@ impl SftpBackend {
             root.clone()
         } else {
             format!("{}/{rel}", root.trim_end_matches('/'))
+        }
+    }
+
+    fn space_support(&self) -> Support {
+        if self.connector.spec.scheme == "ssh" {
+            self.conn
+                .get()
+                .map_or(Support::Unknown, |c| c.extensions.statvfs)
+        } else {
+            Support::No
         }
     }
 
@@ -274,7 +286,7 @@ impl Vfs for SftpBackend {
             unix_mode: if drive { Support::No } else { Support::Yes },
             symlink: Support::Yes,
             file_id: Support::No,
-            free_space: Support::No, // statvfs corrupts sessions on some servers (FFS finding); never asked
+            free_space: self.space_support(),
             read_back: Support::Yes,
             medium: super::Medium::NetworkShare,
             local_trash: false,
@@ -409,7 +421,7 @@ impl Vfs for SftpBackend {
     }
 
     fn read_range(&self, rel: &str, off: u64, len: u32) -> VfsResult<Vec<u8>> {
-        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+        use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
         let conn = self.conn()?;
         let p = self.abs(rel);
         self.checked_lookup(
@@ -417,9 +429,15 @@ impl Vfs for SftpBackend {
             conn.read(|sftp| {
                 self.block("read_range", async {
                     let mut f = sftp.open(&p).await?;
-                    f.seek(std::io::SeekFrom::Start(off)).await?;
                     let mut bytes = Vec::with_capacity(len as usize);
-                    f.take(u64::from(len)).read_to_end(&mut bytes).await?;
+                    let read = async {
+                        f.seek(std::io::SeekFrom::Start(off)).await?;
+                        (&mut f).take(u64::from(len)).read_to_end(&mut bytes).await
+                    }
+                    .await;
+                    let closed = f.shutdown().await;
+                    read?;
+                    closed?;
                     Ok(bytes)
                 })
             }),
@@ -624,9 +642,10 @@ impl Vfs for SftpBackend {
     }
 
     fn free_space(&self) -> VfsResult<Option<(u64, u64)>> {
-        // Deliberately never asked: statvfs permanently corrupts sessions on some
-        // servers (Mikrotik, per the FFS survey). Preflight reports the gate as inert.
-        Ok(None)
+        if !self.space_support().yes() {
+            return Ok(None);
+        }
+        self.conn()?.available_space().map(Some)
     }
 }
 
@@ -752,7 +771,52 @@ mod tests {
         assert_eq!(c.exclusive_staged_file_publish, Support::Unknown);
         assert_eq!(c.exclusive_entry_rename, Support::Unknown);
         assert_eq!(c.free_space, Support::No);
+        assert!(b.free_space().unwrap().is_none());
+        assert_eq!(
+            backend("ssh://studio/srv/data").caps().free_space,
+            Support::Unknown
+        );
         assert!(c.ranged_read.yes());
+    }
+
+    #[test]
+    fn openssh_profile_is_local_and_never_falls_back_to_a_different_config() {
+        let mut backend = backend("ssh://cloud/srv/data");
+        let connector = &mut backend.connector;
+        connector.config = None;
+        assert!(!connector
+            .system_command()
+            .unwrap()
+            .get_args()
+            .any(|arg| arg == "-F"));
+
+        let profile = std::env::current_exe().unwrap();
+        let dir = profile.parent().unwrap();
+        connector.config = Some(profile.clone());
+        let command = connector.system_command().unwrap();
+        assert!(command
+            .get_args()
+            .eq([std::ffi::OsStr::new("-F"), profile.as_os_str()]));
+        for path in [
+            dir.to_owned(),
+            dir.join("missing ssh profile"),
+            "relative-profile".into(),
+        ] {
+            connector.config = Some(path);
+            let e = connector.system_command().unwrap_err();
+            assert_eq!(e.kind, VfsErrorKind::Unsupported);
+            assert!(!e.detail.contains("missing ssh profile"));
+        }
+        for option in [
+            "config=/tmp/profile",
+            "proxycommand=echo",
+            "remotecommand=echo",
+        ] {
+            let RootSpec::Endpoint(spec) = parse(&format!("ssh://cloud/srv/data|{option}")) else {
+                panic!()
+            };
+            assert!(spec.validate().is_err());
+        }
     }
 
     #[test]

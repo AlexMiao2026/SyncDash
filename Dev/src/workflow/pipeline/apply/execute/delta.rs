@@ -14,12 +14,13 @@ pub(super) struct StagedDeltaUpdate {
 pub(super) fn stage_delta_update(
     source_root: &LocalRoot,
     target_root: &LocalRoot,
+    source_relative: &RootRelativePath,
     relative: &RootRelativePath,
     staged: &mut LocalStagedFile,
     sample: Option<&mut crate::pipeline::scan::digest::SampledDigestBuilder>,
     mut checkpoint: impl FnMut() -> std::io::Result<()>,
 ) -> std::io::Result<Option<StagedDeltaUpdate>> {
-    let source_metadata = match source_root.metadata_path(relative) {
+    let source_metadata = match source_root.metadata_path(source_relative) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -37,7 +38,7 @@ pub(super) fn stage_delta_update(
     }
 
     let existing_bytes = target_root.read(relative)?;
-    let replacement_bytes = source_root.read(relative)?;
+    let replacement_bytes = source_root.read(source_relative)?;
     checkpoint()?;
     if let Some(sample) = sample {
         sample.update(0, &replacement_bytes);
