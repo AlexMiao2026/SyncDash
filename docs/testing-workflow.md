@@ -61,6 +61,8 @@ review or host evidence. With no changes, request a module or a milestone explic
 
 ## Data flow
 
+The local `run` and `npm run test:changed` entries submit their arguments to the shared Builder queue when installed. The selector recomputes the scope after admission. Node suites use at most four concurrent files and honor smaller task allocations. Preview, classification and CI remain independent. A successful iteration with pending verification still leaves the build gate incomplete.
+
 ```text
 base + index + worktree + untracked files      change intent + target hosts
                    |                                     |

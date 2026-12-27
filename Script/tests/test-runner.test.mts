@@ -119,15 +119,17 @@ test('history follows the verification result independently of receipts and prev
   `);
   const seen = new Set<string>();
   function invoke(mode: string, ...args: string[]) {
+    const outcome = join(root, 'outcome-' + seen.size + '.json');
     const result = spawnSync(process.execPath, [
       '--experimental-strip-types', '--import', './git.mjs', resolve('tools/builder/testing/cli.mts'), mode, '--json', ...args,
     ], { cwd: root, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined,
-      RUN_HISTORY_DIR: mirror, RUN_HISTORY_PARENT_ID: 'fixture' } });
+      RUN_HISTORY_DIR: mirror, RUN_HISTORY_PARENT_ID: 'fixture', BUILDER_TEST_RECEIPT: outcome } });
     const report = JSON.parse(result.stdout);
     const files = existsSync(local) ? readdirSync(local, { recursive: true, encoding: 'utf8' })
       .filter(file => file.endsWith('.json') && !seen.has(file)) : [];
     if (!files.length) {
       assert.equal(existsSync(mirror), false);
+      assert.equal(existsSync(outcome), false);
       return { report, record: undefined };
     }
     assert.equal(files.length, 1);
@@ -138,6 +140,9 @@ test('history follows the verification result independently of receipts and prev
     const record = JSON.parse(text);
     assert.equal(record.project, 'syncdash');
     assert.equal(record.parentRunId, 'fixture');
+    assert.deepEqual(JSON.parse(readFileSync(outcome, 'utf8')), {
+      runId: record.runId, status: record.status, canContinue: ['passed', 'reused', 'skipped'].includes(record.status),
+    });
     assert.equal(record.exitCode, result.status);
     assert.equal(record.resources, undefined);
     return { report, record };

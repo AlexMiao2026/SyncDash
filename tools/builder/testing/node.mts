@@ -4,6 +4,7 @@ import { relative } from 'node:path';
 import type { TestEvent } from 'node:test/reporters';
 import type { Node } from 'typescript';
 import { directSelector } from './selection.mts';
+import { nodeConcurrency } from './suites.mts';
 
 type Run = (program: string, args: string[]) => string;
 export interface NodeGroup {
@@ -114,7 +115,7 @@ export function executeNode(groups: readonly NodeGroup[], run: Run): number {
     const batch = groups.slice(offset, offset + 32);
     const expected = new Map(batch.map(({ file, names }) => [file, new Set(names)]));
     const output = run(process.execPath, [
-      '--experimental-strip-types', '--test', '--test-concurrency=4',
+      '--experimental-strip-types', '--test', nodeConcurrency,
       `--test-reporter=${import.meta.url}`, ...expected.keys(),
     ]);
     for (const line of output.split(/\r?\n/).filter(Boolean)) {

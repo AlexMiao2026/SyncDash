@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
 import { readChanges } from './changes.mts';
 import { checkpoint, help, options } from './checkpoint.mts';
 import { digest, environment, receipt, unchanged } from './evidence.mts';
@@ -34,6 +36,21 @@ function main() {
     return;
   }
   const preview = mode === 'plan' || opts.stage === 'classify';
+  if (mode === 'changed' && !preview && !process.env.CI && process.env.BUILDER_QUEUE_WORKER !== '1'
+    && existsSync('../builder_app/tools/project_queue.py')) {
+    const [python, ...flags] = process.platform === 'win32' ? ['py', '-3'] : ['python3'];
+    const result = spawnSync(python, [...flags, '-B', 'tools/builder/test.py', 'run', ...args], { stdio: 'inherit' });
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+    return;
+  }
+  const receiptPath = preview ? undefined : process.env.BUILDER_TEST_RECEIPT;
+  delete process.env.BUILDER_TEST_RECEIPT;
+  function publish(status: string) {
+    if (receiptPath) writeFileSync(receiptPath, JSON.stringify({
+      status, runId: report.runId, canContinue: ['passed', 'reused', 'skipped'].includes(status),
+    }), { flag: 'wx' });
+  }
   const changes = readChanges(opts);
   const plan = checkpoint(matrix, changes, opts);
   const { head, base, digest: inputs } = changes;
@@ -50,7 +67,10 @@ function main() {
   for (const lane of lanes) log(lane.status + ' · ' + lane.lane + (lane.evidence ? ' · ' + lane.evidence : ''));
   for (const reason of [...blocked, ...required]) log('  ' + reason);
   if (checks.length) log('Checks · ' + checks.join(', '));
-  if (blocked.length || (!preview && required.length)) return finish('BLOCKED', 2);
+  if (blocked.length || (!preview && required.length)) {
+    publish('blocked');
+    return finish('BLOCKED', 2);
+  }
   const startHistory = () => {
     const run = new Run(process.cwd(), 'syncdash', {
       stage: opts.stage, tier: 'L' + level,
@@ -64,9 +84,13 @@ function main() {
   };
   if (!rows.length) {
     if (!preview) startHistory().finish('skipped', { steps: [], exitCode: 0 });
+    publish('skipped');
     return finish('NO CHANGES', 0, 'No tests requested');
   }
-  if (!checks.length && !lanes.length) return finish('BLOCKED', 2, 'Specify a changed path or --module');
+  if (!checks.length && !lanes.length) {
+    publish('blocked');
+    return finish('BLOCKED', 2, 'Specify a changed path or --module');
+  }
 
   if (preview) return finish('PLAN', 0, 'Case discovery and toolchain checks deferred to execution');
   const history = startHistory();
@@ -111,6 +135,7 @@ function main() {
     if (result.passed !== inventory.count) throw new Error('Incomplete verification');
     if (!unchanged(changes, readChanges(opts), opts.staged)) {
       history.finish('stale', { steps, exitCode: 2 });
+      publish('stale');
       return finish('BLOCKED', 2, 'Inputs changed during verification. Replan before handoff.');
     }
     Object.assign(report, { ...result, reused: !!prior });
@@ -127,12 +152,14 @@ function main() {
     const { passed, bindings, ignored } = result;
     history.finish(outcome, { steps, exitCode: unverified.length ? 2 : 0,
       results: prior ? { reusedCases: passed } : { passed, bindings, ignored } });
+    publish(outcome);
     if (unverified.length) return finish('UNVERIFIED', 2, unverified.join(', '));
     if (opts.stage === 'iterate') return finish('PASS', 0, 'Preliminary only, handoff floor L' + pending);
     return finish('PASS');
   } catch (error) {
     const code = preparing ? 2 : 1;
     history.finish(preparing ? 'blocked' : 'failed', { steps, exitCode: code });
+    publish(preparing ? 'blocked' : 'failed');
     finish(preparing ? 'BLOCKED' : 'FAIL', code, error instanceof Error ? error.message : String(error));
   }
 }

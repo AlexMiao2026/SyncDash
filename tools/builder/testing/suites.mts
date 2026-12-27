@@ -1,8 +1,11 @@
 // npm and the selector execute the same leaf commands under their own single history record.
 type Command = [name: string, program: string, ...args: string[]];
 const node = process.execPath;
+const jobs = Number(process.env.BUILDER_CORES ?? 4);
+if (!Number.isSafeInteger(jobs) || jobs < 1) throw new Error('Invalid Builder core budget');
+export const nodeConcurrency = `--test-concurrency=${Math.min(4, jobs)}`;
 const frontend = [node, '--experimental-strip-types', '--disable-warning=ExperimentalWarning',
-  '--test', '--test-concurrency=4'] as const;
+  '--test', nodeConcurrency] as const;
 const rust: Command = ['Rust unit tests', 'cargo', 'test', '--workspace', '--quiet', '--lib', '--bins'];
 const behavior: Command = ['Node behavior tests', ...frontend, 'Script/tests/*.test.mts'];
 const audits: Command = ['Node policy audits', ...frontend, 'Script/audits/*.audit.mts'];
