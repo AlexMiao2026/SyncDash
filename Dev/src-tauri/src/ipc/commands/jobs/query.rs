@@ -21,6 +21,8 @@ pub fn list_jobs(window: tauri::WebviewWindow) -> Result<Vec<JobDto>, String> {
                 rigor: j.rigor.clone(),
                 source: j.source.clone(),
                 is_peer_job: run::is_peer_job(&j),
+                shared_history: j.shared_history,
+                ssh_checks: run::diagnostics::supported_targets(&j),
                 versioning: j.versioning,
                 delta: j.delta,
                 parallel: j.parallel,

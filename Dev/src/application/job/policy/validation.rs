@@ -52,6 +52,23 @@ impl Job {
             }
         }
 
+        if self.shared_history {
+            if self.mode != "sync" || self.archive.is_none() || self.targets.len() != 1 {
+                return Err("Shared history requires Sync mode, one target and a separate local archive for this device".into());
+            }
+            if self.on_conflict != "report" {
+                return Err("Shared history requires Report conflicts so switching devices cannot pick a different winner".into());
+            }
+            for root in [&self.source, &self.targets[0]] {
+                if let RootSpec::Endpoint(endpoint) = parse(root) {
+                    if !matches!(endpoint.scheme.as_str(), "ssh" | "sftp") {
+                        return Err(
+                            "Shared history supports local, mounted, SSH and SFTP folders".into(),
+                        );
+                    }
+                }
+            }
+        }
         self.validate_roots()
     }
 

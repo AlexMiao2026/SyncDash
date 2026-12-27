@@ -71,15 +71,16 @@ impl ApplyLeaseGuard {
         let watcher_stop = stop_watcher.clone();
         let watcher_announced = loss_announced.clone();
         let watcher_ctx = ctx.clone();
-        let reconnect_stops = [source.reconnect_stop.clone(), target.reconnect_stop.clone()];
+        let reconnect_stops = [source.guard.stop.clone(), target.guard.stop.clone()];
         for (stop, side) in reconnect_stops.iter().zip([Side::Source, Side::Target]) {
             let sink = ctx.sink.clone();
-            stop.monitor(move |attempt, delay_ms| {
+            stop.monitor(move |attempt, delay_ms, diagnostic| {
                 sink.emit(crate::model::event::ProgressEvent::SshReconnect {
                     ts_ms: crate::foundation::time::now_ms(),
                     side: side.clone(),
                     attempt,
                     delay_ms,
+                    diagnostic: Some(diagnostic),
                 });
             });
         }
@@ -122,6 +123,10 @@ impl ApplyLeaseGuard {
         let (root, source) = self.locks.0.recovery()?;
         let (_, target) = self.locks.1.recovery()?;
         Some((root, source, target))
+    }
+
+    pub(super) fn generations(&self) -> [u64; 2] {
+        [self.locks.0.generation(), self.locks.1.generation()]
     }
 
     pub(super) fn lost(&self) -> bool {

@@ -1,0 +1,18 @@
+import type { InspectionTarget } from '#core/types/generated/InspectionTarget.ts';
+import type { RecoveryItem } from '#core/types/generated/RecoveryItem.ts';
+
+export interface RecoveryAction {
+  label: string;
+  open: () => void;
+}
+
+export interface LogPanelProps {
+  target: InspectionTarget | null;
+  sharedTarget: InspectionTarget | null;
+  recoveryAction: (item: RecoveryItem) => RecoveryAction | null;
+  jobId: string | null;
+  reloadKey: number;
+  onClose: () => void;
+  onSettings: () => void;
+  onError: (message: string) => void;
+}

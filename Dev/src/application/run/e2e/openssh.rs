@@ -405,11 +405,78 @@ fn exercise_reconnect(
     late.enable_resume();
     late.write(b"sealed").unwrap();
     late.seal(false).unwrap();
+    let mut check_sealed = |stage: &dyn crate::fs::vfs::WriteStaged| -> std::io::Result<()> {
+        let mut bytes = Vec::new();
+        stage.open_staged_read()?.read_to_end(&mut bytes)?;
+        if bytes != b"sealed" {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "changed stage",
+            ));
+        }
+        Ok(())
+    };
+    let verified = |name| {
+        let mut stage = remote.open_write(name, &Default::default()).unwrap();
+        stage.enable_resume();
+        stage.write(b"sealed").unwrap();
+        stage.seal(true).unwrap();
+        check_sealed(stage.as_ref()).unwrap();
+        stage
+    };
+    let mut intact = verified("intact.bin");
+    let mut replaced = verified("replaced.bin");
+    let private = replaced
+        .partial_stage()
+        .unwrap()
+        .relative("replaced.bin", false)
+        .unwrap();
+    let path = root.join(private.as_str());
+    intact
+        .revalidate_publish_session(&mut |_| panic!("unchanged session"))
+        .unwrap();
     disconnect();
+    fs::write(&path, b"edited").unwrap();
     assert!(guard.verify_lease_identity());
+    assert!(intact.check_publish_session().is_err());
+    intact
+        .revalidate_publish_session(&mut check_sealed)
+        .unwrap();
+    intact.commit_noreplace().unwrap();
+    assert_eq!(fs::read(root.join("intact.bin")).unwrap(), b"sealed");
+    assert!(replaced
+        .revalidate_publish_session(&mut check_sealed)
+        .is_err());
+    assert!(replaced.commit_noreplace().is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"edited");
+    assert!(!root.join("replaced.bin").exists());
     assert!(late.check_publish_session().is_err());
+    assert!(late.revalidate_publish_session(&mut |_| Ok(())).is_err());
     assert!(late.commit_noreplace().is_err());
     assert!(!root.join("late.bin").exists());
+
+    // Lose the original channel before the server can create the next stage.
+    disconnect();
+    let mut checked = false;
+    let mut fresh = remote
+        .open_transfer_write("fresh.bin", &Default::default(), &mut |stage| {
+            assert!(remote
+                .stat(stage.relative("fresh.bin", false)?.as_str())?
+                .is_none());
+            assert!(guard.verify_lease_identity());
+            checked = true;
+            Ok(())
+        })
+        .unwrap();
+    assert!(checked);
+    fresh.enable_resume();
+    fresh.write(b"sealed").unwrap();
+    fresh.seal(true).unwrap();
+    assert!(fresh.resumed());
+    assert!(fresh.check_publish_session().is_err());
+    check_sealed(fresh.as_ref()).unwrap();
+    fresh.commit_noreplace().unwrap();
+    assert_eq!(fs::read(root.join("fresh.bin")).unwrap(), b"sealed");
     assert!(!guard.lease_lost());
     guard.finish().unwrap();
 

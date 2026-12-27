@@ -106,7 +106,13 @@ pub fn run_all_vfs(
         {
             v.blockers.push(format!("{} SSH host, user or port changed after Compare. Check the alias and run Compare again", side.as_str()));
         }
-        if let Some(reason) = roots::write_blocker(side, root.as_ref(), ops, g.fsync) {
+        if let Some(reason) = roots::write_blocker(
+            side,
+            root.as_ref(),
+            ops,
+            g.fsync,
+            head.shared_history.is_some(),
+        ) {
             v.blockers.push(reason);
         }
     }
@@ -201,6 +207,7 @@ mod tests {
             target_unread_paths: Vec::new(),
             source_unread_entries: 0,
             target_unread_entries: 0,
+            shared_history: None,
         }
     }
 

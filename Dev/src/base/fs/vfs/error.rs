@@ -45,18 +45,58 @@ pub enum VfsErrorKind {
 #[derive(Debug)]
 pub struct VfsError {
     pub kind: VfsErrorKind,
+    pub(crate) ssh_issue: Option<crate::model::event::SshIssue>,
     /// Human-readable context: protocol, host, path, the server's own words.
     pub detail: String,
     pub source: Option<Box<dyn std::error::Error + Send + Sync>>,
 }
 
 impl VfsError {
+    pub(crate) fn connection_issue(&self) -> crate::model::event::SshIssue {
+        use crate::model::event::SshIssue;
+        use std::io::ErrorKind;
+        if let Some(issue) = self.ssh_issue {
+            return issue;
+        }
+        if let Some(io) = self
+            .source
+            .as_ref()
+            .and_then(|e| e.downcast_ref::<std::io::Error>())
+        {
+            match io.kind() {
+                ErrorKind::TimedOut => return SshIssue::Timeout,
+                ErrorKind::ConnectionRefused => return SshIssue::Refused,
+                ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable => {
+                    return SshIssue::Unreachable
+                }
+                ErrorKind::BrokenPipe
+                | ErrorKind::ConnectionAborted
+                | ErrorKind::ConnectionReset
+                | ErrorKind::UnexpectedEof => return SshIssue::ChannelClosed,
+                _ => {}
+            }
+        }
+        match self.kind {
+            VfsErrorKind::Auth => SshIssue::Authentication,
+            VfsErrorKind::PermissionDenied => SshIssue::Permission,
+            VfsErrorKind::Unsupported => SshIssue::Configuration,
+            VfsErrorKind::Protocol => SshIssue::Protocol,
+            _ => SshIssue::Unknown,
+        }
+    }
+
     pub fn new(kind: VfsErrorKind, detail: impl Into<String>) -> VfsError {
         VfsError {
             kind,
             detail: detail.into(),
+            ssh_issue: None,
             source: None,
         }
+    }
+
+    pub(crate) fn with_issue(mut self, issue: crate::model::event::SshIssue) -> Self {
+        self.ssh_issue = Some(issue);
+        self
     }
 
     pub fn unsupported(what: impl Into<String>) -> VfsError {
@@ -97,13 +137,14 @@ impl From<std::io::Error> for VfsError {
             Some(1314) => Some((VfsErrorKind::PermissionDenied, "creating symlinks needs Windows Developer Mode or an elevated process (SeCreateSymbolicLinkPrivilege)")),
             _ => None,
         } {
-            return VfsError { kind, detail: format!("{e} — {hint}"), source: Some(Box::new(e)) };
+            return VfsError { kind, detail: format!("{e} — {hint}"), ssh_issue: None, source: Some(Box::new(e)) };
         }
         #[cfg(unix)]
         if e.raw_os_error() == Some(libc::EXDEV) {
             return VfsError {
                 kind: VfsErrorKind::CrossDevice,
                 detail: e.to_string(),
+                ssh_issue: None,
                 source: Some(Box::new(e)),
             };
         }
@@ -114,6 +155,7 @@ impl From<std::io::Error> for VfsError {
             return VfsError {
                 kind: VfsErrorKind::Unsupported,
                 detail: e.to_string(),
+                ssh_issue: None,
                 source: Some(Box::new(e)),
             };
         }
@@ -137,7 +179,7 @@ impl From<std::io::Error> for VfsError {
             Some(1) => Some((VfsErrorKind::PermissionDenied, "not permitted: the file may be locked (chflags uchg), owned by another user, or the app may need Full Disk Access in System Settings > Privacy & Security")),
             _ => None,
         } {
-            return VfsError { kind, detail: format!("{e} — {hint}"), source: Some(Box::new(e)) };
+            return VfsError { kind, detail: format!("{e} — {hint}"), ssh_issue: None, source: Some(Box::new(e)) };
         }
         let kind = match e.kind() {
             K::NotFound => VfsErrorKind::NotFound,
@@ -169,6 +211,7 @@ impl From<std::io::Error> for VfsError {
         VfsError {
             kind,
             detail,
+            ssh_issue: None,
             source: Some(Box::new(e)),
         }
     }

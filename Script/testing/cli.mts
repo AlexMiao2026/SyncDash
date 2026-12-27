@@ -1,6 +1,7 @@
 import { readChanges } from './changes.mts';
 import { checkpoint, help, options } from './checkpoint.mts';
 import { digest, environment, receipt, unchanged } from './evidence.mts';
+import { Run, type Step } from './run-history.mjs';
 import { discover, execute } from './runner.mts';
 import { levels, readMatrix } from './selection.mts';
 
@@ -44,36 +45,84 @@ function main() {
   for (const reason of [...blocked, ...required]) log('  ' + reason);
   if (checks.length) log('Checks · ' + checks.join(', '));
   if (blocked.length || (!preview && required.length)) return finish('BLOCKED', 2);
-  if (!rows.length) return finish('NO CHANGES', 0, 'No tests requested');
+  const startHistory = () => new Run(process.cwd(), 'syncdash', {
+    stage: opts.stage, tier: 'L' + level,
+    modules: [...new Set(rows.map(row => row.owner).filter(key => Object.hasOwn(matrix.rules, key)))],
+    revision: { commit: head, inputFingerprint: inputs, dirty: changes.dirty },
+  });
+  if (!rows.length) {
+    if (!preview) startHistory().finish('skipped', { steps: [], exitCode: 0 });
+    return finish('NO CHANGES', 0, 'No tests requested');
+  }
   if (!checks.length && !lanes.length) return finish('BLOCKED', 2, 'Specify a changed path or --module');
 
-  const inventory = discover(checks, changes.files, matrix);
-  const host = environment(!!inventory.rust.length || checks.some(c =>
-    c === 'bindings' || c === 'format' || c.startsWith('lint:')));
-  Object.assign(report, { inventory, host });
-  log(inventory.count + ' cases · ' + inventory.rust.length + ' Rust targets · ' +
-    inventory.node.length + ' Node files · ' + host.host);
-  if (preview) return finish('PLAN', 0, 'No test bodies executed');
+  const history = preview ? undefined : startHistory();
+  let preparing = true;
+  const steps: Step[] = [];
+  function check<T>(name: string, action: () => T) {
+    if (!history) return action();
+    const step: Step = { name, status: 'running' };
+    steps.push(step);
+    history.update({ steps });
+    const started = performance.now();
+    try {
+      const result = action();
+      step.status = 'passed';
+      return result;
+    } catch (error) {
+      step.status = preparing ? 'blocked' : 'failed';
+      throw error;
+    } finally {
+      step.durationMs = Math.floor(performance.now() - started);
+    }
+  }
 
-  const cache = opts.task && inventory.count ? receipt(opts.task,
-    { head, base, inputs, policy, inventory, checks, host, paths: changes.paths, flags: opts.flags }) : undefined;
-  const prior = cache?.read(inventory.count);
-  log(prior ? 'Reusing matching task evidence' : 'Running selected checks');
   try {
-    const result = prior ?? execute(checks, inventory);
+    const { inventory, host } = check('Inventory and toolchain', () => {
+      const inventory = discover(checks, changes.files, matrix);
+      const host = environment(!!inventory.rust.length || checks.some(c =>
+        c === 'bindings' || c === 'format' || c.startsWith('lint:')));
+      return { inventory, host };
+    });
+    Object.assign(report, { inventory, host });
+    log(inventory.count + ' cases · ' + inventory.rust.length + ' Rust targets · ' +
+      inventory.node.length + ' Node files · ' + host.host);
+    if (!history) return finish('PLAN', 0, 'No test bodies executed');
+
+    const cache = opts.task && inventory.count ? receipt(opts.task,
+      { head, base, inputs, policy, inventory, checks, host, paths: changes.paths, flags: opts.flags }) : undefined;
+    const prior = cache?.read(inventory.count);
+    log(prior ? 'Reusing matching task evidence' : 'Running selected checks');
+    preparing = false;
+    const prepared = steps.length;
+    if (prior) steps.push({ name: 'Task receipt', status: 'reused' });
+    const result = prior ?? execute(checks, inventory, undefined, check);
     if (result.passed !== inventory.count) throw new Error('Incomplete verification');
     if (!unchanged(changes, readChanges(opts), opts.staged)) {
+      history.finish('stale', { steps, exitCode: 2 });
       return finish('BLOCKED', 2, 'Inputs changed during verification. Replan before handoff.');
     }
     Object.assign(report, { ...result, reused: !!prior });
     log(result.passed + ' passed · ' + result.bindings + ' generated types checked' +
       (checks.includes('full') ? ' · ' + result.ignored + ' opt-in cases ignored' : ''));
     if (!prior) cache?.store(result);
+    const partial = unverified.length > 0 || pending > level;
+    const outcome = partial ? 'partial' : prior ? 'reused' : steps.length > prepared ? 'passed' : 'skipped';
+    for (const lane of lanes) {
+      const name = /^[a-z][a-z0-9-]{0,63}$/.test(lane.lane) ? lane.lane : 'Separate verification';
+      steps.push({ name, status: lane.status === 'PASS' ? 'reused'
+        : lane.status === 'UNVERIFIED' ? 'pending' : 'skipped' });
+    }
+    const { passed, bindings, ignored } = result;
+    history.finish(outcome, { steps, exitCode: unverified.length ? 2 : 0,
+      results: prior ? { reusedCases: passed } : { passed, bindings, ignored } });
     if (unverified.length) return finish('UNVERIFIED', 2, unverified.join(', '));
     if (opts.stage === 'iterate') return finish('PASS', 0, 'Preliminary only, handoff floor L' + pending);
     return finish('PASS');
   } catch (error) {
-    finish('FAIL', 1, error instanceof Error ? error.message : String(error));
+    const code = preparing ? 2 : 1;
+    history?.finish(preparing ? 'blocked' : 'failed', { steps, exitCode: code });
+    finish(preparing ? 'BLOCKED' : 'FAIL', code, error instanceof Error ? error.message : String(error));
   }
 }
 

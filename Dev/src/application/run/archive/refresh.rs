@@ -35,13 +35,18 @@ pub(crate) fn refresh_archive_with(
         );
         return true;
     };
-    let scans = scan::scan_root(sv, opt, ctx, Phase::Refresh)
-        .map_err(|e| ("source", e))
-        .and_then(|source| {
-            scan_target(opt)
-                .map(|target| (source, target))
-                .map_err(|e| ("target", e))
-        });
+    let scans = scan::scan_root(
+        sv,
+        opt,
+        ctx,
+        scan::ScanStage::Refresh(crate::model::plan::Side::Source),
+    )
+    .map_err(|e| ("source", e))
+    .and_then(|source| {
+        scan_target(opt)
+            .map(|target| (source, target))
+            .map_err(|e| ("target", e))
+    });
     let (mut snap, target) = match scans {
         Ok(pair) => pair,
         Err((side, e)) => {
@@ -49,7 +54,7 @@ pub(crate) fn refresh_archive_with(
                 return false;
             }
             ctx.sink.emit(crate::model::event::ProgressEvent::Error {
-                phase: crate::model::event::Phase::Refresh,
+                phase: Phase::Refresh,
                 ts_ms: crate::foundation::time::now_ms(),
                 path: arch_path.display().to_string(),
                 action: "archive-scan".into(),
@@ -68,17 +73,7 @@ pub(crate) fn refresh_archive_with(
             0,
         );
         pp.checkpoint()?;
-        if snap.header.root != plan.header.source_root
-            || target.header.root != plan.header.target_root
-            || snap.header.host != plan.header.source_host
-            || target.header.host != plan.header.target_host
-            || snap.header.evidence != target.header.evidence
-        {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "archive refresh did not observe the compared roots at the same evidence tier",
-            ));
-        }
+        check_observations(plan, &snap, &target)?;
         let binding = job_binding(job, &snap.header, &target.header)?;
         let archive = ArchiveTarget::open_for_write(arch_path)?;
         let lock = archive.acquire_lock()?;
@@ -141,4 +136,23 @@ pub(crate) fn refresh_archive_with(
         return false;
     }
     !ctx.ctl.cancelled()
+}
+
+pub(super) fn check_observations(
+    plan: &Plan,
+    snap: &TableArtifact,
+    target: &TableArtifact,
+) -> std::io::Result<()> {
+    if snap.header.root != plan.header.source_root
+        || target.header.root != plan.header.target_root
+        || snap.header.host != plan.header.source_host
+        || target.header.host != plan.header.target_host
+        || snap.header.evidence != target.header.evidence
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "archive refresh did not observe the compared roots at the same evidence tier",
+        ));
+    }
+    Ok(())
 }

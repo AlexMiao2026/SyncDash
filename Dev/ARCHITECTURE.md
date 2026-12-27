@@ -78,6 +78,27 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
 - **Sync history.** The archive binds an ordered root pair and case policy. Refresh compares
   both post-Apply snapshots. Deferred differences and edit-versus-delete conflicts can keep
   their last common generation. Conflicts and ambiguous names cannot establish a new agreement.
+- **Shared sync history.** Schema 5 opts a two-way job into `run/archive/shared/`.
+  This is a separate agreement for one physical pair. Sorted lease ledger IDs bind the
+  stream across reversed clients. The scope includes the comparison policies. The local
+  archive pins the ordered endpoints and the last witnessed version for that client.
+  Earlier jobs keep the same configuration revision when the new option is off.
+  Full, uncached scans and conflict reporting prevent a change of initiator from
+  selecting a different conflict winner. Each version records relative entries, a
+  platform and a conflict count. File payloads and local run logs stay separate.
+
+  ```text
+  Compare -> verify both heads + client pin -> immutable plan
+  Apply   -> leases -> recheck head -> operations -> scan both -> reconcile
+          -> verify both stages -> publish each once -> advance client pin
+  History -> verify the requested page against both roots + pinned head
+  ```
+
+  A generation filename binds its order and the content digest. Its header binds
+  the physical pair, policy and previous filename. A split publication stops the
+  next Compare. Lease checks and no-replace publication cannot turn independent
+  filesystems into one atomic transaction. Never infer a deletion from an invalid
+  snapshot or silently discard a conflicting generation.
 - **Mutation evidence.** The plan records each Update or Chmod predecessor. For the
   local execution lane, including SFTP, `run/local/protection.rs` promotes the bytes
   at risk to full hashes. Reversing an Update swaps the two proofs in Rust and the
@@ -88,12 +109,23 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
   If verification contradicts a cache-enabled scan, discard that plan and repeat
   both scans once without reuse. A second disagreement stops Compare. A failed
   copy can evict a disproved cache entry, never populate it from a failed stream.
+- **Small SSH files.** Known updates below the 4 MiB delta threshold use the
+  bounded streaming pool. Larger or unknown-size delta candidates remain serial.
+  `fs/lock/ledger.rs` groups waiting checks only when they precede the same fresh
+  ownership observation. The SFTP lane reads independent lease facts together on
+  one session. No elapsed-time cache authorizes writes. Scan diagnostics distinguish
+  the source and target even during the common Refresh phase.
 - **Live SSH recovery.** `fs/vfs/sftp/connection.rs` serializes reconnects per root.
   Only an Apply monitored for cancellation and ownership loss can retry transient
   failures indefinitely. Delay caps at 30 seconds. Each new channel must validate the
   endpoint, capabilities, root and active lease. `resume.rs` seeks reads and bounds
-  queued writes. Control reads revalidate delivered prefixes. No ambiguous namespace
-  mutation is replayed, and a channel change after verification blocks publication.
+  queued writes. Control reads revalidate delivered prefixes. If a lease check opens a
+  new channel after sealing, Apply must recheck the private file, full source digest,
+  any predecessor still in place and lease before publication. Direct commits on a
+  stale channel fail. A lost private CREATE reply goes back to Apply for inspection.
+  Only a missing name or a confirmed empty regular file moved to in-root trash
+  permits a fresh exclusive create with a different token. No ambiguous namespace
+  mutation is replayed.
 
   ```text
   Compare -> authorized Apply -> both leases -> private stage -> verify -> preserve -> publish
@@ -114,6 +146,15 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
   the stage and source, then retire the receipt before any preservation or publication.
   A published hard link must never be reopened as a writable partial. The normal
   fresh Compare, review, Run Scope and Apply gates remain in force after restart.
+- **Recovery and connection panels.** `pipeline/apply/recovery.rs` owns the
+  bounded receipt codec and offline listing. Version 2 adds a checksummed display
+  label. A legacy receipt remains readable. Only an explicit check can open the
+  job's roots, verify the slot against both ledger IDs and inspect the stage length.
+  `run/diagnostics.rs` projects connection and folder timings, negotiated features
+  and typed failures. `run/history/connections.rs` reads structured retry events
+  from the selected recorded run independently of the ordinary log preview.
+  The desktop reopens the saved target by ID, revision and index. Only the main
+  window can invoke these queries. Opening a job never grants Apply.
 - **Evidence.** `features/compare/evidence` retains both snapshots, the plan and Compare options.
   Its disk index maps each random 128-bit `result_id` to immutable evidence and tracks the latest
   result per `(job_id, config_revision, target_index)`. File sizes use bytes. Use the result's
@@ -226,12 +267,14 @@ Dev/src/
 │   │   └── persistence/    codec, migrations, registry, and mutation/ (fence, roots, save,
 │   │                       delete, seed)
 │   └── run/
-│       ├── archive/        target and lock, paths, receipted publication, and refresh
+│       ├── archive/        target and lock, publication, refresh and shared/ agreements
+│       ├── diagnostics.rs  read-only SSH checks for a selected target
 │       ├── e2e/            cross-lane pipeline smoke and safety checks (test-only)
 │       ├── history/        model, codec, migration, recording, queries, retention, and the
 │       │                   run-log directory relocation
 │       ├── local/          Compare, guarded Apply, and execution-loop orchestration
 │       ├── peer/           configuration, probe, package, Compare, and guarded Apply
+│       ├── recovery.rs     bind an explicit stage check to both ledger IDs
 │       ├── roots.rs        root-phrase resolution shared by both lanes
 │       └── watch/          watch validation, trigger state machine, and behavior tests
 ├── shell/cli/
@@ -296,7 +339,7 @@ Dev/src-tauri/src/
 │   │   ├── desktop/        progress-window lifecycle commands and power actions
 │   │   ├── job_editor.rs   job-editor endpoint readiness delivery
 │   │   ├── jobs/           query, projection, mutation, and event delivery
-│   │   ├── logs/           run-history query and artifact reveal delivery
+│   │   ├── logs/           run and sync history, recovery, connection checks and artifact reveal
 │   │   ├── operations/     thin Apply/Compare role checks and use-case delegation
 │   │   └── settings/       query, save, and selection delivery
 │   └── native/             dialogs and native adapters shared by commands

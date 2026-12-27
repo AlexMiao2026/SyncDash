@@ -24,13 +24,11 @@ pub(super) fn scan_vfs(
     vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     opt: &ScanOptions,
     ctx: &crate::obs::progress::RunCtx,
-    phase: crate::model::event::Phase,
+    stage: super::ScanStage,
 ) -> std::io::Result<TableArtifact> {
-    let pp = crate::obs::progress::PhaseProgress::begin(ctx, phase, Some(vfs.display()), 0, 0);
-    let side = match phase {
-        crate::model::event::Phase::ScanTarget => "target",
-        _ => "source",
-    };
+    let pp =
+        crate::obs::progress::PhaseProgress::begin(ctx, stage.phase(), Some(vfs.display()), 0, 0);
+    let side = stage.side();
     let started = now_ms();
     let t0 = std::time::Instant::now();
     let mut metrics = ScanMetrics::default();

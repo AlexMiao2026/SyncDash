@@ -13,6 +13,8 @@ const { values } = parseArgs({ options: {
   cli: { type: 'string' },
   apply: { type: 'boolean' },
   blocks: { type: 'boolean' },
+  updates: { type: 'boolean' },
+  'shared-history': { type: 'boolean' },
   'files-per-side': { type: 'string', default: '2048' },
   'interrupt-after': { type: 'string', default: '128' },
 } });
@@ -57,7 +59,7 @@ function cut(child) {
   process.kill(Number(pid), 'SIGKILL');
 }
 
-async function sync(apply) {
+async function sync(apply, action = 'Copy') {
   const args = ['run', job, '-v'];
   if (apply) args.push('--apply');
   const expected = apply
@@ -70,14 +72,14 @@ async function sync(apply) {
   let copied = 0, reconnected = false, complete = false, failure;
   for (const input of [child.stdout, child.stderr]) {
     createInterface({ input }).on('line', line => {
-      const copy = /^OK\s+\[(source|target)\] Copy /.exec(line);
-      if (copy) {
+      const copy = /^OK\s+\[(source|target)\] (Copy|Update) /.exec(line);
+      if (copy && copy[2] === action) {
         bySide[copy[1]]++;
         copied++;
         if (copied === interrupt) {
           try {
             cut(child);
-            console.log('Interrupted SSH after', copied, 'copies', bySide);
+            console.log('Interrupted SSH after', copied, action === 'Copy' ? 'copies' : 'updates', bySide);
           } catch (error) {
             failure = error;
           }
@@ -86,11 +88,11 @@ async function sync(apply) {
       }
       if (line.includes('SSH reconnected after')) reconnected = true;
       if (line === expected) complete = true;
-      if (/^(ERR|SSH|scan metrics|\[sync\]|error:)/.test(line)) console.log(line);
+      if (/^(ERR|SSH|Preserved empty SSH stage|scan metrics|\[sync\]|error:)/.test(line)) console.log(line);
     });
   }
   const [code, signal] = await closed;
-  console.log(apply ? 'Apply' : 'Compare', Math.round(performance.now() - start), 'ms');
+  console.log(apply ? action + ' Apply' : 'Compare', Math.round(performance.now() - start), 'ms');
   if (failure) throw failure;
   assert.equal(signal, null);
   assert.equal(code, 0);
@@ -107,7 +109,8 @@ try {
   assert.equal(right['Windows edits'][0], count);
   const expected = { ...left, ...right };
   console.log('Expected file counts, sizes and SHA-256 manifests', expected);
-  writeFileSync(job, `schema = 4
+  const header = values['shared-history'] ? 'schema = 5\nshared_history = true' : 'schema = 4';
+  writeFileSync(job, `${header}
 job_id = "${nonce}"
 mode = "sync"
 source = ${JSON.stringify(join(mac, 'files'))}
@@ -121,9 +124,31 @@ on_conflict = "report"
 `, { flag: 'wx' });
   await sync(true);
   for (const dir of [mac, windows]) assert.deepEqual(files('verify', dir), expected);
+  if (values.updates) {
+    // Each author changes only its own non-empty files. The formerly empty
+    // files get their first byte, so every planned operation is an Update.
+    expected['Mac edits'] = files('update', mac)['Mac edits'];
+    expected['Windows edits'] = files('update', windows)['Windows edits'];
+    console.log('Updated manifests', expected);
+    await sync(true, 'Update');
+    for (const dir of [mac, windows]) assert.deepEqual(files('verify', dir), expected);
+    assert.deepEqual(files('retained', mac), right);
+    assert.deepEqual(files('retained', windows), left);
+    console.log('Both trash manifests matched the overwritten originals.');
+  }
   const snapshot = readFileSync(history);
   await sync(false);
   assert.deepEqual(readFileSync(history), snapshot);
+  if (values['shared-history']) {
+    const result = JSON.parse(execFileSync(cli, ['shared-history', job], { env, encoding: 'utf8' }));
+    assert.equal(result.total, values.updates ? 2 : 1);
+    assert.equal(result.versions.length, result.total);
+    for (const version of result.versions) {
+      assert.equal(version.files, count * 2);
+      assert.equal(version.conflicts, 0);
+    }
+    console.log('Verified shared versions', result.versions);
+  }
   console.log('Both manifests matched. No stages, pending operations or archive changes.');
 } finally {
   try {

@@ -262,9 +262,9 @@ fn escalate_vfs_pair(ambiguous_parent: bool, target_path: &str) -> Plan {
         filter: crate::pipeline::filter::PathFilter::build(&[], &[]),
     };
     let mut source_snapshot =
-        scan::scan_root(&source, &opt, &RunCtx::null(), Phase::ScanSource).unwrap();
+        scan::scan_root(&source, &opt, &RunCtx::null(), scan::ScanStage::Source).unwrap();
     let mut target_snapshot =
-        scan::scan_root(&target, &opt, &RunCtx::null(), Phase::ScanTarget).unwrap();
+        scan::scan_root(&target, &opt, &RunCtx::null(), scan::ScanStage::Target).unwrap();
     for snapshot in [&mut source_snapshot, &mut target_snapshot] {
         for file in snapshot
             .entries

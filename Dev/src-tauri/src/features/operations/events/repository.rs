@@ -205,6 +205,7 @@ mod tests {
                         side,
                         attempt,
                         delay_ms: Some(250),
+                        diagnostic: None,
                     },
                 );
             }
@@ -217,6 +218,7 @@ mod tests {
                 side: Side::Source,
                 attempt: 30,
                 delay_ms: None,
+                diagnostic: None,
             },
         );
         let replay = repository.replay(purpose, 0);

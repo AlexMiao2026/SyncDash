@@ -45,11 +45,39 @@ pub fn evidence_tier(hash: bool, sampled: bool) -> TableEvidence {
     }
 }
 
+/// A refresh keeps a single progress phase for the desktop while attributing
+/// metrics and unreadable paths to the folder that actually produced them.
+#[derive(Clone)]
+pub enum ScanStage {
+    Source,
+    Target,
+    Refresh(crate::model::plan::Side),
+}
+
+impl ScanStage {
+    fn phase(&self) -> crate::model::event::Phase {
+        use crate::model::event::Phase;
+        match self {
+            Self::Source => Phase::ScanSource,
+            Self::Target => Phase::ScanTarget,
+            Self::Refresh(_) => Phase::Refresh,
+        }
+    }
+
+    fn side(&self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Target => "target",
+            Self::Refresh(side) => side.as_str(),
+        }
+    }
+}
+
 fn scan_local_path(
     root_path: &Path,
     options: &ScanOptions,
     progress: Option<ProgressFn<'_>>,
-    context: Option<(&crate::obs::progress::RunCtx, crate::model::event::Phase)>,
+    context: Option<(&crate::obs::progress::RunCtx, ScanStage)>,
 ) -> std::io::Result<TableArtifact> {
     use crate::fs::vfs::Vfs;
     let local = crate::fs::vfs::local::LocalVfs::open(root_path.to_path_buf())
@@ -150,9 +178,9 @@ pub fn scan_ctx(
     root: &Path,
     opt: &ScanOptions,
     ctx: &crate::obs::progress::RunCtx,
-    phase: crate::model::event::Phase,
+    stage: ScanStage,
 ) -> std::io::Result<TableArtifact> {
-    scan_local_path(root, opt, None, Some((ctx, phase)))
+    scan_local_path(root, opt, None, Some((ctx, stage)))
 }
 
 /// Route a root to the right scan lane: a local (or locally-translated) root keeps the
@@ -164,7 +192,7 @@ pub fn scan_root(
     vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     opt: &ScanOptions,
     ctx: &crate::obs::progress::RunCtx,
-    phase: crate::model::event::Phase,
+    stage: ScanStage,
 ) -> std::io::Result<TableArtifact> {
     match vfs.local_root() {
         Some(root) => {
@@ -172,7 +200,7 @@ pub fn scan_root(
                 root,
                 opt,
                 None,
-                Some((ctx, phase)),
+                Some((ctx, stage)),
                 vfs.caps().max_parallel_streams,
             )?;
             // The local lane used to leave this empty, which meant a table could not say whether
@@ -181,7 +209,7 @@ pub fn scan_root(
             snap.header.vfs = Some(vfs_note(vfs.as_ref()));
             Ok(snap)
         }
-        None => scan_vfs(vfs, opt, ctx, phase),
+        None => scan_vfs(vfs, opt, ctx, stage),
     }
 }
 
@@ -434,8 +462,8 @@ mod tests {
                     &["/skip/".into(), "*.bak".into()],
                 ),
             };
-            let local = scan_ctx(&root, &options, &RunCtx::null(), Phase::ScanSource).unwrap();
-            let generic = scan_root(&vfs, &options, &RunCtx::null(), Phase::ScanSource).unwrap();
+            let local = scan_ctx(&root, &options, &RunCtx::null(), ScanStage::Source).unwrap();
+            let generic = scan_root(&vfs, &options, &RunCtx::null(), ScanStage::Source).unwrap();
 
             assert_eq!(
                 comparable_rows(&local),
@@ -478,7 +506,7 @@ mod tests {
     fn scan_ctx_reports_exact_totals() {
         let root = mk_tree("totals", 20);
         let (ctx, store) = RunCtx::collecting();
-        let snap = scan_ctx(&root, &opts(), &ctx, Phase::ScanSource).unwrap();
+        let snap = scan_ctx(&root, &opts(), &ctx, ScanStage::Source).unwrap();
         assert_eq!(
             snap.entries
                 .iter()
@@ -532,7 +560,7 @@ mod tests {
 
         let (ctx, events) = RunCtx::collecting();
 
-        scan_ctx(&root, &opts(), &ctx, Phase::ScanSource).unwrap();
+        scan_ctx(&root, &opts(), &ctx, ScanStage::Source).unwrap();
         assert!(
             saw_intermediate_bytes(&events.lock().unwrap(), SIZE as u64),
             "a multi-chunk local read must advance bytes before the file completes",
@@ -565,7 +593,7 @@ mod tests {
             }),
         );
 
-        let snapshot = scan_ctx(&root, &opts(), &ctx, Phase::ScanSource).unwrap();
+        let snapshot = scan_ctx(&root, &opts(), &ctx, ScanStage::Source).unwrap();
         assert!(snapshot.entries.iter().any(|entry| {
             entry
                 .as_file()
@@ -584,6 +612,25 @@ mod tests {
     }
 
     #[test]
+    fn refresh_reports_the_side_being_scanned_in_both_lanes() {
+        let root = mk_tree("target-refresh", 1);
+        let vfs: Arc<dyn Vfs> = Arc::new(MemVfs::new("target-refresh"));
+        let stage = ScanStage::Refresh(crate::model::plan::Side::Target);
+        let (ctx, events) = RunCtx::collecting();
+        scan_ctx(&root, &opts(), &ctx, stage.clone()).unwrap();
+        scan_root(&vfs, &opts(), &ctx, stage).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        let events = events.lock().unwrap();
+        for lane in ["local", "vfs"] {
+            let prefix = format!("scan metrics: side=target lane={lane} ");
+            assert!(events
+                .iter()
+                .any(|e| matches!(e, ProgressEvent::Log { message, .. }
+                if message.starts_with(&prefix))));
+        }
+    }
+
+    #[test]
     fn vfs_large_file_reports_intermediate_hash_bytes() {
         const SIZE: usize = 200_000;
         let memory = Arc::new(MemVfs::new("scan-vfs-chunk-progress"));
@@ -591,7 +638,7 @@ mod tests {
         let vfs: Arc<dyn Vfs> = memory;
         let (ctx, events) = RunCtx::collecting();
 
-        scan_root(&vfs, &opts(), &ctx, Phase::ScanSource).unwrap();
+        scan_root(&vfs, &opts(), &ctx, ScanStage::Source).unwrap();
         assert!(
             saw_intermediate_bytes(&events.lock().unwrap(), SIZE as u64),
             "a multi-chunk VFS read must advance bytes before the file completes",
@@ -617,7 +664,7 @@ mod tests {
             }),
         );
 
-        let snapshot = scan_root(&vfs, &opts(), &ctx, Phase::ScanSource).unwrap();
+        let snapshot = scan_root(&vfs, &opts(), &ctx, ScanStage::Source).unwrap();
         assert!(snapshot.entries.iter().any(|entry| {
             entry
                 .as_file()
@@ -643,7 +690,7 @@ mod tests {
         memory.seed_bytes("excluded/keep.bin", b"outside", 1_700_000_000_000);
         let vfs: Arc<dyn Vfs> = memory.clone();
 
-        let first = scan_root(&vfs, &opts(), &RunCtx::null(), Phase::ScanSource).unwrap();
+        let first = scan_root(&vfs, &opts(), &RunCtx::null(), ScanStage::Source).unwrap();
         let old_hash = first
             .entries
             .iter()
@@ -655,7 +702,7 @@ mod tests {
         memory.seed_bytes("included.bin", b"new!", 1_700_000_000_000);
         let mut filtered = opts();
         filtered.filter = crate::pipeline::filter::PathFilter::build(&[], &["/excluded/".into()]);
-        let second = scan_root(&vfs, &filtered, &RunCtx::null(), Phase::ScanSource).unwrap();
+        let second = scan_root(&vfs, &filtered, &RunCtx::null(), ScanStage::Source).unwrap();
         let new_hash = second
             .entries
             .iter()
@@ -696,7 +743,7 @@ mod tests {
 
         let mut options = opts();
         options.use_cache = true;
-        let first = scan_root(&vfs, &options, &RunCtx::null(), Phase::ScanSource).unwrap();
+        let first = scan_root(&vfs, &options, &RunCtx::null(), ScanStage::Source).unwrap();
         assert_eq!(first.entries[0].mtime_ms(), intended_ms);
         let first_hash = first.entries[0]
             .as_file()
@@ -705,7 +752,7 @@ mod tests {
             .unwrap();
 
         memory.seed_bytes("same.bin", b"new!", raw_ms);
-        let second = scan_root(&vfs, &options, &RunCtx::null(), Phase::ScanSource).unwrap();
+        let second = scan_root(&vfs, &options, &RunCtx::null(), ScanStage::Source).unwrap();
         assert_eq!(second.entries[0].mtime_ms(), intended_ms);
         assert_ne!(
             second.entries[0]
@@ -733,7 +780,7 @@ mod tests {
         let mut opt = opts();
         opt.hash = false;
 
-        scan_root(&vfs, &opt, &ctx, Phase::ScanSource).unwrap();
+        scan_root(&vfs, &opt, &ctx, ScanStage::Source).unwrap();
         let evs = store.lock().unwrap();
         assert!(evs.iter().any(|ev| matches!(
             ev,
@@ -763,7 +810,7 @@ mod tests {
         let (ctx, store) = RunCtx::collecting();
         let mut opt = opts();
         opt.hash = false;
-        scan_ctx(&root, &opt, &ctx, Phase::ScanSource).unwrap();
+        scan_ctx(&root, &opt, &ctx, ScanStage::Source).unwrap();
         let evs = store.lock().unwrap();
         assert!(evs.iter().any(|ev| matches!(
             ev,
@@ -813,7 +860,7 @@ mod tests {
         let mut opt = opts();
         opt.hash = false;
 
-        match scan_ctx(&root, &opt, &ctx, Phase::ScanSource) {
+        match scan_ctx(&root, &opt, &ctx, ScanStage::Source) {
             Err(e) => assert!(is_cancelled(&e)),
             Ok(_) => panic!("a cancelled scan must not return a snapshot"),
         }
@@ -1003,7 +1050,7 @@ mod tests {
             }
         };
         let ctx = RunCtx::new(ctl, Arc::new(sink));
-        match scan_ctx(&root, &opts(), &ctx, Phase::ScanSource) {
+        match scan_ctx(&root, &opts(), &ctx, ScanStage::Source) {
             Err(e) => assert!(is_cancelled(&e)),
             Ok(_) => panic!("expected cancellation"),
         }

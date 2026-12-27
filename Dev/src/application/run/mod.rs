@@ -13,12 +13,14 @@
 //! `roots` opens root phrases, `archive` refreshes the sync-mode archive after a successful apply.
 
 pub mod archive;
+pub mod diagnostics;
 /// Focused pipeline smoke and safety checks; test fixtures do not ship in the binary.
 #[cfg(test)]
 pub mod e2e;
 pub mod history;
 pub mod local;
 pub mod peer;
+pub mod recovery;
 pub mod roots;
 pub mod watch;
 
@@ -129,7 +131,9 @@ pub fn effective_scan_opts(
     // Three sampled windows cannot attribute a mid-file edit. Block-enabled
     // pairs measure both sides in full, including on archive refresh. Never
     // promote a historic sample or a cached transfer receipt into authority.
-    if scan::ssh_blocks::uses_full_evidence(job.delta, sv.as_ref(), tv.as_ref()) {
+    if job.shared_history
+        || scan::ssh_blocks::uses_full_evidence(job.delta, sv.as_ref(), tv.as_ref())
+    {
         opt.hash = true;
         opt.sampled = false;
         opt.use_cache = false;

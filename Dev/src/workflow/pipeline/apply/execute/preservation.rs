@@ -154,13 +154,67 @@ where
     Ok(())
 }
 
+/// An interrupted exclusive OPEN may have left an empty file with this
+/// transfer's random token. Preserve it without writing through the name.
+/// An unexpected payload, link or changed parent blocks the transfer.
+pub(super) fn recover_create(
+    sh: &Shared<'_>,
+    op: &Op,
+    stage: &crate::fs::vfs::PartialStage,
+    pp: &PhaseProgress<'_>,
+) -> std::io::Result<()> {
+    use crate::pipeline::apply::recovery::inspect;
+    let (exec, _) = sh.exec_other(&op.side);
+    let root = exec.as_ref();
+    let name = stage.relative(&op.path, false)?;
+    let path = name.as_str();
+    sh.checkpoint(pp)?;
+    let refuse = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Unexpected SSH staging file after reconnect. Left untouched. Run Compare again",
+        )
+    };
+    match inspect(root, path)? {
+        None => (),
+        Some(0) => {
+            let retained = format!(
+                "{}/interrupted-{}",
+                sh.in_root_keep_rel,
+                crate::fs::vfs::random_name_token()?
+            );
+            if inspect(root, &retained)?.is_some() {
+                return Err(refuse());
+            }
+            sh.ensure_dir(&op.side, exec, &sh.in_root_keep_rel)?;
+            sh.check_before_mutation()?;
+            if inspect(root, &retained)?.is_some()
+                || inspect(root, path)? != Some(0)
+                || root.open_read(path)?.read(&mut [0])? != 0
+            {
+                return Err(refuse());
+            }
+            root.rename_noreplace(path, &retained)?;
+            sh.note_in_root_preservation(&op.side);
+            sh.ctx.log(
+                crate::model::event::LogLevel::Info,
+                "apply",
+                format!("Preserved empty SSH stage after a lost CREATE reply: {retained}"),
+            );
+        }
+        Some(_) => return Err(refuse()),
+    }
+    sh.checkpoint(pp)?;
+    sh.check_before_mutation()
+}
+
 pub(super) fn preserve(
     shared: &Shared,
     operation: &Op,
     destination_vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     reason: &str,
     newer: Option<(&LocalRoot, &RootRelativePath)>,
-    replacement: Option<&dyn crate::fs::vfs::WriteStaged>,
+    check_replacement: Option<&mut dyn FnMut() -> std::io::Result<()>>,
     progress: &PhaseProgress,
 ) -> std::io::Result<()> {
     if let Some(root) = shared.local_root_of(&operation.side) {
@@ -213,8 +267,8 @@ pub(super) fn preserve(
     }
     shared.check_before_mutation()?;
     // Directory preparation and the lease check can themselves reconnect.
-    if let Some(stage) = replacement {
-        stage.check_publish_session()?;
+    if let Some(check) = check_replacement {
+        check()?;
     }
     destination_vfs.rename_noreplace(&operation.path, &retained_relative)?;
     shared.note_in_root_preservation(&operation.side);

@@ -79,7 +79,7 @@ pub fn compare_peer_job_detailed(
         configuration.source_path(),
         &options,
         ctx,
-        Phase::ScanSource,
+        scan::ScanStage::Source,
     )?;
     let archive =
         crate::run::load_comparison_archive(configuration, &options, &s.header, &t.header, ctx)?;
@@ -111,7 +111,7 @@ fn reject_peer_snapshots_from_another_host_root_or_evidence_tier() {
 
     let root = Arc::new(MemVfs::new("peer-scan")) as Arc<dyn Vfs>;
     let opt = scan_opts(&Job::default());
-    let mut header = scan::scan_root(&root, &opt, &RunCtx::null(), Phase::ScanTarget)
+    let mut header = scan::scan_root(&root, &opt, &RunCtx::null(), scan::ScanStage::Target)
         .unwrap()
         .header;
     let (path, host) = (header.root.clone(), header.host.clone());

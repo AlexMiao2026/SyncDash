@@ -587,6 +587,7 @@ pub fn compare(
             target_unread_paths: unread_paths(target),
             source_unread_entries: suppressed_entries(source, &unread),
             target_unread_entries: suppressed_entries(target, &unread),
+            shared_history: None,
         },
         ops,
     }

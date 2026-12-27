@@ -42,73 +42,130 @@
           <button class="btn" id="autoscan" aria-pressed="false">AutoScan</button>
         </div>
       </header>
-      <div class="pathline">
-        <div class="prow">
-          <label class="plabel" for="source">Source</label><input type="text" id="source" readonly>
-          <button class="pbtn" data-demo="Source folder" aria-label="Browse source">…</button>
-          <button class="pbtn" data-demo="Swap roots" aria-label="Swap roots">⇄</button>
-          <label class="plabel" for="target">Target</label><input type="text" id="target" readonly>
-          <button class="pbtn" data-demo="Target folder" aria-label="Browse target">…</button>
-          <select class="target-sel" aria-label="Choose target" hidden></select>
+      <div class="workspace-content">
+        <div class="pathline">
+          <div class="prow">
+            <label class="plabel" for="source">Source</label><input type="text" id="source" readonly>
+            <button class="pbtn" data-demo="Source folder" aria-label="Browse source">…</button>
+            <button class="pbtn" data-demo="Swap roots" aria-label="Swap roots">⇄</button>
+            <label class="plabel" for="target">Target</label><input type="text" id="target" readonly>
+            <button class="pbtn" data-demo="Target folder" aria-label="Browse target">…</button>
+            <select class="target-sel" aria-label="Choose target" hidden></select>
+          </div>
+          <div class="pwarn" hidden>
+            <div class="vnote"><svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span></span></div>
+          </div>
+          <div class="cfgline">
+            <button class="cfgpill" id="history"><span class="ck">History</span><span id="history-mode">Local</span></button>
+            <button class="cfgpill" data-demo="Filters"><span class="ck">Filters</span>2 excluded</button>
+            <button class="cfgpill" data-demo="Behavior"><span class="ck">Conflicts</span>report</button>
+            <button class="cfgpill" data-demo="Behavior"><span class="ck">Versioning</span>on</button>
+            <button class="cfgpill" data-demo="Guardrails"><span class="ck">Gates</span>≤50% del · ≥10% free</button>
+            <button class="cfgpill" data-demo="AutoScan"><span class="ck">AutoScan</span>off</button>
+          </div>
         </div>
-        <div class="pwarn" hidden>
-          <div class="vnote"><svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span></span></div>
-        </div>
-        <div class="cfgline">
-          <button class="cfgpill" data-demo="Filters"><span class="ck">Filters</span>2 excluded</button>
-          <button class="cfgpill" data-demo="Behavior"><span class="ck">Conflicts</span>report</button>
-          <button class="cfgpill" data-demo="Behavior"><span class="ck">Versioning</span>on</button>
-          <button class="cfgpill" data-demo="Guardrails"><span class="ck">Gates</span>≤50% del · ≥10% free</button>
-          <button class="cfgpill" data-demo="AutoScan"><span class="ck">AutoScan</span>off</button>
+        <div class="compare-workspace-notice view-only" hidden>View only · Compare again before applying changes.</div>
+        <section class="result-bar">
+          <div class="result-bar-primary">
+            <div class="result-bar-tabs">
+              <button class="result-bar-tab is-active" id="differences">Differences <b>12</b></button>
+              <button class="result-bar-tab" id="identical">Identical <b>3</b></button>
+            </div>
+            <div class="result-bar-primary-actions">
+              <button class="btn" data-demo="Export CSV">Export CSV</button>
+              <button class="btn danger result-bar-forget" data-demo="Forget Result">Forget Result</button>
+            </div>
+          </div>
+          <div class="result-bar-query">
+            <div class="result-bar-search-wrap"><input type="search" class="result-bar-search" aria-label="Search paths" placeholder="Search paths…" id="search"></div>
+            <button class="btn" data-demo="Advanced Filters">Advanced Filters</button>
+          </div>
+          <div class="result-bar-view">
+            <button class="btn result-bar-folder-fold" id="fold" aria-label="Toggle all folders">↕ <span>Collapse Folders</span></button>
+            <div class="segmented-control"><button class="segmented-option is-active" id="tree">Tree</button><button class="segmented-option" id="list">List</button></div>
+            <div class="segmented-control"><button class="segmented-option is-active" id="relative">Relative</button><button class="segmented-option" id="full">Full</button></div>
+          </div>
+          <div class="result-bar-scope">
+            <div class="result-bar-scope-description"><b class="result-bar-scope-title">Run Scope</b><span class="result-bar-scope-badge is-neutral"></span></div>
+            <dl class="result-bar-scope-counts"></dl>
+            <button class="btn" id="clear">Clear Scope</button>
+          </div>
+        </section>
+        <div class="results-layout">
+          <aside class="run-scope-panel">
+            <div class="run-scope-head">
+              <span>Run Scope</span>
+              <button class="run-scope-clear-all">Clear Scope</button>
+              <button class="icon-btn run-scope-toggle" aria-label="Toggle Run Scope" aria-expanded="true">☰</button>
+            </div>
+            <div class="run-scope-body">
+              <button class="run-scope-any on">Any Result Type <span>12</span></button>
+              <section class="run-scope-section"><h2 class="run-scope-section-title">Planned actions</h2><div id="actions" class="run-scope-facets"></div></section>
+              <section class="run-scope-section"><h2 class="run-scope-section-title">Reports</h2><div id="reports" class="run-scope-facets"></div></section>
+              <section class="run-scope-section"><h2 class="run-scope-section-title">Folders</h2><div id="folders"></div></section>
+            </div>
+          </aside>
+          <div class="results-viewport"></div>
         </div>
       </div>
-      <div class="compare-workspace-notice view-only" hidden>View only · Compare again before applying changes.</div>
-      <section class="result-bar">
-        <div class="result-bar-primary">
-          <div class="result-bar-tabs">
-            <button class="result-bar-tab is-active" id="differences">Differences <b>12</b></button>
-            <button class="result-bar-tab" id="identical">Identical <b>3</b></button>
+      <section class="logpanel" hidden aria-label="Run log and recovery">
+        <div class="lp-head">
+          <div class="segmented-control" aria-label="Run information">
+            <button class="segmented-option is-active" aria-pressed="true" data-inspect="events">Run log</button>
+            <button class="segmented-option" aria-pressed="false" data-inspect="snapshots">History</button>
+            <button class="segmented-option" aria-pressed="false" data-inspect="recovery">Recovery</button>
+            <button class="segmented-option" aria-pressed="false" data-inspect="connections">Connections</button>
           </div>
-          <div class="result-bar-primary-actions">
-            <button class="btn" data-demo="Export CSV">Export CSV</button>
-            <button class="btn danger result-bar-forget" data-demo="Forget Result">Forget Result</button>
+          <button class="btn" id="reload-inspection">Refresh</button>
+          <button class="btn" id="check-inspection" hidden>Check sizes</button>
+          <button class="btn" id="close-inspection">Close</button>
+        </div>
+        <div id="events" class="logempty">Last compare · 12 differences, 3 identical files.</div>
+        <div class="inspection" id="snapshots" hidden>
+          <div class="inspection-title"><strong>Shared sync history</strong><button class="btn" id="load-snapshots">Read both folders</button></div>
+          <p>Each version records what both folders agreed on. This check reads the history on both devices.</p>
+          <div id="sample-versions" hidden>
+            <details open>
+              <summary><b>Version 4 · Windows</b><span>Today at 2:18 PM · 320 files · 85 MiB</span></summary>
+              <p>2 conflicts at Compare. Review the run log on the device that started the sync.</p>
+            </details>
+            <details>
+              <summary><b>Version 3 · macOS</b><span>Today at 1:26 PM · 318 files · 83 MiB</span></summary>
+              <p>No conflicts at Compare.</p>
+            </details>
           </div>
         </div>
-        <div class="result-bar-query">
-          <div class="result-bar-search-wrap"><input type="search" class="result-bar-search" aria-label="Search paths" placeholder="Search paths…" id="search"></div>
-          <button class="btn" data-demo="Advanced Filters">Advanced Filters</button>
+        <div class="inspection" id="recovery" hidden>
+          <div class="inspection-title"><strong>Transfer recovery</strong><span>All jobs on this device · 2 records</span></div>
+          <p>Keep partial files in place. To resume, run Compare on the original device, review changes and choose Apply.</p>
+          <details open>
+            <summary><b>Audio/Session 09.wav</b><span>Checkpoint · 24 MiB of 64 MiB</span></summary>
+            <p>To target · Windows studio · Last confirmed prefix</p>
+            <code>Audio/.syncdash.tmp.64be4e301ad09c857c02b71c33cedaf7</code>
+            <div class="inspection-actions"><button class="btn" id="open-recovery-job">Open job</button></div>
+          </details>
+          <details>
+            <summary><b>Footage/scene 2.mov</b><span>Needs review · 8 MiB confirmed</span></summary>
+            <p>The prior version changed. The private file was kept for inspection.</p>
+          </details>
         </div>
-        <div class="result-bar-view">
-          <button class="btn result-bar-folder-fold" id="fold" aria-label="Toggle all folders">↕ <span>Collapse Folders</span></button>
-          <div class="segmented-control"><button class="segmented-option is-active" id="tree">Tree</button><button class="segmented-option" id="list">List</button></div>
-          <div class="segmented-control"><button class="segmented-option is-active" id="relative">Relative</button><button class="segmented-option" id="full">Full</button></div>
+        <div class="inspection" id="connections" hidden>
+          <div class="inspection-title"><strong>Connection diagnostics</strong><span>Selected run · 1 reconnect</span></div>
+          <p>Windows studio · Target · SSH</p>
+          <details open>
+            <summary><b>Connection closed</b><span>18:04:23 · Target</span></summary>
+            <p>Retry 1 in 250 ms. Check the network route and SSH service if this repeats.</p>
+          </details>
+          <details>
+            <summary><b>Reconnected</b><span>18:04:25 · Target</span></summary>
+            <p>Root and lease verified on attempt 1. The transfer can continue.</p>
+          </details>
         </div>
-        <div class="result-bar-scope">
-          <div class="result-bar-scope-description"><b class="result-bar-scope-title">Run Scope</b><span class="result-bar-scope-badge is-neutral"></span></div>
-          <dl class="result-bar-scope-counts"></dl>
-          <button class="btn" id="clear">Clear Scope</button>
-        </div>
+        <span class="inspection-notice" role="status"></span>
       </section>
-      <div class="results-layout">
-        <aside class="run-scope-panel">
-          <div class="run-scope-head">
-            <span>Run Scope</span>
-            <button class="run-scope-clear-all">Clear Scope</button>
-            <button class="icon-btn run-scope-toggle" aria-label="Toggle Run Scope" aria-expanded="true">☰</button>
-          </div>
-          <div class="run-scope-body">
-            <button class="run-scope-any on">Any Result Type <span>12</span></button>
-            <section class="run-scope-section"><h2 class="run-scope-section-title">Planned actions</h2><div id="actions" class="run-scope-facets"></div></section>
-            <section class="run-scope-section"><h2 class="run-scope-section-title">Reports</h2><div id="reports" class="run-scope-facets"></div></section>
-            <section class="run-scope-section"><h2 class="run-scope-section-title">Folders</h2><div id="folders"></div></section>
-          </div>
-        </aside>
-        <div class="results-viewport"></div>
-      </div>
-      <div class="logpanel" hidden><div class="lp-head">Run log · Sample history</div><div class="logempty">Last compare · 12 differences, 3 identical files.</div></div>
       <footer class="status"><div class="status-primary"><span class="statusmsg" role="status"></span><span class="counts"></span><span>100%</span></div></footer>
     </main>
   </div>
-  <dialog class="demo-dialog"><h2></h2><p></p><form method="dialog"><button class="btn primary">Close preview</button></form></dialog>
+  <dialog class="demo-dialog"><h2></h2><p></p><label id="share-setting" hidden><input type="checkbox"> Share sync history across devices</label><form method="dialog"><button class="btn primary">Close preview</button></form></dialog>
 </body>
 </html>

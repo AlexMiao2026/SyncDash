@@ -2,6 +2,17 @@
 
 use serde::Serialize;
 
+#[derive(serde::Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+pub(crate) struct InspectionTarget {
+    pub(crate) job_id: String,
+    pub(crate) config_revision: String,
+    #[ts(type = "number")]
+    pub(crate) target_index: usize,
+}
+
 #[derive(Serialize, ts_rs::TS)]
 #[cfg_attr(feature = "export-types", ts(export))]
 #[ts(export_to = "../Dev/typescript/core/types/generated/")]
@@ -13,6 +24,8 @@ pub(crate) struct JobDto {
     pub(crate) source: String,
     /// Derived from the root phrase; no separate host field may duplicate that authority.
     pub(crate) is_peer_job: bool,
+    pub(crate) shared_history: bool,
+    pub(crate) ssh_checks: Vec<bool>,
     pub(crate) versioning: bool,
     pub(crate) delta: bool,
     #[ts(type = "number | null")]

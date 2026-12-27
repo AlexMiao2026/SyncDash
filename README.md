@@ -18,6 +18,7 @@ SyncDash supports local folders, mounted shares, [cloud folders over OpenSSH](#c
 - BLAKE3 evidence, move detection, optional FastCDC delta transfer and changed-block SSH updates, write verification, and a durable hash cache.
 - Atomic staged writes, root leases, disk-space and deletion-ratio checks, trash, optional versioning, and dry-run defaults.
 - FFS-compatible include/exclude masks, Unicode normalization, case handling, Windows-name validation, symlink policies, and Unix-mode preservation.
+- Optional shared two-way history, a transfer recovery center, read-only SSH diagnostics and per-run reconnect events.
 - A React 19 desktop UI for jobs, Compare, Run Scope, review, Apply, AutoScan, progress, logs, and CSV export.
 - Hub-and-spoke synchronization through ordinary local/VFS roots or a `peer://` root whose far-side SyncDash scans and applies locally.
 
@@ -119,13 +120,14 @@ Other commands manage territories and generated jobs, credentials and backend ca
 Jobs are TOML files in `%APPDATA%\syncdash\jobs\` on Windows and `~/.config/syncdash/jobs/` on macOS and Linux:
 
 ```toml
-schema = 4
+schema = 5
 job_id = "0123456789abcdef0123456789abcdef"
 mode = "sync"
 source = 'D:\Data\Photos'
 targets = ['ssh://studio/srv/photos']
 archive = 'D:\SyncDash\archives\photos.jsonl'
 
+# shared_history = true                # opt in on both clients with new local archives
 # rigor = "standard"                    # quick | fast | balanced | standard | paranoid
 # evidence = "sampled"                  # none | sampled | full
 # include = ["*"]
@@ -138,7 +140,7 @@ archive = 'D:\SyncDash\archives\photos.jsonl'
 # autoscan_auto_apply = false
 ```
 
-`targets` is the only current target authority and contains at least one root. The registry assigns `job_id`; identity survives rename but changes after delete/recreate. Schema v1-v3 jobs migrate on load to canonical targets, AutoScan names, evidence policy, and current filters. Saving writes schema 4, while newer unknown schemas are refused rather than rewritten without fields this build cannot understand.
+`targets` is the only current target authority and contains at least one root. The registry assigns `job_id`; identity survives rename but changes after delete/recreate. Schema v1-v3 jobs migrate on load to canonical targets, AutoScan names, evidence policy, and current filters. Schema 4 jobs keep their existing settings and local history. Saving writes schema 5. Upgrade all clients that open these jobs before saving. Older versions may refuse the new schema.
 
 Each target has an independent Compare/Apply scope. Editing or swapping roots persists the exact selected target and invalidates evidence whose configuration revision no longer matches. Use one target per `sync` job or peer job.
 
@@ -176,6 +178,21 @@ For a Linux VM, use the absolute path visible to the server's SFTP account. Stan
 
 For `ssh://` servers advertising `statvfs@openssh.com` version 2, **cred test** reports available space and Apply checks the writing side before transferring file data. SyncDash uses a separate connection and counts only space available to the login account. Allow for the full staging file and retained originals. Check account quotas separately. A changed endpoint, a missing profile or folder, or inconsistent capacity figures block Apply. If the server lacks the extension or the query times out, review the space warning before Apply. A warning can prevent unattended AutoApply.
 
+### Start a two-way sync from either device
+
+Use **Basics → Share sync history across devices** to let a second client pick up the last agreed file states. Ordinary jobs keep their own local archives. For a new shared pair, follow these steps.
+
+1. Upgrade both clients. Start with a reviewed pair of folders. Resolve outstanding deletions, conflicts and interrupted transfers using the original job before switching. A new pair has no previous deletion evidence.
+2. On each device choose **Sync**, a single target, **Report** for conflicts and a new, separate local archive file outside both folders. Keep the old archives for reference. In TOML set `schema = 5`, `shared_history = true` and `on_conflict = "report"`. Local, mounted, SSH and SFTP folders are supported.
+3. Keep the same filters, deletion policy, case handling, symlink policy and mode settings. Each device may use its own folder as Source and the other as Target. Run **Compare**, review the plan and **Apply** on one device. Run a new **Compare** on the other before starting there.
+4. In **Log → History**, choose **Read both folders**. The newest entries show the initiating platform, time, agreed file count and bytes, and conflicts at Compare. The CLI equivalent is `syncdash shared-history photos`. Pass the returned `head` with `--head` and the number already shown with `--offset` for later pages.
+
+If the folders are already identical, the app has no executable rows to approve. The first reviewed change can establish the baseline. To establish it sooner, use `syncdash run photos` to check for zero operations, then explicitly authorize the baseline with `syncdash run photos --apply`. The CLI compares again and can apply new differences, so keep both folders idle for these two commands.
+
+Shared mode reads file contents in full on both sides, including during history refresh. Budget for that traffic. Each new agreement adds a complete metadata snapshot to both `.syncdash/` folders. This includes relative names and digests. File contents, credentials, client logs and resumable transfer receipts stay separate. Keep versioning or backups for restoring actual files. Only use trusted folders. Shared history requires the SFTP hard-link and file flush extensions even if file uploads have `fsync` disabled. A published snapshot can be up to 128 MiB, and a pair supports up to 99,999 generations. There is no automatic pruning.
+
+Keep each client's archive and the internal metadata on both sides. A missing generation, incompatible settings or a damaged latest snapshot can block sync. If publication stops between folders, protect both copies and restore consistent metadata from a verified backup before comparing again. Avoid deleting the history to clear a warning.
+
 ### Changed-block updates
 
 1. Make the matching `syncdash` CLI available on the server's noninteractive SSH PATH. The account must allow the read-only `syncdash ssh-blocks` command as well as the SFTP subsystem. Check it with `syncdash cred test "ssh://studio/srv/Audio|blocks"`, even for an empty folder. SyncDash never installs it for you.
@@ -192,6 +209,8 @@ The **Progress** window shows large SSH files (1 MiB or more), their direction, 
 
 **While Apply is running**, keep SyncDash open. After both roots are locked, interrupted `ssh://` and `sftp://` transfers retry transient failures automatically. The delay starts at 250 ms and reaches 30 seconds between attempts. There is no attempt limit while Apply owns both leases. You can cancel while waiting. Initial connections and Compare still have bounded retries. Progress logs show the resumed byte offset.
 
+If SSH drops just before publication, Apply checks the sealed file again on the new connection. It rechecks the source, any existing file awaiting replacement and both leases. If the server created an empty private file but its reply was lost, SyncDash keeps that file in the destination's `.syncdash/trash/` and starts a new stage. Unexpected contents or a substituted link block that copy. Lost replies to final publication, moves or deletes require a fresh Compare.
+
 **After cancellation or restart**, reconnect from the same machine and account. Run a fresh **Compare**, review the remaining changes and choose **Apply**. Saved results remain available for inspection. They cannot start writes after a restart.
 
 - For regular copies and updates of at least 1 MiB between a local folder and an SSH folder, or two SSH folders, Apply checks for a saved private staging file. Keep the SyncDash data directory and the private staging files intact until recovery finishes.
@@ -206,6 +225,20 @@ Outside full-evidence mode, quick and sampled scans can still miss changes to ot
 When a file is edited on one side and deleted on the other, applying unrelated changes keeps that conflict visible. Resolve it by choosing the file contents to keep on both sides or removing the file from both. Compare again to verify the choice.
 
 Tailscale can provide the network route to an ordinary SSH server. [Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh) also has its own access policy. A connected network alone does not establish SFTP access or extension support. Check the actual destination with `cred test`. See [OpenSSH client configuration](https://man.openbsd.org/ssh_config) for host aliases and jump hosts.
+
+### Inspect interrupted transfers and connections
+
+- **Log → Recovery** lists saved transfer receipts on this device even when offline. **Check sizes** contacts the selected job and checks matching stages on the current page. The recorded offset may lag the bytes already staged. **Open job** selects the saved job and target when still available. Review a fresh **Compare** and choose **Apply** to verify and resume. An invalid or rejected receipt does not authorize a write.
+- **Log → Connections → Test connection** checks the selected SSH folders and separates connection time from folder lookup. This read-only check cannot prove write permission or available space. The panel shows support for hard links, file flushes and space queries. Use `cred test` for further server details. Select a recorded run to inspect its disconnects, retry attempts and recoveries without reconnecting.
+- Use zero-based `--target-index` for another target. History, recovery and connection event queries support `--offset`. Older logs may lack structured reconnect events.
+
+```sh
+syncdash recovery
+syncdash recovery --check photos --target-index 0
+syncdash diagnose photos
+syncdash logs list
+syncdash logs connections RECORD_ID
+```
 
 ## Roots and peer execution
 

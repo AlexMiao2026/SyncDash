@@ -83,11 +83,21 @@ fn read_capabilities_resolved(
     );
     use crate::pipeline::guard::caps::{cap_report_read, CapItem, CapSeverity};
     let blocks = scan::ssh_blocks::uses_full_evidence(job.delta, source.as_ref(), target.as_ref());
-    if blocks {
+    if blocks || job.shared_history {
         query.hash = true;
         query.sampled = false;
     }
     let mut report = cap_report_read(&query, &source.caps(), &target.caps());
+    if job.shared_history {
+        report.items.push(CapItem {
+            feature: "Shared history".into(),
+            side: "both".into(),
+            severity: CapSeverity::Info,
+            requested: "switch initiating devices".into(),
+            actual: "verified agreement on both roots".into(),
+            effect: "Compare and refresh read every file in full. Apply stores a private file list on both roots".into(),
+        });
+    }
     if blocks {
         report.items.push(CapItem {
             feature: "SSH delta".into(),
@@ -161,10 +171,16 @@ fn compare_once(
         }
         _ => false,
     };
+    let pair = super::super::archive::shared::Pair {
+        job,
+        source: sv,
+        target: tv,
+    };
+    let shared = job.shared_history.then(|| pair.observe()).transpose()?;
     let (mut s, mut t) = schedule_scans(
         same_local_volume,
-        || scan::scan_root(sv, opt, ctx, Phase::ScanSource),
-        || scan::scan_root(tv, opt, ctx, Phase::ScanTarget),
+        || scan::scan_root(sv, opt, ctx, scan::ScanStage::Source),
+        || scan::scan_root(tv, opt, ctx, scan::ScanStage::Target),
     )?;
     // The consented degradations ride on the snapshot itself — a table must say how its
     // evidence was gathered
@@ -185,7 +201,18 @@ fn compare_once(
             n.degraded = lines_for("target");
         }
     }
-    let archive = super::super::load_comparison_archive(job, opt, &s.header, &t.header, ctx)?;
+    let (archive, revision) = match shared {
+        Some(view) => {
+            if view.table.is_none() {
+                ctx.log(crate::model::event::LogLevel::Warn, "archive", "First shared Compare. Review missing files before Apply establishes the baseline");
+            }
+            (view.table, Some(view.revision))
+        }
+        None => (
+            super::super::load_comparison_archive(job, opt, &s.header, &t.header, ctx)?,
+            None,
+        ),
+    };
     // Escalation and full-file checks extend the totals as work is discovered.
     let pp = crate::obs::progress::PhaseProgress::begin(
         ctx,
@@ -243,6 +270,10 @@ fn compare_once(
         );
         return Ok(None);
     }
+    if let Some(expected) = &revision {
+        pair.unchanged(expected)?;
+    }
+    plan.header.shared_history = revision;
     pp.finish()?;
     Ok(Some(CompareOutcome {
         plan,

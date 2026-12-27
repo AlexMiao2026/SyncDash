@@ -12,6 +12,12 @@ use super::execute::schedule::{run_class, Counters, Shared};
 use super::lease::{finish_root, ApplyLeaseGuard};
 use super::ApplyOptions;
 
+// Small SSH updates cannot enter either whole-file delta implementation.
+// Keep them on the bounded streaming pool. Missing sizes stay conservative.
+fn serial_delta_update(ssh: bool, size: Option<u64>) -> bool {
+    !ssh || size.is_none_or(|n| n >= crate::model::chunk::DELTA_MIN_SIZE)
+}
+
 /// Execute five ordered mutation classes over a backend pair with progress and cancellation.
 /// Delta updates remain serial because each may hold two files up to the 1 GiB delta cap in memory.
 pub(super) fn execute(
@@ -21,6 +27,7 @@ pub(super) fn execute(
     opt: &ApplyOptions,
     ctx: &RunCtx,
     published: Option<&Mutex<super::PublishedCopies>>,
+    mut history: Option<&mut dyn super::LeasedHistory>,
 ) -> ApplyOutcome {
     let validation = super::validation::validate_operation_paths(ops).and_then(|recreations| {
         super::validation::validate_operation_name_rules(
@@ -93,9 +100,13 @@ pub(super) fn execute(
     }
 
     for (side, root) in [(Side::Source, source), (Side::Target, target)] {
-        if let Some(reason) =
-            crate::pipeline::guard::roots::write_blocker(side, root.as_ref(), ops, opt.fsync)
-        {
+        if let Some(reason) = crate::pipeline::guard::roots::write_blocker(
+            side,
+            root.as_ref(),
+            ops,
+            opt.fsync,
+            history.is_some(),
+        ) {
             ctx.log(crate::model::event::LogLevel::Error, "apply", reason);
             pp.fail();
             return ApplyOutcome {
@@ -164,6 +175,20 @@ pub(super) fn execute(
         ApplyLeaseGuard::new(ls, lt, ctx)
     };
 
+    if let Some(history) = history.as_deref_mut() {
+        if let Err(error) = history.before(lease_guard.generations()) {
+            crate::log_error!("apply", "Shared history refused Apply: {error}");
+            pp.error("", "check-history", "", &error.to_string());
+            let errors = 1 + lease_guard.finish(&pp);
+            pp.fail();
+            return ApplyOutcome {
+                skipped: ops.len() as u64,
+                errors,
+                ..Default::default()
+            };
+        }
+    }
+
     let central_trash_root = if source_trash_ok || target_trash_ok {
         match crate::fs::local_root::LocalRoot::create(trash) {
             Ok(root) => Some(root),
@@ -219,11 +244,16 @@ pub(super) fn execute(
     let mut chmods: Vec<&Op> = Vec::new();
     let mut deletes: Vec<&Op> = Vec::new();
     let mut deldirs: Vec<&Op> = Vec::new();
+    let ssh = source.caps().protocol == "sftp" || target.caps().protocol == "sftp";
     for op in ops {
         match op.action {
             Action::Move => moves.push(op),
             Action::Copy | Action::Update => {
-                if opt.delta && op.action == Action::Update && op.link.is_none() {
+                if opt.delta
+                    && op.action == Action::Update
+                    && op.link.is_none()
+                    && serial_delta_update(ssh, op.size)
+                {
                     copies_delta.push(op);
                 } else {
                     copies.push(op);
@@ -317,6 +347,22 @@ pub(super) fn execute(
         &acc,
     );
     let done = acc.done.load(Ordering::Relaxed);
+    if let (Some(history), Some(copies)) = (history, published) {
+        if acc.errors.load(Ordering::Relaxed) == 0 && !ctx.ctl.cancelled() {
+            let verify = || {
+                lease_guard.checkpoint(&pp)?;
+                lease_guard.check_before_mutation()
+            };
+            let result = verify().and_then(|_| history.publish(&copies.lock().unwrap(), &verify));
+            if let Err(error) = result {
+                if !crate::obs::progress::is_cancelled(&error) || !ctx.ctl.cancelled() {
+                    crate::log_error!("apply", "Shared history publication failed: {error}");
+                    pp.error("", "publish-history", "", &error.to_string());
+                    acc.errors.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+    }
     let lease_errors = lease_guard.finish(&pp);
     let recorded = u64::from(acc.lease_failure_recorded.load(Ordering::Relaxed));
     let mut out = ApplyOutcome {
@@ -392,5 +438,20 @@ fn finalize_version_side(
             "leaving the unindexed version staging directory under {} because root-lock ownership was lost",
             store_path(root)
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::serial_delta_update;
+    use crate::model::chunk::DELTA_MIN_SIZE;
+
+    #[test]
+    fn only_known_small_ssh_updates_leave_the_serial_delta_lane() {
+        assert!(!serial_delta_update(true, Some(0)));
+        assert!(!serial_delta_update(true, Some(DELTA_MIN_SIZE - 1)));
+        assert!(serial_delta_update(true, Some(DELTA_MIN_SIZE)));
+        assert!(serial_delta_update(true, None));
+        assert!(serial_delta_update(false, Some(1)));
     }
 }

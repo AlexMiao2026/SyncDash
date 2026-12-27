@@ -11,6 +11,7 @@ mod binding;
 mod paths;
 mod publish;
 mod refresh;
+pub(super) mod shared;
 mod target;
 
 #[cfg(test)]
@@ -19,6 +20,7 @@ mod tests;
 pub use binding::matches_snapshots;
 pub(super) use binding::{check as check_binding, job_binding};
 pub(crate) use refresh::refresh_archive_with;
+pub use shared::timeline::{shared_history, SharedPage, SharedVersion, WriterPlatform};
 
 use self::target::ArchiveTarget;
 

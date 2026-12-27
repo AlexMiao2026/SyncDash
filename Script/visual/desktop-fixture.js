@@ -12,7 +12,7 @@
   const MiB = 1024 * 1024;
 
   const defaults = {
-    schema: 4, source: '', targets: [''], archive: null, mode: 'mirror', rigor: 'standard',
+    schema: 5, shared_history: false, source: '', targets: [''], archive: null, mode: 'mirror', rigor: 'standard',
     evidence: null, use_cache: null, escalate: null, verify_writes: null, case_sensitive: false,
     symlinks: 'exclude', versioning: true, require_marker: false, min_free_pct: 0.01,
     max_delete_ratio: 0.5, fsync: true, on_conflict: 'report', max_conflicts: -1, sync_mode: false,
@@ -20,15 +20,17 @@
     autoscan_interval_secs: 60, autoscan_auto_apply: false,
   };
   const jobs = state === 'empty' ? [] : workspaceSample.jobs.map(([name, mode, source, ...targets], index) => ({
-    ...defaults, name, mode, source, targets, job_id: 'studio-' + index,
-    config_revision: 'revision-' + index, is_peer_job: false,
+    ...defaults, name, mode, source,
+    targets: state === 'inspection' && index === 0 ? ['ssh://studio/srv/Audio'] : targets,
+    shared_history: state === 'inspection' && index === 0, job_id: 'studio-' + index,
+    config_revision: 'revision-' + index, is_peer_job: false, ssh_checks: targets.map(phrase => phrase.startsWith('ssh://') || (state === 'inspection' && index === 0)),
     archive: mode === 'sync' ? '/Studio/.syncdash-archive' : null,
   }));
   const records = jobs.slice(0, 2).map(({ name, job_id }, index) => ({
     schema: 2, record_id: 'history-' + index, ts_ms: now - (index ? 86_400_000 : 120_000),
     subject: { job_name: name, binding: { kind: 'registered', job_id }, target_index: 0 },
     kind: 'apply', done: index ? 314 : 28, skipped: 0, errors: 0, bytes: (index ? 1250 : 350) * MiB,
-    elapsed_ms: index ? 210_000 : 12_000, cancelled: false, artifacts: { kind: 'summary_only' },
+    elapsed_ms: index ? 210_000 : 12_000, cancelled: false, artifacts: state === 'inspection' && index === 0 ? { kind: 'directory', run_id: 'demo-run' } : { kind: 'summary_only' },
     warnings: 0, ops_found: null, finished: true,
   }));
   const identical = workspaceSample.identical.map(([path, size]) => ({
@@ -157,11 +159,11 @@
       case 'list_jobs': return jobs;
       case 'jobs_dir': return '/Preview/Jobs';
       case 'get_job': {
-        const { name, config_revision, is_peer_job, ...job } = jobs.find(entry => entry.name === args.name);
+        const { name, config_revision, is_peer_job, ssh_checks, ...job } = jobs.find(entry => entry.name === args.name);
         return { name, job_id: job.job_id, job, peer_link: null, config_revision };
       }
       case 'default_job': return defaults;
-      case 'job_file_schema': return { on_disk: 4, current: 4 };
+      case 'job_file_schema': return { on_disk: 5, current: 5 };
       case 'junk_presets': return [];
       case 'inspect_paths': return {
         source: pathInfo(args.source), target: pathInfo(args.target), warnings: [],
@@ -169,6 +171,39 @@
       };
       case 'latest_run_records': return records.map(record => ({ job_id: record.subject.binding.job_id, record }));
       case 'log_runs': return records.filter(r => !args.jobId || args.jobId === r.subject.binding.job_id);
+      case 'log_artifact': return [];
+      case 'recovery_transfers': {
+        const item = {
+          receipt: 'transfer-a', updated_ms: now, job: 'Studio library', job_id: 'studio-0', target_index: 0, side: 'target', status: 'checkpoint',
+          destination: 'ssh://studio/srv/Audio', stage: 'Audio/.syncdash.tmp.Session.9b4d', path: 'Audio/Session 09.wav',
+          confirmed: 24 * MiB, size: 64 * MiB, staged_bytes: args.check ? 26 * MiB : null, note: null,
+        };
+        return { total: 3, items: args.offset === 0 ? [item, {
+          ...item, path: 'Exports/' + 'abcdefgh'.repeat(18) + '.mov', status: 'rejected', receipt: 'rejected-b',
+        }] : [{ ...item, receipt: 'rejected-c', path: null, confirmed: null, size: null, status: 'unreadable',
+          note: 'The receipt is unreadable.', stage: null, job: null, destination: null, side: null }] };
+      }
+      case 'connection_timeline': return {
+        total: 2, interruptions: 1, restored: 1, unreadable_lines: 0,
+        entries: [
+          { ts_ms: now, side: 'target', attempt: 1, delay_ms: 250,
+            diagnostic: { state: 'retrying', issue: 'channel_closed', elapsed_ms: 0 } },
+          { ts_ms: now + 1270, side: 'target', attempt: 1, delay_ms: null,
+            diagnostic: { state: 'restored', issue: 'channel_closed', elapsed_ms: 1270 } },
+        ],
+      };
+      case 'shared_history': return {
+        total: 2, head: 'example', versions: args.offset > 0 ? [
+          { generation: 1, platform: 'macos', recorded_ms: now - 3600_000, files: 1, bytes: 83 * MiB, conflicts: 0 },
+        ] : [
+          { generation: 2, platform: 'windows', recorded_ms: now, files: 320, bytes: 85 * MiB, conflicts: 2 },
+        ],
+      };
+      case 'probe_connections': return [
+        { side: 'source', protocol: 'sftp', host: 'server', connect_ms: 272, folder_ms: 17, issue: null,
+          features: { hardlink: false, fsync: false, space_query: false } },
+        { side: 'target', protocol: 'ssh', host: 'studio', connect_ms: 420, folder_ms: null, features: null, issue: 'host_key' },
+      ];
       case 'autoscan_status': return {
         active: false, generation: 0, job_id: null, job_name: null, config_revision: null, target_index: null,
         interval_secs: null, auto_apply: false, mode: null, detail: '', latest_ticket_id: 0,

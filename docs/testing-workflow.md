@@ -160,6 +160,30 @@ after changing installed dependencies or other inputs outside the checkout.
 
 Only PASS on all required items clears the checkpoint. Report each other status separately. An optional item cannot turn a required failure green.
 
+## Run history
+
+After selection and authorization, `test:changed` records inventory preparation (which
+can compile Rust), executed groups and the outcome in
+`tools/testing/running-history/YYYY-MM/<runId>.json` and the host's Builder General
+history. Set `RUN_HISTORY_DIR` to an absolute directory to redirect only the host copy.
+Both initial writes must succeed before discovery. Plans and classify previews write
+neither copy.
+
+`npm test` and the `test:rust`, `test:recorded`, `test:integration`, `test:frontend`,
+`test:frontend:audit` and `test:all` scripts also record executions. Nested scripts link
+to their caller. Arguments after npm's `--` reach the last command. Use `--plan` to show
+the steps without executing them, or `npm run test:rust -- -- --list` for Rust discovery.
+With `test:rust` or `test:integration`, Cargo's `--no-run` compiles tests and records a
+build under `tools/builder/running-history/`.
+Direct Cargo and Node checks outside these runners need separate recording.
+
+History cannot authorize a checkpoint or replace a task receipt. A no-change or review-only
+request is `skipped`. Reused receipts report `reusedCases` separately from fresh passes.
+A higher pending floor or unverified lane makes coverage `partial`. Changed inputs make
+it `stale`. The CLI still owns the exit code, diagnostic details and JSON report.
+Run `node --experimental-strip-types --test Script/tests/test-runner.test.mts` to check
+the lifecycle against isolated inputs and a disposable host directory.
+
 ## Separate checks
 
 | Trigger | Procedure and acceptance | Planning cost |

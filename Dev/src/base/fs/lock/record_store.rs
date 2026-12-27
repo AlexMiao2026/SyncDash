@@ -80,7 +80,7 @@ pub(super) fn publish_record<T: Serialize>(
     Ok(())
 }
 
-fn read_anchor(vfs: &Arc<dyn Vfs>) -> std::io::Result<Option<LockAnchor>> {
+pub(super) fn read_anchor(vfs: &Arc<dyn Vfs>) -> std::io::Result<Option<LockAnchor>> {
     let anchor = read_record::<LockAnchor>(vfs, LOCK_NAME)?;
     if let Some(anchor) = &anchor {
         validate_anchor(anchor)?;

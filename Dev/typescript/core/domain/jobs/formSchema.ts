@@ -42,6 +42,11 @@ export const JOB_FORM_FIELDS: FormFieldSpec[] = [
   },
   { key: 'archive', label: 'Archive file', kind: 'file', desc: 'Sync mode only. Choose a local file or leave blank.', help: 'Keep the archive on a local or mounted drive even when syncing over SSH. Use a separate .jsonl file per job. syncdash gen-jobs fills this in for you.' },
   {
+    key: 'shared_history', label: 'Share sync history across devices', kind: 'bool',
+    desc: 'Let either device start a two-way sync.',
+    help: 'Use one target, report conflicts, and choose a separate new local archive file on each device. SyncDash reads both folders in full and stores file names and digests inside both .syncdash folders. Upgrade both devices first.',
+  },
+  {
     key: 'rigor', label: 'Rigor', kind: 'select', opts: ['quick', 'fast', 'balanced', 'standard', 'paranoid', 'custom'],
     desc: 'A preset for the four knobs below. Changing one by hand switches this to custom.',
     help: 'quick = size and time only · fast = sampled digest with cache · balanced = cached comparison plus write verification · standard = fresh sampled evidence · paranoid = fresh full evidence.',

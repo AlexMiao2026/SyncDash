@@ -102,6 +102,79 @@ impl SftpBackend {
         }
     }
 
+    fn create_stage(
+        &self,
+        rel: &str,
+        hint: &WriteHint,
+        mut before_retry: Option<&mut super::StageRecovery<'_>>,
+    ) -> VfsResult<Box<dyn WriteStaged>> {
+        use russh_sftp::protocol::OpenFlags;
+        let conn = self.conn()?;
+        if let Some(ms) = hint.mtime_ms {
+            seconds(ms)?;
+        }
+        let mut sftp = conn.session()?;
+        let mut attempts = 0;
+        let (tmp_rel, tmp_abs, file) = loop {
+            let tmp_rel = super::staged_temp_rel(rel)?;
+            let tmp_abs = self.abs(&tmp_rel);
+            // A restrictive requested mode must never be preceded by a world-readable temp.
+            let attrs = FileAttributes {
+                permissions: hint.mode.map(|_| 0o600),
+                ..attrs_none()
+            };
+            match self.block(
+                "open staged",
+                sftp.open_with_flags_and_attributes(
+                    &tmp_abs,
+                    OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::EXCLUDE,
+                    attrs,
+                ),
+            ) {
+                Ok(file) => break (tmp_rel, tmp_abs, file),
+                Err(error) => {
+                    let Some(check) = before_retry.as_mut() else {
+                        return Err(error);
+                    };
+                    sftp = conn.recover(&sftp, error, attempts)?;
+                    attempts += 1;
+                    // The previous request might have reached the server.
+                    // Never write through that name or replay its CREATE.
+                    let unconfirmed = super::PartialStage::from_temp(&tmp_rel, None)?;
+                    check(&unconfirmed)?;
+                    if !Arc::ptr_eq(&sftp, &conn.session()?) {
+                        return Err(VfsError::new(
+                            VfsErrorKind::Protocol,
+                            "SSH reconnected during the stage check. Run Compare again",
+                        ));
+                    }
+                }
+            }
+        };
+        let mut upload = resume::Upload::default();
+        if attempts > 0 {
+            upload.resumed_at = Some(0);
+        }
+        let dst_abs = self.abs(rel);
+        Ok(Box::new(SftpStaged {
+            connection: conn.clone(),
+            sftp,
+            upload,
+            verified_session: Arc::default(),
+            copier: None,
+            reused: false,
+            tmp_rel,
+            abandoned: self.abandoned.clone(),
+            tmp_abs,
+            dst_abs,
+            file: Some(file),
+            fsync_supported: conn.extensions.fsync.yes(),
+            hint: hint.clone(),
+            committed: false,
+            retain_partial: false,
+        }))
+    }
+
     fn space_support(&self) -> Support {
         if self.connector.spec.scheme == "ssh" {
             self.conn
@@ -231,20 +304,18 @@ pub(super) fn map_sftp_err(what: &str, e: russh_sftp::client::error::Error) -> V
         E::Timeout => VfsError::new(
             VfsErrorKind::Transient,
             format!("{what}: sftp request timed out"),
-        ),
+        )
+        .with_issue(crate::model::event::SshIssue::Timeout),
         other => {
-            let transport = match &other {
-                E::IO(message) | E::UnexpectedBehavior(message) => {
-                    resume::transport_message(message)
-                }
-                _ => false,
+            let issue = match &other {
+                E::IO(message) | E::UnexpectedBehavior(message) => resume::transport_issue(message),
+                _ => None,
             };
-            let kind = if transport {
-                VfsErrorKind::Transient
-            } else {
-                VfsErrorKind::Protocol
-            };
-            VfsError::new(kind, format!("{what}: {other}"))
+            let detail = format!("{what}: {other}");
+            match issue {
+                Some(issue) => VfsError::new(VfsErrorKind::Transient, detail).with_issue(issue),
+                None => VfsError::new(VfsErrorKind::Protocol, detail),
+            }
         }
     }
 }
@@ -320,6 +391,10 @@ impl Vfs for SftpBackend {
         if let Some(conn) = self.conn.get() {
             conn.set_guard(guard);
         }
+    }
+
+    fn check_lease_proof(&self, guard: &super::ReconnectGuard) -> Option<VfsResult<()>> {
+        Some(self.conn().and_then(|conn| conn.check_lease(guard)))
     }
 
     fn abandoned_stages(&self) -> Vec<String> {
@@ -477,47 +552,16 @@ impl Vfs for SftpBackend {
     }
 
     fn open_write(&self, rel: &str, hint: &WriteHint) -> VfsResult<Box<dyn WriteStaged>> {
-        use russh_sftp::protocol::OpenFlags;
-        let conn = self.conn()?;
-        if let Some(ms) = hint.mtime_ms {
-            seconds(ms)?;
-        }
-        let tmp_rel = super::staged_temp_rel(rel)?;
-        let tmp_abs = self.abs(&tmp_rel);
-        let dst_abs = self.abs(rel);
-        let sftp = conn.session()?;
-        let s2 = sftp.clone();
-        let t2 = tmp_abs.clone();
-        // A restrictive requested mode must never be preceded by a world-readable temp.
-        let attrs = FileAttributes {
-            permissions: hint.mode.map(|_| 0o600),
-            ..attrs_none()
-        };
-        let file = self.block("open staged", async move {
-            s2.open_with_flags_and_attributes(
-                t2,
-                OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::EXCLUDE,
-                attrs,
-            )
-            .await
-        })?;
-        Ok(Box::new(SftpStaged {
-            connection: conn.clone(),
-            sftp,
-            upload: resume::Upload::default(),
-            verified_session: Arc::default(),
-            copier: None,
-            reused: false,
-            tmp_rel,
-            abandoned: self.abandoned.clone(),
-            tmp_abs,
-            dst_abs,
-            file: Some(file),
-            fsync_supported: conn.extensions.fsync.yes(),
-            hint: hint.clone(),
-            committed: false,
-            retain_partial: false,
-        }))
+        self.create_stage(rel, hint, None)
+    }
+
+    fn open_transfer_write(
+        &self,
+        rel: &str,
+        hint: &WriteHint,
+        before_retry: &mut super::StageRecovery<'_>,
+    ) -> VfsResult<Box<dyn WriteStaged>> {
+        self.create_stage(rel, hint, Some(before_retry))
     }
 
     fn reopen_write(

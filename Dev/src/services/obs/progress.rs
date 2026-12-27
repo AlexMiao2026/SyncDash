@@ -116,11 +116,21 @@ pub fn is_cancelled(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::Interrupted
 }
 
-/// Everything an engine function needs to carry around. Cloning is cheap (two Arcs).
+/// Display and navigation hints. Root identity and lease evidence remain
+/// the only authority for detecting and adopting a partial transfer.
+pub(crate) struct RunLabel {
+    pub name: String,
+    pub job_id: Option<String>,
+    pub target_index: Option<usize>,
+}
+
+/// Everything an engine function needs to carry around. Cloning shares the
+/// control, event sink and any recorded run label.
 #[derive(Clone)]
 pub struct RunCtx {
     pub ctl: Arc<RunCtl>,
     pub sink: Arc<dyn ProgressSink>,
+    pub(crate) label: Option<Arc<RunLabel>>,
 }
 
 impl RunCtx {
@@ -134,10 +144,15 @@ impl RunCtx {
         RunCtx {
             ctl: RunCtl::new(),
             sink: current().unwrap_or_else(|| Arc::new(NullSink)),
+            label: None,
         }
     }
     pub fn new(ctl: Arc<RunCtl>, sink: Arc<dyn ProgressSink>) -> RunCtx {
-        RunCtx { ctl, sink }
+        RunCtx {
+            ctl,
+            sink,
+            label: None,
+        }
     }
 
     /// A context whose sink records every event, for tests that assert on the emitted stream.

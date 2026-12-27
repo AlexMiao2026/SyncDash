@@ -43,13 +43,19 @@ const HEARTBEAT_POLL_MS: u64 = 250;
 #[cfg(test)]
 const HEARTBEAT_POLL_MS: u64 = 10;
 
+/// A read-only identity for history. Only lease acquisition may create an anchor.
+pub(crate) fn ledger_id(vfs: &Arc<dyn Vfs>) -> std::io::Result<Option<String>> {
+    Ok(record_store::read_anchor(vfs)?.map(|anchor| anchor.ledger_id))
+}
+
 pub struct RootLock {
     vfs: Arc<dyn Vfs>,
     anchor: LockAnchor,
     claim: LockClaim,
     heartbeat_stop: Option<Sender<()>>,
     lease_lost: Arc<AtomicBool>,
-    pub(crate) reconnect_stop: Arc<crate::fs::vfs::ReconnectStop>,
+    pub(crate) guard: ReconnectGuard,
+    checks: ledger::LeaseChecks,
     heartbeat: Option<std::thread::JoinHandle<()>>,
     pending: Option<pending::PendingReleases>,
     receipt: Option<owner::Receipt>,
@@ -171,12 +177,12 @@ impl RootLock {
                 return Err(error);
             }
         };
-        let reconnect_stop = Arc::new(crate::fs::vfs::ReconnectStop::default());
-        vfs.set_reconnect_guard(Some(ReconnectGuard {
-            stop: reconnect_stop.clone(),
+        let guard = ReconnectGuard {
+            stop: Arc::default(),
             records,
             release: release_name(&claim.ledger_id, claim.generation, &claim.owner_id),
-        }));
+        };
+        vfs.set_reconnect_guard(Some(guard.clone()));
 
         let (heartbeat_stop, heartbeat_wake) = mpsc::channel();
         let lease_lost = Arc::new(AtomicBool::new(false));
@@ -230,11 +236,16 @@ impl RootLock {
             claim,
             heartbeat_stop: Some(heartbeat_stop),
             lease_lost,
-            reconnect_stop,
+            guard,
+            checks: ledger::LeaseChecks::default(),
             heartbeat: Some(heartbeat),
             pending,
             receipt,
         })
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.claim.generation
     }
 
     pub fn lease_lost(&self) -> bool {
@@ -246,11 +257,29 @@ impl RootLock {
     }
 
     pub(crate) fn verify_lease_identity(&self) -> bool {
-        let current = lease_identity_is_current(&self.vfs, &self.anchor, &self.claim);
-        if !current {
-            self.lease_lost.store(true, Ordering::Release);
+        let check = || {
+            let valid = match self.vfs.check_lease_proof(&self.guard) {
+                None => lease_identity_is_current(&self.vfs, &self.anchor, &self.claim),
+                Some(Ok(())) => true,
+                Some(Err(error)) => {
+                    crate::log_warn!(
+                        "root-lock",
+                        "Could not verify root lock on {}: {error}",
+                        self.vfs.display()
+                    );
+                    false
+                }
+            };
+            if !valid {
+                self.lease_lost.store(true, Ordering::Release);
+            }
+        };
+        if self.vfs.caps().protocol == "sftp" {
+            self.checks.verify(check);
+        } else {
+            check();
         }
-        current
+        !self.lease_lost()
     }
 
     /// Finish once, after the last mutation. A failed remote release must be
@@ -261,7 +290,7 @@ impl RootLock {
         };
         // The heartbeat itself can be waiting for the network under the connection mutex.
         // Wake it before joining or attempting a release on the same connection.
-        self.reconnect_stop.request();
+        self.guard.stop.request();
         let _ = stop.send(());
         if let Some(heartbeat) = self.heartbeat.take() {
             let _ = heartbeat.join();

@@ -37,12 +37,14 @@ export function WorkspaceMainView({
       <Sidebar {...sidebar} />
       <main className="main">
         <Toolbar {...toolbar} />
-        <PathLine {...pathLine} />
-        {candidateNotice && <CompareCandidateNotice {...candidateNotice} />}
-        {activityNotice && <CompareActivityNotice {...activityNotice} />}
-        {executionNotice && <CompareExecutionNotice {...executionNotice} />}
-        {resultBar && <ResultBar {...resultBar} />}
-        <WorkspaceResultsSection {...results} />
+        <div className="workspace-content">
+          <PathLine {...pathLine} />
+          {candidateNotice && <CompareCandidateNotice {...candidateNotice} />}
+          {activityNotice && <CompareActivityNotice {...activityNotice} />}
+          {executionNotice && <CompareExecutionNotice {...executionNotice} />}
+          {resultBar && <ResultBar {...resultBar} />}
+          <WorkspaceResultsSection {...results} />
+        </div>
         {logPanel}
         <StatusBar {...statusBar} />
       </main>

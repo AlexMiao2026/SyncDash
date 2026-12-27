@@ -100,17 +100,22 @@ export function verifyFull(output: string, inventory: Inventory) {
   return { passed: node.length + rust.length, bindings, ignored };
 }
 
-export function execute(checks: string[], inventory: Inventory, invoke: Run = run) {
+type Check = <T>(name: string, action: () => T) => T;
+
+export function execute(checks: string[], inventory: Inventory, invoke: Run = run,
+  check: Check = (_, action) => action()) {
   for (const s of checks) {
-    if (s === 'format') invoke('cargo', ['fmt', '--all', '--', '--check']);
+    if (s === 'format') check(s, () => invoke('cargo', ['fmt', '--all', '--', '--check']));
     if (s === 'lint:core' || s === 'lint:desktop') {
       const crate = s === 'lint:core' ? 'syncdash' : 'syncdash-desktop';
-      invoke('cargo', ['clippy', '--locked', '-p', crate, '--all-targets', '--no-deps', '--', '-D', 'warnings']);
+      check(s, () => invoke('cargo', ['clippy', '--locked', '-p', crate, '--all-targets', '--no-deps', '--', '-D', 'warnings']));
     }
   }
-  if (checks.includes('typecheck')) npm('typecheck', invoke);
-  if (checks.includes('full')) return verifyFull(npm('test:all', invoke), inventory);
-  const bindings = checks.includes('bindings') ? bindingCount(npm('gen:types:check', invoke)) : 0;
-  const passed = executeRust(inventory.rust, invoke) + executeNode(inventory.node, invoke);
+  if (checks.includes('typecheck')) check('typecheck', () => npm('typecheck', invoke));
+  if (checks.includes('full')) return check('full', () => verifyFull(npm('test:all', invoke), inventory));
+  const bindings = checks.includes('bindings') ? check('bindings', () => bindingCount(npm('gen:types:check', invoke))) : 0;
+  let passed = 0;
+  if (inventory.rust.length) passed += check('Rust tests', () => executeRust(inventory.rust, invoke));
+  if (inventory.node.length) passed += check('Node tests', () => executeNode(inventory.node, invoke));
   return { passed, bindings, ignored: 0 };
 }

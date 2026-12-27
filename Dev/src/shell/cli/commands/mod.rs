@@ -37,7 +37,11 @@ pub(super) fn dispatch(command: Cmd) -> std::io::Result<i32> {
         | Cmd::Mark { .. }
         | Cmd::Trash { .. }) => recovery::execute(command),
         command @ Cmd::Cred { .. } => credentials::execute(command),
-        command @ (Cmd::Logs { .. } | Cmd::History { .. }) => history::execute(command),
+        command @ (Cmd::Logs { .. }
+        | Cmd::History { .. }
+        | Cmd::Recovery { .. }
+        | Cmd::SharedHistory { .. }
+        | Cmd::Diagnose { .. }) => history::execute(command),
         command @ Cmd::Apply { .. } => execution::execute(command),
     }
 }

@@ -27,6 +27,7 @@
   }
   .sidefoot span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .main { height: auto; min-height: 0; }
+  .main > .workspace-content { display: contents; }
   .toolbar, .pathline, .result-bar { padding-left: 8px; padding-right: 8px; }
   .tb-side { width: 100%; margin-left: 0; }
   .result-bar-primary-actions { margin-left: 0; }
@@ -62,7 +63,6 @@
   .cmp2 .st-items { grid-area: items; text-align: left; }
   .cmp2 .st-bytes, .cmp2 .st-rate { display: none; }
   .logpanel { height: 44vh; min-height: 150px; }
-  .lp-head select { max-width: 100%; min-width: 0; }
   .lp-head input { flex: 1 1 180px; min-width: 0; }
   .lp-pills { flex-wrap: wrap; }
   .lp-row { grid-template-columns: 68px 40px minmax(0, 1fr); gap: 3px 7px; padding: 4px 8px; }

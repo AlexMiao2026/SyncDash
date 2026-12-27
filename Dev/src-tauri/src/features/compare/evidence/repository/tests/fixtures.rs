@@ -101,6 +101,7 @@ pub(super) fn version_with_compare_options(
         target_unread_paths: Vec::new(),
         source_unread_entries: 0,
         target_unread_entries: 0,
+        shared_history: None,
     };
     let plan_digest = syncdash::model::plan::Plan::digest_parts(&plan_header, &[]);
     let snapshot = |root: &str| TableArtifact {

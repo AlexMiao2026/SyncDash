@@ -3,6 +3,7 @@
 @import "./styles/light.css" (prefers-color-scheme: light);
 @import "./styles/controls.css";
 @import "./styles/workspace.css";
+@import "./styles/inspection.css";
 @import "./styles/results.css";
 @import "./styles/overlays.css";
 @import "./styles/compact.css";

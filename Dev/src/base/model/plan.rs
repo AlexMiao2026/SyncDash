@@ -254,6 +254,19 @@ pub struct PlanHeader {
     #[serde(default)]
     #[ts(type = "number")]
     pub target_unread_entries: u64,
+    /// The ordered roots and shared generation actually seen by Compare.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, inline)]
+    pub shared_history: Option<HistoryRevision>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryRevision {
+    pub scope: String,
+    pub source_ledger: Option<String>,
+    pub target_ledger: Option<String>,
+    pub head: Option<String>,
 }
 
 pub struct Plan {
@@ -426,6 +439,7 @@ mod tests {
             target_unread_paths: Vec::new(),
             source_unread_entries: 0,
             target_unread_entries: 0,
+            shared_history: None,
         }
     }
 

@@ -20,6 +20,28 @@ use super::artifact::{
 };
 use super::record_store::{publish_record, read_record, verified_record};
 
+/// Workers arriving during a check queue for the next one. Take the cutoff
+/// before doing any I/O so no caller can reuse a pre-existing observation.
+/// A failed check latches lease_lost before its waiters leave the mutex.
+#[derive(Default)]
+pub(super) struct LeaseChecks {
+    arrivals: std::sync::atomic::AtomicU64,
+    verified: std::sync::Mutex<u64>,
+}
+
+impl LeaseChecks {
+    pub(super) fn verify(&self, check: impl FnOnce()) {
+        use std::sync::atomic::Ordering;
+        let ticket = self.arrivals.fetch_add(1, Ordering::AcqRel);
+        let mut verified = self.verified.lock().unwrap();
+        if ticket >= *verified {
+            let cutoff = self.arrivals.load(Ordering::Acquire);
+            check();
+            *verified = cutoff;
+        }
+    }
+}
+
 pub(super) struct LedgerState {
     pub(super) latest: Option<LockClaim>,
     pub(super) latest_released: bool,
@@ -261,4 +283,39 @@ pub(super) fn occupied_error(vfs: &Arc<dyn Vfs>, claim: &LockClaim) -> std::io::
             vfs.display(), claim.host, claim.pid, claim.owner_id, claim.generation
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LeaseChecks;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn arrivals_after_io_begins_share_a_fresh_check_and_never_an_older_one() {
+        let checks = LeaseChecks::default();
+        let proofs = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            checks.verify(|| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        checks.verify(|| {
+                            proofs.fetch_add(1, Ordering::SeqCst);
+                        })
+                    });
+                }
+                let start = Instant::now();
+                while checks.arrivals.load(Ordering::Acquire) != 5 {
+                    assert!(start.elapsed() < Duration::from_secs(5));
+                    std::thread::yield_now();
+                }
+                assert_eq!(proofs.load(Ordering::SeqCst), 0);
+            });
+        });
+        assert_eq!(proofs.load(Ordering::SeqCst), 1);
+        checks.verify(|| {
+            proofs.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(proofs.load(Ordering::SeqCst), 2);
+    }
 }

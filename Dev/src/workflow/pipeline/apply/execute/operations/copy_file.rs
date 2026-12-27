@@ -293,12 +293,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
         sample,
     }
     .open(sh, op, pp)?;
-    let stream::Verified {
-        writer: w,
-        copied,
-        copied_hash,
-        savings,
-    } = stream::verify(
+    let mut verified = stream::verify(
         transfer,
         sh,
         op,
@@ -314,20 +309,38 @@ pub(in crate::pipeline::apply::execute) fn execute(
     progress.set_state(crate::model::event::TransferState::Publishing);
     // Archive the old file at the last moment before commit, so the window is a single rename
     if let Some(before) = &predecessor {
-        destination::recheck_update(
-            sh,
-            exec.as_ref(),
-            op,
-            before,
-            predecessor_digest.as_deref(),
-            pp,
-        )?;
+        let recheck = || {
+            destination::recheck_update(
+                sh,
+                exec.as_ref(),
+                op,
+                before,
+                predecessor_digest.as_deref(),
+                pp,
+            )
+        };
+        recheck()?;
         let relative = relative_path(origin)?;
         let newer = other_local.map(|root| (root, &relative));
-        preserve(sh, op, exec, "overwritten", newer, Some(w.as_ref()), pp)?;
+        preserve(
+            sh,
+            op,
+            exec,
+            "overwritten",
+            newer,
+            Some(&mut || verified.revalidate(sh, op, live_meta.as_ref(), pp, recheck)),
+            pp,
+        )?;
     }
     sh.check_before_mutation()?;
-    let report = w.commit_noreplace()?;
+    verified.revalidate(sh, op, live_meta.as_ref(), pp, || Ok(()))?;
+    let stream::Verified {
+        writer,
+        copied,
+        copied_hash,
+        savings,
+    } = verified;
+    let report = writer.commit_noreplace()?;
 
     apply_commit_report(sh, op, intended, report, pp)?;
     if let Some((offset, reused)) = savings {

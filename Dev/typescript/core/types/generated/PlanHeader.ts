@@ -39,4 +39,8 @@ source_unread_paths: Array<string>, target_unread_paths: Array<string>,
  * Entries dropped from each side by that suppression, so the plan can attest that the counts
  * above do not describe the whole tree.
  */
-source_unread_entries: number, target_unread_entries: number, };
+source_unread_entries: number, target_unread_entries: number,
+/**
+ * The ordered roots and shared generation actually seen by Compare.
+ */
+shared_history?: { scope: string, source_ledger: string | null, target_ledger: string | null, head: string | null, }, };

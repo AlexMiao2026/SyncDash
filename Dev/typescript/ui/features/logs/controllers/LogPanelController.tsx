@@ -12,23 +12,20 @@ import {
   runHasEventArtifact,
 } from '#core/domain/runs/logs.ts';
 import type { LogArtifactView, LogLevelFilter, LogRow } from '#core/domain/runs/logs.ts';
+import type { LogPanelProps } from '../model/logPanel.ts';
+import { SharedHistoryPanelController } from './SharedHistoryPanelController.tsx';
+import { ConnectionPanelController } from './ConnectionPanelController.tsx';
+import { RecoveryPanelController } from './RecoveryPanelController.tsx';
 import type { RunRecord } from '#core/types/generated/RunRecord.ts';
-import type { StatusAppearance } from '#ui/shared/status/useStatus.ts';
 import { useInteractionLayer } from '#ui/shared/interaction/useInteractionLayer.tsx';
 import { RequestFence } from '#core/application/coordination/requestFence.ts';
 
 const MAX_RENDERED_LOG_ROWS = 3000;
 type RunListLoadState = 'loading' | 'ready' | 'failed';
 
-interface LogPanelProps {
-  jobId: string | null;
-  onClose: () => void;
-  onSettings: () => void;
-  onStatus: (message: string, appearance?: StatusAppearance) => void;
-  reloadKey: number;
-}
+const VIEWS = ['Run log', 'History', 'Recovery', 'Connections'] as const;
 
-export function LogPanelController({ jobId, onClose, onSettings, onStatus, reloadKey }: LogPanelProps) {
+export function LogPanelController({ target, sharedTarget, recoveryAction, jobId, onClose, onSettings, onError, reloadKey }: LogPanelProps) {
   const [runRecords, setRunRecords] = useState<RunRecord[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [followLatest, setFollowLatest] = useState(true);
@@ -48,6 +45,9 @@ export function LogPanelController({ jobId, onClose, onSettings, onStatus, reloa
   followLatestRef.current = followLatest;
   const searchInput = useRef<HTMLInputElement>(null);
   const titleId = useId();
+  const [view, setView] = useState<typeof VIEWS[number]>('Run log');
+  const owner = JSON.stringify([jobId, target, sharedTarget, reloadKey]);
+  const usesRun = view === 'Run log' || view === 'Connections';
   useInteractionLayer({
     kind: 'auxiliary_panel',
     handlers: {
@@ -138,7 +138,10 @@ export function LogPanelController({ jobId, onClose, onSettings, onStatus, reloa
     }
   }, [artifactView, runListLoadState, runRecords.length, selectedRun]);
 
-  useEffect(() => { void loadArtifact(); }, [loadArtifact]);
+  useEffect(() => {
+    if (view === 'Run log') void loadArtifact();
+    return () => artifactFence.current.invalidate();
+  }, [loadArtifact, view]);
 
   const revealSelectedLogLocation = useCallback(async () => {
     if (revealRequest.current !== null) return;
@@ -150,7 +153,7 @@ export function LogPanelController({ jobId, onClose, onSettings, onStatus, reloa
       await revealLogLocation(selectedRunId);
     } catch (error) {
       if (revealRequest.current === requestId) {
-        onStatus(`Failed to open the directory: ${error}`, 'err');
+        onError(`Failed to open the directory. ${error}`);
       }
     } finally {
       if (revealRequest.current === requestId) {
@@ -158,7 +161,7 @@ export function LogPanelController({ jobId, onClose, onSettings, onStatus, reloa
         setRevealPending(false);
       }
     }
-  }, [onStatus, selectedRun?.record_id]);
+  }, [onError, selectedRun?.record_id]);
 
   const visibleRows = useMemo(() => {
     const searchNeedle = searchQuery.trim().toLowerCase();
@@ -170,90 +173,104 @@ export function LogPanelController({ jobId, onClose, onSettings, onStatus, reloa
   return (
     <section className="logpanel" aria-labelledby={titleId}>
       <div className="lp-head">
-        <h2 className="lp-title" id={titleId}>Log</h2>
-        <select
-          aria-label="Select a run"
-          title="Select a run"
-          value={selectedRecordId ?? ''}
-          onChange={(event) => {
-            setFollowLatest(false);
-            setSelectionNotice('');
-            setSelectedRecordId(event.target.value || null);
-          }}
-        >
-          {runRecords.map((record) => (
-            <option key={record.record_id} value={record.record_id}>{formatRunLabel(record)}</option>
-          ))}
-        </select>
-        <button
-          type="button"
-          className={'lp-pill' + (followLatest ? ' on' : '')}
-          aria-pressed={followLatest}
-          onClick={() => {
-            setFollowLatest(true);
-            setSelectionNotice('');
-            setSelectedRecordId(runRecords[0]?.record_id ?? null);
-          }}
-        >Follow latest</button>
-        <div className="lp-pills" role="group" aria-label="Log artifact">
-          {LOG_ARTIFACT_VIEW_OPTIONS.map(([option, label]) => (
-            <button
-              type="button"
-              key={option}
-              className={'lp-pill' + (option === artifactView ? ' on' : '')}
-              aria-pressed={option === artifactView}
-              onClick={() => setArtifactView(option)}
-            >{label}</button>
-          ))}
+        <div className="segmented-control" id={titleId} role="group" aria-label="Run information">
+          {VIEWS.map(option => <button key={option} type="button"
+            className={'segmented-option' + (view === option ? ' is-active' : '')}
+            aria-pressed={view === option} onClick={() => setView(option)}>{option}</button>)}
         </div>
-        <div className="lp-pills" role="group" aria-label="Log level">
-          {LOG_LEVEL_FILTER_OPTIONS.map(([option, label]) => {
-            const count = option === 'all'
-              ? logRows.length
-              : logRows.filter((row) => row.level === option).length;
-            return (
+        {usesRun && <>
+          <select
+            aria-label="Select a run"
+            title={selectedRun ? formatRunLabel(selectedRun) : 'Select a run'}
+            value={selectedRecordId ?? ''}
+            onChange={(event) => {
+              setFollowLatest(false);
+              setSelectionNotice('');
+              setSelectedRecordId(event.target.value || null);
+            }}
+          >
+            {runRecords.map((record) => (
+              <option key={record.record_id} value={record.record_id}>{formatRunLabel(record)}</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className={'lp-pill' + (followLatest ? ' on' : '')}
+            aria-pressed={followLatest}
+            onClick={() => {
+              setFollowLatest(true);
+              setSelectionNotice('');
+              setSelectedRecordId(runRecords[0]?.record_id ?? null);
+            }}
+          >Follow latest</button>
+        </>}
+        {view === 'Run log' && <>
+          <div className="lp-pills" role="group" aria-label="Log artifact">
+            {LOG_ARTIFACT_VIEW_OPTIONS.map(([option, label]) => (
               <button
                 type="button"
                 key={option}
-                className={'lp-pill' + (option === levelFilter ? ' on' : '') + (option !== 'all' ? ` lv-${option}` : '')}
-                aria-pressed={option === levelFilter}
-                onClick={() => setLevelFilter(option)}
-              >{label} {count}</button>
-            );
-          })}
-        </div>
-        <input
-          ref={searchInput}
-          className="mono"
-          type="search"
-          aria-label="Search log messages and paths"
-          placeholder="Search messages / paths…"
-          value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
-        />
-        <span className="dim" aria-live="polite">
-          {logRows.length ? `${visibleRows.length} / ${logRows.length}` : ''}
-        </span>
-        <span className="spacer" />
-        <button
-          type="button"
-          className="icon-btn"
-          title={selectedRun && runHasArtifactSet(selectedRun)
-            ? "Open this run's folder in the file manager"
-            : 'Open the log directory in the file manager'}
-          aria-label={revealPending
-            ? 'Opening the log location'
-            : selectedRun && runHasArtifactSet(selectedRun)
+                className={'lp-pill' + (option === artifactView ? ' on' : '')}
+                aria-pressed={option === artifactView}
+                onClick={() => setArtifactView(option)}
+              >{label}</button>
+            ))}
+          </div>
+          <div className="lp-pills" role="group" aria-label="Log level">
+            {LOG_LEVEL_FILTER_OPTIONS.map(([option, label]) => {
+              const count = option === 'all'
+                ? logRows.length
+                : logRows.filter((row) => row.level === option).length;
+              return (
+                <button
+                  type="button"
+                  key={option}
+                  className={'lp-pill' + (option === levelFilter ? ' on' : '') + (option !== 'all' ? ` lv-${option}` : '')}
+                  aria-pressed={option === levelFilter}
+                  onClick={() => setLevelFilter(option)}
+                >{label} {count}</button>
+              );
+            })}
+          </div>
+          <input
+            ref={searchInput}
+            className="mono"
+            type="search"
+            aria-label="Search log messages and paths"
+            placeholder="Search messages / paths…"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+          />
+          <span className="dim" aria-live="polite">
+            {logRows.length ? `${visibleRows.length} / ${logRows.length}` : ''}
+          </span>
+        </>}
+        {view === 'Run log' && <>
+          <span className="spacer" />
+          <button
+            type="button"
+            className="icon-btn"
+            title={selectedRun && runHasArtifactSet(selectedRun)
               ? "Open this run's folder in the file manager"
               : 'Open the log directory in the file manager'}
-          disabled={revealPending}
-          onClick={() => { void revealSelectedLogLocation(); }}
-        ><FolderOpen size={14} /></button>
-        <button type="button" className="icon-btn" title="Log settings" aria-label="Log settings" onClick={onSettings}><Settings2 size={14} /></button>
+            aria-label={revealPending
+              ? 'Opening the log location'
+              : selectedRun && runHasArtifactSet(selectedRun)
+                ? "Open this run's folder in the file manager"
+                : 'Open the log directory in the file manager'}
+            disabled={revealPending}
+            onClick={() => { void revealSelectedLogLocation(); }}
+          ><FolderOpen size={14} /></button>
+          <button type="button" className="icon-btn" title="Log settings" aria-label="Log settings" onClick={onSettings}><Settings2 size={14} /></button>
+        </>}
         <button type="button" className="icon-btn" title="Collapse the log panel" aria-label="Collapse the log panel" onClick={onClose}><X size={14} /></button>
       </div>
-      {selectionNotice && <div className="log-selection-notice" role="status" aria-live="polite">{selectionNotice}</div>}
-      <div className="lp-body" role="region" aria-label="Run log entries" aria-busy={notice === 'Loading…'}>
+      {usesRun && selectionNotice && <div className="log-selection-notice" role="status" aria-live="polite">{selectionNotice}</div>}
+      {view === 'History' ? <SharedHistoryPanelController key={owner} target={sharedTarget} />
+        : view === 'Recovery' ? <RecoveryPanelController key={owner} target={target} recoveryAction={recoveryAction} />
+        : view === 'Connections' ? <ConnectionPanelController key={owner} target={target}
+          run={runListLoadState === 'ready' && loadedJobId.current === jobId ? selectedRun : undefined} />
+        : <div className="lp-body" role="region" aria-label="Run log entries" aria-busy={notice === 'Loading…'}>
         {notice && <div className="logempty" role="status" aria-live="polite">{notice}</div>}
         {!notice && visibleRows.length === 0 && (
           <div className="logempty" role="status">{logRows.length ? 'No matching rows' : 'This artifact is empty'}</div>
@@ -272,7 +289,7 @@ export function LogPanelController({ jobId, onClose, onSettings, onStatus, reloa
             folder above to read the raw file
           </div>
         )}
-      </div>
+      </div>}
     </section>
   );
 }

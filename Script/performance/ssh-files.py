@@ -27,13 +27,17 @@ def check_tree(folder):
             raise ValueError(f"Unexpected file type: {path}")
 
 
-def manifest(root):
+def manifest(root, *, retained=False):
     groups = {}
     for path in sorted(check_tree(root), key=lambda f: f.relative_to(root).as_posix()):
         name = path.relative_to(root).as_posix()
         if path.name.startswith(".syncdash.tmp."):
             raise ValueError(f"Unclaimed stage: {path}")
-        if "/" not in name and name.startswith(".syncdash."):
+        if (retained or name.startswith(".syncdash/trash/")) and path.name.startswith("interrupted-"):
+            if path.stat().st_size != 0:
+                raise ValueError(f"Unexpected content in a retained empty stage: {path}")
+            continue
+        if name.startswith(".syncdash/") or ("/" not in name and name.startswith(".syncdash.")):
             continue
         info = groups.setdefault(name.split("/")[0], [0, 0, hashlib.sha256()])
         data = path.read_bytes()
@@ -41,6 +45,30 @@ def manifest(root):
         info[1] += len(data)
         info[2].update(name.encode("utf8") + b"\0" + hashlib.sha256(data).digest())
     return {key: [n, size, digest.hexdigest()] for key, (n, size, digest) in groups.items()}
+
+
+def retained_manifest(base, windows):
+    # The Mac test profile shares a volume with its folder. The Windows SSH
+    # destination retains overwritten originals inside its own root.
+    trash = base
+    for part in (("files", ".syncdash", "trash") if windows else ("syncdash", "trash")):
+        trash = trash / part
+        checked(trash)
+    batches = []
+    for batch in trash.iterdir():
+        if not batch.name.isdecimal() or not stat.S_ISDIR(checked(batch).st_mode):
+            raise ValueError(f"Unexpected trash batch: {batch}")
+        root = batch if windows else batch / "source"
+        try:
+            checked(root)
+        except FileNotFoundError:
+            continue
+        files = manifest(root, retained=True)
+        if files:
+            batches.append(files)
+    if len(batches) != 1:
+        raise ValueError("Expected one batch of overwritten originals")
+    return batches[0]
 
 
 def run(action, directory, nonce, count):
@@ -68,6 +96,9 @@ def run(action, directory, nonce, count):
             pass
         shutil.rmtree(base)
         return
+    if action == "retained":
+        print(json.dumps(retained_manifest(base, windows)))
+        return
     root = base / "files"
     if action == "prepare":
         root.mkdir()
@@ -79,6 +110,20 @@ def run(action, directory, nonce, count):
             size = (index * 7919) % 24576 + 1 if index % 137 else 0
             with (folder / f"clip {index:04} #{label}.bin").open("xb") as out:
                 out.write(os.urandom(size))
+    elif action == "update":
+        checked(root)
+        group = root / ("Windows edits" if windows else "Mac edits")
+        checked(group)
+        files = list(check_tree(group))
+        if len(files) != count:
+            raise ValueError("Unexpected source file count")
+        for path in files:
+            info = checked(path)
+            with path.open("r+b") as stream:
+                first = stream.read(1)
+                stream.seek(0)
+                stream.write(bytes([first[0] ^ 1 if first else 1]))
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 5_000_000_000))
     elif action != "verify":
         raise ValueError("Unexpected fixture action")
     checked(root)

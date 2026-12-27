@@ -100,6 +100,54 @@ pub enum TransferDirection {
     Relay,
 }
 
+/// Stable, non-sensitive categories. Never transport an SSH banner,
+/// authentication command, identity path or arbitrary server text here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+#[serde(rename_all = "snake_case")]
+pub enum SshIssue {
+    Timeout,
+    ChannelClosed,
+    Unreachable,
+    Refused,
+    NameResolution,
+    Configuration,
+    FolderMissing,
+    NotDirectory,
+    HostKey,
+    Authentication,
+    Permission,
+    Subsystem,
+    EndpointChanged,
+    LeaseChanged,
+    Protocol,
+    Stopped,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+#[serde(rename_all = "snake_case")]
+pub enum ReconnectState {
+    Retrying,
+    Restored,
+    Blocked,
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+#[serde(deny_unknown_fields)]
+pub struct SshDiagnostic {
+    pub issue: SshIssue,
+    pub state: ReconnectState,
+    #[ts(type = "number")]
+    pub elapsed_ms: u64,
+}
+
 /// Not exported as a standalone binding: the desktop wire type flattens it into `RunEventDto`,
 /// so ts-rs inlines every variant there and a separate `ProgressEvent.ts` would have no importer.
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -173,7 +221,7 @@ pub enum ProgressEvent {
         resumed_at: Option<u64>,
     },
     /// One retry stream per root, independent of its concurrent file transfers.
-    /// A null delay means the replacement passed endpoint and lease checks.
+    /// A null delay ends the retry. Older successful runs omit the diagnostic.
     SshReconnect {
         #[ts(type = "number")]
         ts_ms: u64,
@@ -182,6 +230,9 @@ pub enum ProgressEvent {
         attempt: u64,
         #[ts(type = "number | null")]
         delay_ms: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        diagnostic: Option<SshDiagnostic>,
     },
     /// Explicit phase boundary. Phases may overlap (the two scans run in parallel), so another
     /// phase starting cannot imply this one ended. Status distinguishes success, failure, and

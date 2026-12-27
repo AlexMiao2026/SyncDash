@@ -182,8 +182,14 @@ impl Recorder {
 
         let sink: Arc<dyn ProgressSink> = Arc::new(logging::MultiSink::new(sinks));
         let guard = crate::obs::progress::install(sink.clone());
+        let mut ctx = RunCtx::new(base.ctl.clone(), sink);
+        ctx.label = Some(Arc::new(crate::obs::progress::RunLabel {
+            name: subject.job_name.clone(),
+            job_id: subject.registered_job_id().map(str::to_owned),
+            target_index: subject.target_index,
+        }));
         Recorder {
-            ctx: RunCtx::new(base.ctl.clone(), sink),
+            ctx,
             subject,
             kind,
             record_id,

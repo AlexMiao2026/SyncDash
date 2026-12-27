@@ -53,6 +53,12 @@ pub fn preflight_resolved(
         verdict.blockers.push(error.to_string());
         return verdict;
     }
+    if job.shared_history != plan.header.shared_history.is_some() {
+        verdict
+            .blockers
+            .push("Shared history settings changed. Run Compare again".into());
+        return verdict;
+    }
     // Compare records the translated local path or the VFS display phrase.
     let source_label = root_label(source);
     let target_label = root_label(target);
@@ -68,6 +74,14 @@ pub fn preflight_resolved(
     }
     let mut verdict =
         crate::pipeline::guard::run_all_vfs(ops, source, target, &plan.header, &job.guards());
+    if plan
+        .header
+        .shared_history
+        .as_ref()
+        .is_some_and(|history| history.head.is_none())
+    {
+        verdict.warnings.push("This is the first shared sync. Verify both folders and missing files before establishing the baseline.".into());
+    }
     if let Some(op) = ops.iter().find(|op| !super::protection::guarded(op)) {
         verdict.blockers.push(format!(
             "missing or incomplete replacement evidence for '{}'. Run Compare again",
@@ -212,7 +226,24 @@ pub fn apply_resolved_classified(
     }
     let opts = job.apply_opts(trash, verbose);
     let (ap, published) = if job.mode == "sync" && job.archive.is_some() {
-        apply::apply_for_archive(ops, sv, tv, &opts, ctx)
+        use super::super::archive::shared::{Pair, Transaction};
+        let mut transaction = Transaction::new(
+            Pair {
+                job,
+                source: sv,
+                target: tv,
+            },
+            plan,
+            ctx,
+        );
+        apply::apply_for_archive(
+            ops,
+            sv,
+            tv,
+            &opts,
+            ctx,
+            job.shared_history.then_some(&mut transaction),
+        )
     } else {
         (
             apply::apply_vfs(ops, sv, tv, &opts, ctx),
@@ -224,7 +255,7 @@ pub fn apply_resolved_classified(
         ..ap
     };
     // A cancelled run does not refresh the archive: the user asked to "stop now", and re-reporting conflicts next round is safe anyway
-    if out.errors == 0 && !out.cancelled && job.mode == "sync" {
+    if out.errors == 0 && !out.cancelled && job.mode == "sync" && !job.shared_history {
         let refreshed = refresh_archive_with(
             job,
             plan,
@@ -237,7 +268,7 @@ pub fn apply_resolved_classified(
                     tv,
                     options,
                     ctx,
-                    crate::model::event::Phase::Refresh,
+                    crate::pipeline::scan::ScanStage::Refresh(crate::model::plan::Side::Target),
                 )
             },
         );

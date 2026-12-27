@@ -34,6 +34,7 @@ pub mod conformance;
 #[cfg(test)]
 pub mod memory;
 
+use crate::model::event::SshDiagnostic;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -56,6 +57,13 @@ pub(crate) fn random_name_token() -> VfsResult<String> {
 pub(crate) fn staged_temp_rel(rel: &str) -> VfsResult<String> {
     let (parent, base) = crate::foundation::path::split_parent(rel);
     let token = random_name_token()?;
+    // Internal manifests already contain content IDs. Repeating the whole
+    // name in a temporary path can exceed Win32 OpenSSH's path limit.
+    let base = if parent.split('/').next() == Some(crate::foundation::names::APP_DIR) {
+        "meta"
+    } else {
+        base
+    };
     Ok(format!(
         "{parent}{}{base}.{token}",
         crate::foundation::names::TEMP_PREFIX,
@@ -97,7 +105,8 @@ where
                 Some(endpoint) => format!("{what} timed out after {timeout:?} on '{endpoint}'"),
                 None => format!("{what} timed out after {timeout:?}"),
             },
-        )),
+        )
+        .with_issue(crate::model::event::SshIssue::Timeout)),
     }
 }
 
@@ -360,6 +369,14 @@ pub trait WriteStaged: Send {
     fn check_publish_session(&self) -> VfsResult<()> {
         Ok(())
     }
+    /// Before the first attempt to publish, a sealed upload can recover a
+    /// changed channel only by proving the private bytes on that channel.
+    fn revalidate_publish_session(
+        &mut self,
+        _verify: &mut dyn FnMut(&dyn WriteStaged) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        Ok(self.check_publish_session()?)
+    }
     /// Most recent verified length before replaying unacknowledged writes.
     fn resume_offset(&self) -> Option<u64> {
         None
@@ -409,7 +426,7 @@ pub trait WriteStaged: Send {
     }
 }
 
-type ReconnectNotice = Box<dyn Fn(u64, Option<u64>) + Send + Sync>;
+type ReconnectNotice = Box<dyn Fn(u64, Option<u64>, SshDiagnostic) + Send + Sync>;
 
 /// One reconnect can be in flight per root. A stop requested during ordinary
 /// I/O also prevents the next retry from starting during teardown.
@@ -429,14 +446,17 @@ impl std::fmt::Debug for ReconnectStop {
 }
 
 impl ReconnectStop {
-    fn report(&self, attempt: usize, delay_ms: Option<u64>) {
+    fn report(&self, attempt: usize, delay_ms: Option<u64>, diagnostic: SshDiagnostic) {
         if let Some(notify) = self.notice.get() {
-            notify(attempt as u64, delay_ms);
+            notify(attempt as u64, delay_ms, diagnostic);
         }
     }
 
     /// Only a live Apply with a cancellation watcher can wait out a long outage.
-    pub(crate) fn monitor(&self, notify: impl Fn(u64, Option<u64>) + Send + Sync + 'static) {
+    pub(crate) fn monitor(
+        &self,
+        notify: impl Fn(u64, Option<u64>, SshDiagnostic) + Send + Sync + 'static,
+    ) {
         self.notice.get_or_init(|| Box::new(notify));
         self.monitored
             .store(true, std::sync::atomic::Ordering::Release);
@@ -461,6 +481,8 @@ pub struct ReconnectGuard {
     pub records: [(String, Vec<u8>); 2],
     pub release: String,
 }
+
+pub type StageRecovery<'a> = dyn FnMut(&PartialStage) -> std::io::Result<()> + 'a;
 
 /// One sync root on some filesystem. All methods take `&self` and must be callable
 /// from multiple threads; connection pooling is the backend's own affair.
@@ -499,6 +521,12 @@ pub trait Vfs: Send + Sync {
     fn connect(&self) -> VfsResult<()>;
     /// Installed before the lease heartbeat starts and cleared after release.
     fn set_reconnect_guard(&self, _guard: Option<ReconnectGuard>) {}
+
+    /// A multiplexed backend can verify the exact two records and absence of
+    /// the release in one batch. None uses the ordinary ledger reader.
+    fn check_lease_proof(&self, _guard: &ReconnectGuard) -> Option<VfsResult<()>> {
+        None
+    }
 
     // -------- read side --------
     /// lstat semantics (never follows links). `Ok(None)` = confirmed absent, see
@@ -541,6 +569,16 @@ pub trait Vfs: Send + Sync {
     // -------- write side --------
     fn mkdir_all(&self, rel: &str) -> VfsResult<()>;
     fn open_write(&self, rel: &str, hint: &WriteHint) -> VfsResult<Box<dyn WriteStaged>>;
+    /// A transfer may start a fresh private stage after a lost CREATE reply
+    /// only when Apply accounts for the prior name under renewed authority.
+    fn open_transfer_write(
+        &self,
+        rel: &str,
+        hint: &WriteHint,
+        _before_retry: &mut StageRecovery<'_>,
+    ) -> VfsResult<Box<dyn WriteStaged>> {
+        self.open_write(rel, hint)
+    }
     /// Reopen an existing private stage without creation or truncation.
     fn reopen_write(
         &self,

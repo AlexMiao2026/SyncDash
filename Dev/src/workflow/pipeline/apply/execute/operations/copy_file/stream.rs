@@ -18,6 +18,84 @@ pub(super) struct Verified {
     pub savings: Option<(u64, u64)>,
 }
 
+impl Verified {
+    pub(super) fn revalidate(
+        &mut self,
+        sh: &Shared<'_>,
+        op: &Op,
+        source: Option<&VMeta>,
+        pp: &PhaseProgress<'_>,
+        mut recheck_prior: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.writer.revalidate_publish_session(&mut |stage| {
+            sh.checkpoint(pp)?;
+            let expected = stream_hash(self.copied_hash.as_deref())?;
+            check_length(stage, self.copied)?;
+            let mut buf = vec![0; stage.block_size().clamp(64 * 1024, 8 * 1024 * 1024)];
+            readback(stage, self.copied, expected, &mut buf, &mut || {
+                sh.checkpoint(pp)
+            })?;
+            recheck_source(sh, op, source, expected, true, pp)?;
+            recheck_prior()?;
+            sh.check_before_mutation()
+        })
+    }
+}
+
+fn stream_hash(hash: Option<&str>) -> io::Result<&str> {
+    hash.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "missing copy stream hash for verification",
+        )
+    })
+}
+
+fn check_length(w: &dyn WriteStaged, copied: u64) -> io::Result<()> {
+    let staged_len = w.staged_len()?;
+    if staged_len != copied {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("staged file holds {staged_len} bytes but the copy stream carried {copied}"),
+        ));
+    }
+    Ok(())
+}
+
+fn readback(
+    w: &dyn WriteStaged,
+    copied: u64,
+    expected: &str,
+    buf: &mut [u8],
+    checkpoint: &mut dyn FnMut() -> io::Result<()>,
+) -> io::Result<bool> {
+    let mut resumed = false;
+    let got = if let Some(hash) = w.staged_digest(copied, checkpoint)? {
+        hash.into_string()
+    } else {
+        let mut rs = w.open_staged_read()?;
+        let mut hh = blake3::Hasher::new();
+        loop {
+            checkpoint()?;
+            let n = std::io::Read::read(&mut rs, buf)?;
+            if n == 0 {
+                break;
+            }
+            hh.update(&buf[..n]);
+        }
+        resumed = rs.resumed();
+        hh.finalize().to_hex().to_string()
+    };
+    if got != expected {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("write verify failed: staged readback {got} != copy stream {expected}"),
+        ));
+    }
+    // A first reconnect may have occurred while opening or reading the stage.
+    Ok(resumed || w.resumed())
+}
+
 pub(super) struct Plan<'a> {
     pub source: Option<&'a VMeta>,
     pub planned_size: u64,
@@ -179,17 +257,7 @@ pub(super) fn verify(
             w.resume_offset().or_else(|| src_stream.resume_offset()),
         );
 
-        // Length reconciliation (FFS's finalize check — it has caught corrupt
-        // transfers in the wild): what the backend holds must equal what we sent
-        let staged_len = w.staged_len()?;
-        if staged_len != copied {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!(
-                    "staged file holds {staged_len} bytes but the copy stream carried {copied}"
-                ),
-            ));
-        }
+        check_length(w.as_ref(), copied)?;
 
         // Verification runs on the staged file: readback vs the copy stream — a failure never becomes the final file
         let mut resumed = offset > 0 || src_stream.resumed() || w.resumed();
@@ -204,37 +272,10 @@ pub(super) fn verify(
                 ));
         if sh.opt.verify || resumed || block_evidence {
             progress.set_state(crate::model::event::TransferState::Verifying);
-            let expect = copied_hash.as_deref().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "missing copy stream hash for verification",
-                )
+            let expect = stream_hash(copied_hash.as_deref())?;
+            resumed |= readback(w.as_ref(), copied, expect, &mut buf, &mut || {
+                sh.checkpoint(pp)
             })?;
-            let got = if let Some(hash) = w.staged_digest(copied, &mut || sh.checkpoint(pp))? {
-                resumed |= w.resumed();
-                hash.into_string()
-            } else {
-                let mut rs = w.open_staged_read()?;
-                let mut hh = blake3::Hasher::new();
-                loop {
-                    sh.checkpoint(pp)?;
-                    let n = std::io::Read::read(&mut rs, &mut buf)?;
-                    if n == 0 {
-                        break;
-                    }
-                    hh.update(&buf[..n]);
-                }
-                // The first reconnect can also happen while opening or reading the staged file.
-                resumed |= rs.resumed() || w.resumed();
-                drop(rs);
-                hh.finalize().to_hex().to_string()
-            };
-            if got != expect {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("write verify failed: staged readback {got} != copy stream {expect}"),
-                ));
-            }
             if resumed || block_evidence {
                 recheck_source(sh, op, source, expect, block_evidence, pp)?;
             }
@@ -250,7 +291,7 @@ pub(super) fn verify(
             // revalidation rejects it, keeping the receipt would loop forever.
             if error.kind() == io::ErrorKind::InvalidData {
                 if let Some(receipt) = checkpoint {
-                    receipt.retire()?;
+                    receipt.reject()?;
                     return Err(io::Error::new(error.kind(), format!(
                         "{error}. Rejected partial left untouched. Run Compare again before a fresh transfer"
                     )));

@@ -7,6 +7,9 @@ use crate::job::model::Job;
 /// Apply every migration newer than the schema declared by the file. Individual migrations never
 /// stamp the version: the codec does that once after the whole ordered sequence succeeds.
 pub(super) fn migrate(job: &mut Job, text: &str) -> Result<(), String> {
+    if job.schema < 5 && job.shared_history {
+        return Err("shared_history requires job schema 5. Upgrade both clients first".into());
+    }
     if job.schema < 2 {
         migrate_v1_junk_presets(job, text);
     }
@@ -319,12 +322,12 @@ mod tests {
         ));
         std::fs::write(
             &path,
-            "schema = 5\nmode = 'mirror'\nsource = 'S'\ntargets = ['T']\n",
+            "schema = 6\nmode = 'mirror'\nsource = 'S'\ntargets = ['T']\n",
         )
         .unwrap();
         let error = load(&path.to_string_lossy()).unwrap_err();
         let _ = std::fs::remove_file(path);
-        assert!(error.to_string().contains("schema v5 is newer"));
+        assert!(error.to_string().contains("schema v6 is newer"));
     }
 
     #[test]

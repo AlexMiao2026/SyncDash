@@ -231,6 +231,30 @@ pub enum Cmd {
         #[arg(long, default_value = "")]
         note: String,
     },
+    /// Read verified versions of the two-way sync history from both folders.
+    SharedHistory {
+        job: String,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        /// Require the same head as the previous page.
+        #[arg(long)]
+        head: Option<String>,
+    },
+    /// Test SSH connections and folder access for a job without changing any sync files.
+    Diagnose {
+        job: String,
+        #[arg(long, default_value_t = 0)]
+        target_index: usize,
+    },
+    /// Inspect local SSH checkpoints. Only --check JOB connects to check stage lengths.
+    Recovery {
+        #[arg(long)]
+        check: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        target_index: usize,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
     /// Run history; --prune-days N prunes old records.
     History {
         /// Only this job (omit for all)
@@ -310,6 +334,12 @@ pub enum CredCmd {
 
 #[derive(Subcommand)]
 pub enum LogsCmd {
+    /// Read the SSH retry timeline for one run from the local log.
+    Connections {
+        record_id: String,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+    },
     /// List runs (newest → oldest). **Including interrupted runs** — the ones missing from the index, with only a directory left
     List {
         /// Only this job (omit for all)

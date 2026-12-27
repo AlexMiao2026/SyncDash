@@ -221,7 +221,7 @@ pub fn latest_by_job() -> std::io::Result<Vec<LatestRunRecord>> {
     })
 }
 
-fn record_by_id_at(root: &LocalRoot, record_id: &str) -> std::io::Result<RunRecord> {
+pub(super) fn record_by_id_at(root: &LocalRoot, record_id: &str) -> std::io::Result<RunRecord> {
     let mut matches = history_merged_at(root, None, usize::MAX)?
         .into_iter()
         .filter(|record| record.record_id == record_id);

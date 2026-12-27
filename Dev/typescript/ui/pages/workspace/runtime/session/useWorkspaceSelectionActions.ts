@@ -40,9 +40,10 @@ export function useWorkspaceSelectionActions({
   requestResultRestore,
   setStatus,
 }: WorkspaceSelectionActionsOptions) {
-  const selectJob = useCallback((job: JobDto) => {
+  const selectJob = useCallback((job: JobDto, requestedTarget?: number) => {
     if (selectedJob?.job_id === job.job_id) return;
-    const targetIndex = preferredTargetIndex(repository, job);
+    const targetIndex = requestedTarget ?? preferredTargetIndex(repository, job);
+    if (job.targets[targetIndex] === undefined) return;
     const restored = activeWorkspace(repository, job, targetIndex);
     selectionRef.current = { job, targetIndex };
     setRegistrySelection(job);

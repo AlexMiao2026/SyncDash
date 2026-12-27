@@ -1,11 +1,12 @@
 //! Annotated example of the current persisted job format.
 
 pub const SAMPLE: &str = r#"# <name>.toml in the jobs directory — one file, one job
-schema = 4                              # job-file schema; older scalar-target files migrate on load
+schema = 5                              # job-file schema; older scalar-target files migrate on load
 # job_id is assigned by the registry on first load/save; do not copy it to another job
 mode = "mirror"                         # mirror | sync | enrich
 source = 'D:\some\dir'                  # a Windows path; on mac/Linux e.g. '/Users/me/Code'
 targets = ['\\host\share\dir']          # local or mounted paths, ssh:// sftp:// smb:// ftp:// ftps:// peer://
+# shared_history = false                  # Sync only, with a separate local archive on each client
 # archive = '…/syncdash/archive/<name>.jsonl'   # sync mode only. Keep this local file beside jobs/.
 #                                       # Without it deletes and moves are not attributed — `syncdash gen-jobs` writes the path for you
 # include = ['*']                       # FFS filter-syntax allowlist (empty = everything)

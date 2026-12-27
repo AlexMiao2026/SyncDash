@@ -11,6 +11,7 @@
 mod coordination;
 mod execute;
 mod lease;
+pub mod recovery;
 mod reporting;
 mod validation;
 
@@ -136,7 +137,7 @@ pub fn apply_vfs(
     options: &ApplyOptions,
     context: &RunCtx,
 ) -> ApplyOutcome {
-    coordination::execute(ops, source, target, options, context, None)
+    coordination::execute(ops, source, target, options, context, None, None)
 }
 
 /// Only committed copies from this invocation contribute a full digest to
@@ -144,14 +145,34 @@ pub fn apply_vfs(
 pub(crate) type PublishedCopies =
     std::collections::HashMap<String, (u64, Option<i64>, crate::model::digest::Blake3Digest)>;
 
+/// Shared agreement must be fenced by the same leases as the file operations.
+/// The run layer owns the archive format and supplies both checks.
+pub(crate) trait LeasedHistory {
+    fn before(&mut self, generations: [u64; 2]) -> std::io::Result<()>;
+    fn publish(
+        &mut self,
+        copies: &PublishedCopies,
+        verify: &dyn Fn() -> std::io::Result<()>,
+    ) -> std::io::Result<()>;
+}
+
 pub(crate) fn apply_for_archive(
     ops: &[Op],
     source: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     target: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     options: &ApplyOptions,
     context: &RunCtx,
+    history: Option<&mut dyn LeasedHistory>,
 ) -> (ApplyOutcome, PublishedCopies) {
     let copies = std::sync::Mutex::new(PublishedCopies::new());
-    let outcome = coordination::execute(ops, source, target, options, context, Some(&copies));
+    let outcome = coordination::execute(
+        ops,
+        source,
+        target,
+        options,
+        context,
+        Some(&copies),
+        history,
+    );
     (outcome, copies.into_inner().unwrap())
 }

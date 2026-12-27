@@ -32,6 +32,11 @@ targets: Array<string>,
  */
 archive: string | null,
 /**
+ * Mirror agreement inside both roots so either client can start the next run.
+ * The local archive pins this client's last verified shared generation.
+ */
+shared_history?: boolean,
+/**
  * include allowlist (FFS filter syntax; empty = `*`, everything)
  */
 include: Array<string>,

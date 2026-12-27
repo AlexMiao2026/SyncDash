@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parseLogArtifactLine } from '#core/domain/runs/logs.ts';
+import { formatLogCount, parseLogArtifactLine } from '#core/domain/runs/logs.ts';
+
+test('run and recovery counts agree on singular units and grouped values', () => {
+  assert.equal(formatLogCount(1, 'interruption'), '1 interruption');
+  assert.equal(formatLogCount(1, 'item'), '1 item');
+  assert.equal(formatLogCount(0, 'file'), '0 files');
+  assert.equal(formatLogCount(4096, 'record'), '4,096 records');
+});
 
 test('legacy text remains visible while malformed JSON is explicit', () => {
   assert.deepEqual(parseLogArtifactLine('old plain-text event', 'run'), {
@@ -74,4 +81,12 @@ test('run history decodes SSH retry, recovery and large file results without rou
   assert.match(parse({ ...retry, delay_ms: 2500 }).message, /Retry 3 after 2,500 ms/);
   assert.match(parse({ ...retry, delay_ms: null }).message, /SSH reconnected/);
   assert.equal(parse(retry).scope, 'parse');
+  const diagnostic = { issue: 'host_key', state: 'blocked', elapsed_ms: 820 };
+  const blocked = parse({ ...retry, delay_ms: null, diagnostic });
+  assert.equal(blocked.level, 'error');
+  assert.match(blocked.message, /blocked.*Host identity unverified.*820 ms/);
+  assert.doesNotMatch(blocked.message, /reconnected/);
+  assert.equal(parse({ ...retry, delay_ms: 250, diagnostic }).scope, 'parse');
+  assert.equal(parse({ ...retry, delay_ms: null, diagnostic: { ...diagnostic, issue: 'constructor' } }).scope, 'parse');
+  assert.equal(parse({ ...retry, delay_ms: null, diagnostic: { ...diagnostic, state: 'stopped' } }).level, 'warn');
 });

@@ -71,11 +71,12 @@ export function configPills(
   ];
   if (job.mode === 'sync') {
     pills.push({
-      key: 'Archive',
-      value: job.archive ? 'set' : 'none',
+      key: 'History',
+      value: job.shared_history ? 'Shared' : job.archive ? 'Local' : 'None',
       group: 'Basics',
-      title: job.archive
-        ? `Last-run table: ${job.archive}`
+      title: job.shared_history
+        ? 'Both folders share sync history. Each device keeps its own local archive.'
+        : job.archive ? `Last-run table: ${job.archive}`
         : 'Without an archive, sync mode cannot tell a delete from a file that was never there — deletes and moves are not attributed.',
     });
   }

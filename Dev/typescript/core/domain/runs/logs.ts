@@ -1,3 +1,4 @@
+import { readDiagnostic, SSH_GUIDANCE } from './connections.ts';
 import { formatCount, humanDuration, humanSize } from '#core/shared/format.ts';
 import type { LogArtifactKind } from '#core/types/generated/LogArtifactKind.ts';
 import type { LogLevel } from '#core/types/generated/LogLevel.ts';
@@ -33,19 +34,23 @@ export interface LogRow {
   searchText: string;
 }
 
+export function formatLogCount(value: number, unit: 'file' | 'record' | 'interruption' | 'item' | 'error' | 'warning') {
+  return formatCount(value) + ' ' + unit + (value === 1 ? '' : 's');
+}
+
 export function formatRunLabel(record: RunRecord): string {
   const timestamp = new Date(record.ts_ms).toLocaleString();
   if (record.ops_found != null) {
-    return `${timestamp}  ${record.subject.job_name}  compare · ${record.ops_found} found`;
+    return `${timestamp}  ${record.subject.job_name}  compare · ${formatCount(record.ops_found)} found`;
   }
-  const errors = record.errors ? ` · ${record.errors} errors` : '';
-  const warnings = record.warnings ? ` · ${record.warnings} warnings` : '';
+  const errors = record.errors ? ` · ${formatLogCount(record.errors, 'error')}` : '';
+  const warnings = record.warnings ? ` · ${formatLogCount(record.warnings, 'warning')}` : '';
   const state = record.finished === false
     ? ' · ⚠ interrupted'
     : record.cancelled
       ? ' · cancelled'
       : '';
-  return `${timestamp}  ${record.subject.job_name}  ${record.done} items${errors}${warnings}${state}`;
+  return `${timestamp}  ${record.subject.job_name}  ${formatLogCount(record.done, 'item')}${errors}${warnings}${state}`;
 }
 
 export function runHasEventArtifact(record: RunRecord): boolean {
@@ -168,10 +173,16 @@ function parseRunEvent(record: Record<string, unknown>, rawLine: string): LogRow
       const attempt = numberField(record, 'attempt');
       const retry = nullableCount(record, 'delay_ms');
       if (!attempt) throw new Error('missing SSH retry number');
-      const message = retry === null
-        ? 'SSH reconnected (' + side + ') on attempt ' + attempt
-        : 'SSH disconnected (' + side + ') · Retry ' + attempt + ' after ' + formatCount(retry) + ' ms';
-      return { timestampMs, level: 'info', scope: 'ssh', message, searchText: message };
+      const diagnostic = readDiagnostic(record.diagnostic, retry !== null);
+      const state = diagnostic?.state ?? (retry === null ? 'restored' : 'retrying');
+      const suffix = diagnostic ? ' · ' + SSH_GUIDANCE[diagnostic.issue][0]
+        + ' · ' + formatCount(diagnostic.elapsed_ms) + ' ms elapsed' : '';
+      const outcome = state === 'restored' ? 'reconnected' : 'reconnect ' + state;
+      const message = (retry === null
+        ? 'SSH ' + outcome + ' (' + side + ') on attempt ' + attempt
+        : 'SSH disconnected (' + side + ') · Retry ' + attempt + ' after ' + formatCount(retry) + ' ms') + suffix;
+      const level = state === 'blocked' ? 'error' : state === 'restored' ? 'info' : 'warn';
+      return { timestampMs, level, scope: 'ssh', message, searchText: message };
     }
     case 'transfer': {
       const direction = stringField(record, 'direction');
@@ -225,7 +236,7 @@ function parseRunEvent(record: Record<string, unknown>, rawLine: string): LogRow
       numberField(record, 'items_done');
       numberField(record, 'bytes_done');
       booleanField(record, 'reset');
-      const message = `Totals · ${phase} · ${itemsTotal} items · ${humanSize(bytesTotal)}`;
+      const message = `Totals · ${phase} · ${formatLogCount(itemsTotal, 'item')} · ${humanSize(bytesTotal)}`;
       return { timestampMs, level: 'info', scope: 'phase', message, searchText: message };
     }
     case 'phase_end': {

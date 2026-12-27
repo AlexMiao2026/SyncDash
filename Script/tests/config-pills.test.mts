@@ -6,7 +6,8 @@ import type { Job as JobFull } from '#core/types/generated/Job.ts';
 import type { PeerLinkDto } from '#core/types/generated/PeerLinkDto.ts';
 
 const peerJob = (target: string): JobFull => ({
-  schema: 6,
+  schema: 5,
+  shared_history: false,
   job_id: 'j1',
   mode: 'mirror',
   source: '/Users/ben/Code',
@@ -73,4 +74,12 @@ test('the Peer pill states the engine verdict, not a re-reading of the phrase', 
 test('a job the router does not route to a peer has no Peer pill', () => {
   assert.equal(peerPill('/Volumes/backup', null), undefined);
   assert.equal(peerPill('sftp://host/srv|mount=/Volumes/peer', null), undefined);
+});
+
+test('sync history identifies the local archive and opt-in shared history', () => {
+  const job = { ...peerJob('/target'), mode: 'sync', archive: '/private/archive.jsonl' };
+  const mode = (shared_history: boolean) => configPills({ ...job, shared_history }, null, [])
+    .find((pill) => pill.key === 'History')?.value;
+  assert.equal(mode(false), 'Local');
+  assert.equal(mode(true), 'Shared');
 });

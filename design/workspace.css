@@ -20,3 +20,6 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .results-viewport tr:not(.folder-group) > :first-child { width: 58px; text-align: center; }
 .results-viewport .plan-row-action { text-transform: capitalize; }
 @container (width < 700px) { .results-viewport .c-size { display: none; } }
+
+#share-setting { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
+.inspection-notice:not(:empty) { font-size: var(--fs-sm); padding: 4px 12px; }

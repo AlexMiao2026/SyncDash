@@ -208,6 +208,9 @@ impl ProgressSink for FileSink {
         match &ev {
             // The execution detail goes only to items.jsonl: tens of thousands of lines mixed into run.jsonl would make the narration unreadable
             ProgressEvent::ItemResult { .. } => Self::put(&self.items, &line, false),
+            // Preserve the reason and wait interval even if the client is
+            // terminated before the next connection or phase boundary.
+            ProgressEvent::SshReconnect { .. } => Self::put(&self.run, &line, true),
             ProgressEvent::Error { .. } => {
                 Self::put(&self.run, &line, true);
                 Self::put(&self.errors, &line, true);

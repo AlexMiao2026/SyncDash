@@ -6,14 +6,14 @@ mod record;
 
 use std::io;
 
-use crate::fs::vfs::{ReadStream, VMeta, Vfs, VfsEntryKind, WriteHint, WriteStaged, OVERLAP};
+use crate::fs::vfs::{ReadStream, VMeta, WriteHint, WriteStaged, OVERLAP};
 use crate::model::digest::Blake3Digest;
 use crate::model::plan::Op;
 use crate::obs::progress::PhaseProgress;
 use crate::pipeline::scan::digest::SampledDigestBuilder;
 
 use super::schedule::Shared;
-use record::{Checkpoint, Record, Slot};
+use record::{Checkpoint, Slot};
 
 pub(super) struct Transfer {
     pub writer: Box<dyn WriteStaged>,
@@ -45,20 +45,7 @@ fn invalid() -> io::Error {
     )
 }
 
-fn inspect(exec: &dyn Vfs, path: &str) -> io::Result<Option<u64>> {
-    for (end, _) in path.match_indices('/') {
-        match exec.stat(&path[..end])?.map(|entry| entry.kind) {
-            Some(VfsEntryKind::Directory) => {}
-            None => return Ok(None),
-            _ => return Err(invalid()),
-        }
-    }
-    match exec.stat(path)? {
-        None => Ok(None),
-        Some(meta) if meta.kind == VfsEntryKind::File => Ok(Some(meta.size)),
-        _ => Err(invalid()),
-    }
-}
+use crate::pipeline::apply::recovery::{inspect, Record};
 
 impl Inputs<'_> {
     pub fn open(
@@ -86,7 +73,7 @@ impl Inputs<'_> {
                     Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                         // A mismatched partial must neither be modified nor block
                         // every later attempt. Retire only the validated receipt.
-                        store.clear(&handle)?;
+                        store.reject()?;
                         return Err(io::Error::new(error.kind(), format!(
                             "{error}. Partial file left untouched. Review a fresh Compare before applying again"
                         )));
@@ -124,7 +111,9 @@ impl Inputs<'_> {
             }
         }
         sh.check_before_mutation()?;
-        let mut writer = exec.open_write(&op.path, self.hint)?;
+        let mut writer = exec.open_transfer_write(&op.path, self.hint, &mut |stage| {
+            super::preservation::recover_create(sh, op, stage, pp)
+        })?;
         writer.enable_resume();
         let checkpoint = if let Some(store) = slot {
             let receipt = Checkpoint::create(store, writer.partial_stage()?)?;

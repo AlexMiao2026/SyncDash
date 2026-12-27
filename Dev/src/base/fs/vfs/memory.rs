@@ -34,10 +34,18 @@ enum Node {
     },
 }
 
+#[derive(Clone, Copy)]
+enum Reconnect {
+    Never,
+    DuringCreate(fn(&MemVfs, &str)),
+    DuringTransfer,
+    BeforePublish,
+}
+
 pub struct MemVfs {
     id: String,
     caps: VfsCaps,
-    simulate_resume: bool,
+    reconnect: Reconnect,
     tree: Arc<Mutex<BTreeMap<String, Node>>>,
     read_hook: Arc<Mutex<Option<ReadHook>>>,
     commit_hook: Arc<Mutex<Option<CommitHook>>>,
@@ -105,7 +113,7 @@ impl MemVfs {
         MemVfs {
             id: id.to_string(),
             caps: default_caps(),
-            simulate_resume: false,
+            reconnect: Reconnect::Never,
             tree: Arc::new(Mutex::new(tree)),
             read_hook: Arc::new(Mutex::new(None)),
             commit_hook: Arc::new(Mutex::new(None)),
@@ -125,7 +133,19 @@ impl MemVfs {
     /// Signal a reconnect only on streams the copy lane explicitly opens for resumption.
     pub fn resuming_transfers(mut self) -> MemVfs {
         self.caps.protocol = "sftp";
-        self.simulate_resume = true;
+        self.reconnect = Reconnect::DuringTransfer;
+        self
+    }
+
+    pub fn interrupting_create(mut self, simulate: fn(&MemVfs, &str)) -> MemVfs {
+        self.caps.protocol = "sftp";
+        self.reconnect = Reconnect::DuringCreate(simulate);
+        self
+    }
+
+    pub fn reconnecting_before_publish(mut self) -> MemVfs {
+        self.caps.protocol = "sftp";
+        self.reconnect = Reconnect::BeforePublish;
         self
     }
 
@@ -291,7 +311,7 @@ impl Vfs for MemVfs {
     }
 
     fn open_transfer_read(&self, rel: &str, _verify_full: bool) -> VfsResult<Box<dyn ReadStream>> {
-        self.reader(rel, self.simulate_resume)
+        self.reader(rel, matches!(self.reconnect, Reconnect::DuringTransfer))
     }
 
     fn read_range(&self, rel: &str, off: u64, len: u32) -> VfsResult<Vec<u8>> {
@@ -329,10 +349,24 @@ impl Vfs for MemVfs {
         Ok(())
     }
 
+    fn open_transfer_write(
+        &self,
+        rel: &str,
+        hint: &WriteHint,
+        before_retry: &mut super::StageRecovery<'_>,
+    ) -> VfsResult<Box<dyn WriteStaged>> {
+        if let Reconnect::DuringCreate(simulate) = self.reconnect {
+            let name = super::staged_temp_rel(rel)?;
+            simulate(self, &name);
+            before_retry(&super::PartialStage::from_temp(&name, None)?)?;
+        }
+        self.open_write(rel, hint)
+    }
+
     fn open_write(&self, rel: &str, hint: &WriteHint) -> VfsResult<Box<dyn WriteStaged>> {
         Ok(Box::new(MemStaged {
             rel: rel.to_string(),
-            simulate_resume: self.simulate_resume,
+            reconnect: self.reconnect,
             resume_enabled: false,
             buf: Vec::new(),
             mtime_ms: hint.mtime_ms,
@@ -512,7 +546,7 @@ impl ReadStream for MemRead {
 /// satisfied by construction rather than by cleanup.
 struct MemStaged {
     rel: String,
-    simulate_resume: bool,
+    reconnect: Reconnect,
     resume_enabled: bool,
     buf: Vec<u8>,
     mtime_ms: Option<i64>,
@@ -530,7 +564,17 @@ impl WriteStaged for MemStaged {
         self.resume_enabled = true;
     }
     fn resumed(&self) -> bool {
-        self.simulate_resume && self.resume_enabled
+        matches!(self.reconnect, Reconnect::DuringTransfer) && self.resume_enabled
+    }
+    fn revalidate_publish_session(
+        &mut self,
+        verify: &mut dyn FnMut(&dyn WriteStaged) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        if self.resume_enabled && matches!(self.reconnect, Reconnect::BeforePublish) {
+            verify(self)?;
+            self.reconnect = Reconnect::Never;
+        }
+        Ok(())
     }
     fn write(&mut self, buf: &[u8]) -> VfsResult<()> {
         self.buf.extend_from_slice(buf);

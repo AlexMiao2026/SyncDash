@@ -205,6 +205,25 @@ impl WriteStaged for SftpStaged {
         self.publish_session().map(drop)
     }
 
+    fn revalidate_publish_session(
+        &mut self,
+        verify: &mut dyn FnMut(&dyn WriteStaged) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        let current = self.connection.session()?;
+        let checked = self.verified_session.get().unwrap_or(&self.sftp);
+        if !self.upload.enabled || self.file.is_some() || Arc::ptr_eq(checked, &current) {
+            return Ok(self.check_publish_session()?);
+        }
+        // A read to EOF pins the channel before its digest has been compared.
+        // Never authorize cleanup of a substituted path on a failed proof.
+        let previous = std::mem::take(&mut self.verified_session);
+        let result = verify(self).and_then(|()| Ok(self.check_publish_session()?));
+        if result.is_err() {
+            self.verified_session = previous;
+        }
+        result
+    }
+
     fn resume_offset(&self) -> Option<u64> {
         self.upload.resumed_at
     }

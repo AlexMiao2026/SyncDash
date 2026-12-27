@@ -144,7 +144,7 @@ export function Toolbar(props: ToolbarProps) {
         <ScanFaultIndicator header={planHeader} runFaults={runFaults} />
 
         <button type="button" className={logOpen ? 'btn on' : 'btn'} aria-pressed={logOpen}
-          title={logOpen ? 'Hide the run log' : 'Show the run log'} onClick={onToggleLog}>
+          title={logOpen ? 'Hide the run log' : 'Show run logs, transfer recovery and connection diagnostics'} onClick={onToggleLog}>
           <ScrollText size={13} /> Log
         </button>
 

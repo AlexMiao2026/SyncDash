@@ -250,3 +250,99 @@ test('The selected target stays readable with a long draft at a reduced viewport
   assert.equal(await input.inputValue(), '/Volumes/Backups');
   await checkLayout(page, workspace);
 });
+
+const recordProbes = `
+  window.probes = [];
+  window.historyReads = [];
+  const invoke = window.__TAURI_INTERNALS__.invoke;
+  window.__TAURI_INTERNALS__.invoke = (command, args) => {
+    if (command === 'shared_history') window.historyReads.push([args.offset, args.head]);
+    if (command === 'probe_connections' || (command === 'recovery_transfers' && args.check)) {
+      window.probes.push(args.check || args.target);
+    }
+    return invoke(command, args);
+  };
+`;
+
+for (const [width, height, theme] of [[1280, 760, 'dark'], [860, 560, 'light']]) {
+  test('SSH recovery and diagnostics at ' + width + ' in ' + theme, async t => {
+    const page = await open(t, 'index', 'inspection', width, height, theme, recordProbes);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await page.locator('.job-select').first().click();
+    await page.locator('.cfgpill').filter({ hasText: 'Shared' }).waitFor({ state: 'attached' });
+    await button('Log').click();
+    await button('Recovery').click();
+    const panel = page.locator('.inspection');
+    await panel.getByText('Audio/Session 09.wav').click();
+    await panel.locator('details[open]').getByText(/\.syncdash\.tmp/).waitFor();
+    assert.match(await panel.innerText(), /24.0 MiB of 64.0 MiB confirmed/);
+    assert.equal(await page.evaluate(() => window.probes.length), 0);
+    await checkLayout(page, '.logpanel, .lp-head, .inspection');
+    await button('Check sizes').click();
+    await panel.getByText(/26.0 MiB staged/).first().waitFor();
+    await button('Next').click();
+    await panel.getByText('Unreadable', { exact: true }).waitFor();
+    await button('Previous').click();
+    await panel.getByText('Audio/Session 09.wav').waitFor();
+    assert.doesNotMatch(await panel.innerText(), /26.0 MiB staged/);
+    await button('Connections').click();
+    await panel.getByText(/Connection closed/).click();
+    await panel.getByText(/Retry after 250 ms/).waitFor();
+    await panel.getByText('Reconnected').waitFor();
+    await panel.getByText('1 interruption · 1 restored', { exact: true }).waitFor();
+    const picker = page.getByRole('combobox', { name: 'Select a run' });
+    assert.equal(await picker.getAttribute('title'), await picker.locator('option:checked').textContent());
+    if (width >= 1280) assert.ok(await picker.evaluate(element => element.clientWidth) >= 380);
+    assert.equal(await page.evaluate(() => window.probes.length), 1);
+    await button('Test connection').click();
+    await panel.getByText(/Verify the host fingerprint/).waitFor();
+    await panel.getByText(/Apply needs hard links/).waitFor();
+    await panel.getByText(/Shared history and uploads with fsync/).waitFor();
+    await checkLayout(page, '.logpanel, .lp-head, .inspection');
+    const target = { job_id: 'studio-0', target_index: 0, config_revision: 'revision-0' };
+    assert.deepEqual(await page.evaluate(() => window.probes), [target, target]);
+    await page.locator('.job-select').nth(1).click();
+    await panel.getByText(/no detailed connection history/).waitFor();
+    assert.equal(await button('Test connection').count(), 0);
+    assert.doesNotMatch(await panel.innerText(), /fingerprint/);
+    await button('Collapse the log panel').click();
+    assert.equal(await panel.count(), 0);
+  });
+}
+
+test('Shared history is read explicitly and pages stay bound to the same version', async t => {
+  const page = await open(t, 'index', 'inspection', 860, 560, 'dark', recordProbes);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.locator('.job-select').first().click();
+  await button('Log').click();
+  await button('History').click();
+  await button('Read both folders').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.historyReads), []);
+  await button('Read both folders').click();
+  const panel = page.locator('.inspection');
+  await panel.getByText('Version 2 · Windows').click();
+  await panel.getByText(/Conflicts at Compare · 2/).waitFor();
+  await checkLayout(page, '.lp-head, .logpanel, .inspection');
+  await button('Next').click();
+  await panel.getByText('Version 1 · macOS').waitFor();
+  assert.match(await panel.innerText(), /· 1 file ·/);
+  await button('Previous').click();
+  await panel.getByText('Version 2 · Windows').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.historyReads), [[0, null], [1, 'example'], [0, 'example']]);
+  await page.locator('.job-select').nth(1).click();
+  await panel.getByText(/enable “Share sync history/).waitFor();
+  assert.equal(await button('Read both folders').count(), 0);
+});
+
+test('Open job selects the saved recovery target without connecting or running Apply', async t => {
+  const page = await open(t, 'index', 'inspection', 1280, 760, 'light', recordProbes);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.locator('.job-select').nth(1).click();
+  await button('Log').click();
+  await button('Recovery').click();
+  await page.getByText('Audio/Session 09.wav').click();
+  await button('Open job · Studio library').click();
+  await page.locator('.cfgpill').filter({ hasText: 'Shared' }).waitFor({ state: 'attached' });
+  assert.equal(await page.locator('.logpanel').count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.probes), []);
+});

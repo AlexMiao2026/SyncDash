@@ -13,6 +13,7 @@ import type { useForgetCompareResult } from '../../runtime/results/useForgetComp
 import type { useResultTableActions } from '../../runtime/results/useResultTableActions.ts';
 import type { useRootDraftActions } from '../../runtime/roots/useRootDraftActions.ts';
 import type { useRootEditorState } from '../../runtime/roots/useRootEditorState.ts';
+import type { LogPanelProps } from '#ui/features/logs/model/logPanel.ts';
 import type { useRootMutations } from '../../runtime/roots/useRootMutations.ts';
 import type { useRunScopeActions } from '../../runtime/results/useRunScopeActions.ts';
 import type { useWorkspaceJobState } from '../../runtime/jobs/useWorkspaceJobState.ts';
@@ -23,17 +24,9 @@ import type { useWorkspaceSelectionActions } from '../../runtime/session/useWork
 import { EMPTY_RESULT_TYPES } from '../../model/workspacePageModel.ts';
 import type { WorkspaceMainViewProps } from '../../presentation/WorkspaceMainView.tsx';
 
-export interface LogPanelSlotProps {
-  jobId: string | null;
-  reloadKey: number;
-  onClose: () => void;
-  onSettings: () => void;
-  onStatus: StatusApi['setMessage'];
-}
-
 export interface WorkspaceMainPresentation {
   view: Omit<WorkspaceMainViewProps, 'logPanel'>;
-  logPanel: LogPanelSlotProps | null;
+  logPanel: LogPanelProps | null;
 }
 
 interface WorkspaceMainPresentationOptions {
@@ -348,12 +341,32 @@ export function createWorkspaceMainPresentation({
       onZoomReset: zoom.zoomReset,
     },
   };
-  const logPanel = panels.logOpen ? {
+  const { selectedJob, selectedTargetIndex } = session;
+  const inspection = selectedJob ? {
+    job_id: selectedJob.job_id, config_revision: selectedJob.config_revision, target_index: selectedTargetIndex,
+  } : null;
+  const logPanel: LogPanelProps | null = panels.logOpen ? {
+    target: selectedJob?.ssh_checks[selectedTargetIndex] ? inspection : null,
+    sharedTarget: selectedJob?.shared_history ? inspection : null,
+    recoveryAction: ({ job_id, target_index, status }) => {
+      if (busy || reviewBusy || !job_id || target_index === null || status === 'unreadable') return null;
+      const job = session.jobs.find(saved => saved.job_id === job_id);
+      if (!job?.ssh_checks[target_index]) return null;
+      return {
+        label: job.name + (job.targets.length > 1 ? ' · Target ' + (target_index + 1) : ''),
+        open: () => {
+          if (selectedJob?.job_id === job_id) selection.selectTarget(target_index);
+          else selection.selectJob(job, target_index);
+          panels.setLogOpen(false);
+          statusApi.setMessage(job.name + ' selected. Run Compare and review the remaining changes.');
+        },
+      };
+    },
     jobId: session.selectedJob?.job_id ?? null,
     reloadKey: panels.logReload,
     onClose: () => panels.setLogOpen(false),
     onSettings: () => panels.setSettingsOpen(true),
-    onStatus: statusApi.setMessage,
+    onError: message => statusApi.setMessage(message, 'err'),
   } : null;
   return { view, logPanel };
 }

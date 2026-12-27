@@ -24,8 +24,8 @@ fn mirror(source: &Arc<MemVfs>, target: &Arc<MemVfs>) -> crate::model::plan::Pla
         .unwrap()
     };
     compare::compare(
-        &scan(source, Phase::ScanSource),
-        &scan(target, Phase::ScanTarget),
+        &scan(source, scan::ScanStage::Source),
+        &scan(target, scan::ScanStage::Target),
         "mirror",
         None,
         false,

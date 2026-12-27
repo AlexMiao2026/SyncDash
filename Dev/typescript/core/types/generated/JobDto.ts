@@ -4,7 +4,7 @@ export type JobDto = { job_id: string, name: string, mode: string, rigor: string
 /**
  * Derived from the root phrase; no separate host field may duplicate that authority.
  */
-is_peer_job: boolean, versioning: boolean, delta: boolean, parallel: number | null, include: Array<string>, exclude: Array<string>, autoscan_interval_secs: number | null, autoscan_auto_apply: boolean,
+is_peer_job: boolean, shared_history: boolean, ssh_checks: Array<boolean>, versioning: boolean, delta: boolean, parallel: number | null, include: Array<string>, exclude: Array<string>, autoscan_interval_secs: number | null, autoscan_auto_apply: boolean,
 /**
  * The share of a side's entries past which the review panel colors a category. It is the same
  * number the job's Gates chip shows, so what the operator configured is what turns red.

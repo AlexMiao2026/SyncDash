@@ -1,6 +1,10 @@
 //! Stable configuration identity for optimistic concurrency and evidence ownership.
 
-use crate::job::model::{Job, SCHEMA};
+use crate::job::model::Job;
+
+// File migrations do not change the ownership of a previously saved Compare.
+// This is the schema number in the v2 configuration hash domain.
+const HASH_SCHEMA: u32 = 4;
 
 /// Stable identity of one effective job configuration.
 ///
@@ -20,7 +24,7 @@ pub fn config_revision(job: &Job) -> Result<String, String> {
         }
     }
     let canonical = Job {
-        schema: SCHEMA,
+        schema: HASH_SCHEMA,
         job_id: String::new(),
         ..job.clone()
     };
@@ -46,12 +50,21 @@ mod tests {
             ..Default::default()
         };
         let current_schema = Job {
-            schema: SCHEMA,
+            schema: crate::job::SCHEMA,
             ..original.clone()
         };
 
         let revision = config_revision(&original).unwrap();
-        assert_eq!(revision.len(), 64);
+        // Generated with the schema-4 model and revision function.
+        assert_eq!(
+            revision,
+            "42e9aee21e508cc03ec0823e787b15f1b8be71dcd6ad4cc5b94b0c99c5ec292b"
+        );
+        let shared = Job {
+            shared_history: true,
+            ..current_schema.clone()
+        };
+        assert_ne!(revision, config_revision(&shared).unwrap());
         assert_eq!(revision, config_revision(&current_schema).unwrap());
 
         let identified = Job {

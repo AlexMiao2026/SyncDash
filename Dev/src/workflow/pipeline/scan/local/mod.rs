@@ -24,22 +24,19 @@ pub(crate) fn scan_local_root_impl(
     root: &LocalRoot,
     options: &ScanOptions,
     progress: Option<ProgressFn<'_>>,
-    context: Option<(&crate::obs::progress::RunCtx, crate::model::event::Phase)>,
+    context: Option<(&crate::obs::progress::RunCtx, super::ScanStage)>,
     max_parallel_streams: usize,
 ) -> std::io::Result<TableArtifact> {
-    let phase_progress = context.map(|(run, phase)| {
+    let phase_progress = context.as_ref().map(|(run, stage)| {
         crate::obs::progress::PhaseProgress::begin(
             run,
-            phase,
+            stage.phase(),
             Some(root.display_path().to_string_lossy().into_owned()),
             0,
             0,
         )
     });
-    let side = match context.map(|(_, phase)| phase) {
-        Some(crate::model::event::Phase::ScanTarget) => "target",
-        _ => "source",
-    };
+    let side = context.as_ref().map_or("source", |(_, stage)| stage.side());
     let scanned_at_ms = now_ms();
     let started = std::time::Instant::now();
     let mut metrics = ScanMetrics::default();

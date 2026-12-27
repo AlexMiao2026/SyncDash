@@ -6,6 +6,7 @@
 //! before any cleanup or presentation action can proceed.
 
 mod codec;
+pub mod connections;
 mod migration;
 mod model;
 mod paths;

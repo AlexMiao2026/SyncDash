@@ -6,7 +6,8 @@ import type { Job } from '#core/types/generated/Job.ts';
 
 function job(): Job {
   return {
-    schema: 4,
+    schema: 5,
+    shared_history: false,
     mode: 'mirror',
     source: '/source',
     targets: ['/target'],
@@ -60,4 +61,16 @@ test('SSH block updates preserve opt-in settings and a Windows drive root', () =
   assert.ok(!('error' in result));
   assert.equal(result.job.delta, true);
   assert.deepEqual(result.job.targets, base.targets);
+});
+
+test('shared history is opt-in and a saved selection survives reopening the editor', () => {
+  const base = { ...job(), mode: 'sync', archive: '/local/new.jsonl' };
+  delete base.shared_history;
+  const form = jobToForm(base, 'Audio');
+  assert.equal(form.shared_history, false);
+  form.shared_history = true;
+  const result = formToJob(form, base);
+  assert.ok('job' in result);
+  assert.equal(result.job.shared_history, true);
+  assert.equal(jobToForm(result.job, result.name).shared_history, true);
 });

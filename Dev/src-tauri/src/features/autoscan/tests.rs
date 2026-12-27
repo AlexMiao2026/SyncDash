@@ -206,6 +206,7 @@ fn successful_result(owner: CompareOwner) -> SuccessfulCompareResult {
             target_unread_paths: Vec::new(),
             source_unread_entries: 0,
             target_unread_entries: 0,
+            shared_history: None,
         },
         ops: Vec::new().into(),
         metas: Vec::new().into(),

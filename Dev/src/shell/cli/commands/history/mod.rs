@@ -10,6 +10,41 @@ use super::super::args::Cmd;
 
 pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
     match command {
+        Cmd::SharedHistory { job, offset, head } => {
+            let selected = syncdash::job::load(&job)?
+                .1
+                .select_target(0)
+                .map_err(std::io::Error::other)?;
+            let page = syncdash::run::archive::shared_history(&selected, offset, head.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&page)?);
+            Ok(0)
+        }
+        Cmd::Diagnose { job, target_index } => {
+            let job = syncdash::job::load(&job)?
+                .1
+                .select_target(target_index)
+                .map_err(std::io::Error::other)?;
+            let checks = syncdash::run::diagnostics::check(&job).map_err(std::io::Error::other)?;
+            println!("{}", serde_json::to_string_pretty(&checks)?);
+            Ok(i32::from(checks.iter().any(|check| check.issue.is_some())))
+        }
+        Cmd::Recovery {
+            check,
+            target_index,
+            offset,
+        } => {
+            let job = check
+                .map(|name| {
+                    syncdash::job::load(&name)?
+                        .1
+                        .select_target(target_index)
+                        .map_err(std::io::Error::other)
+                })
+                .transpose()?;
+            let page = syncdash::run::recovery::transfers(offset, job.as_ref())?;
+            println!("{}", serde_json::to_string_pretty(&page)?);
+            Ok(0)
+        }
         Cmd::Logs { cmd } => logs::run_logs(cmd),
         command @ Cmd::History { .. } => runs::execute(command),
         _ => unreachable!("history dispatcher received a non-history command"),

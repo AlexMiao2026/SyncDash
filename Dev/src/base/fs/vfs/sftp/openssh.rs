@@ -270,33 +270,50 @@ async fn start(
 
 // Do not copy SSH banners, configuration details or proxy output into persistent logs.
 fn failure(stderr: &str, fallback: VfsError) -> VfsError {
+    use crate::model::event::SshIssue;
     let message = stderr.to_ascii_lowercase();
     if message.contains("host key verification failed")
         || message.contains("host identification has changed")
     {
-        VfsError::new(VfsErrorKind::Auth, "OpenSSH rejected the host key. Verify the fingerprint independently and check known_hosts for this host and port")
+        VfsError::new(VfsErrorKind::Auth, "OpenSSH rejected the host key. Verify the fingerprint independently and check known_hosts for this host and port").with_issue(SshIssue::HostKey)
     } else if message.contains("permission denied") {
-        VfsError::new(VfsErrorKind::Auth, "OpenSSH denied access. Check the remote user, identity file, agent and access policy. Interactive prompts are disabled")
+        VfsError::new(VfsErrorKind::Auth, "OpenSSH denied access. Check the remote user, identity file, agent and access policy. Interactive prompts are disabled").with_issue(SshIssue::Authentication)
     } else if message.contains("subsystem request failed") {
         VfsError::unsupported("the SSH server refused its SFTP subsystem")
+            .with_issue(SshIssue::Subsystem)
     } else if message.contains("could not resolve") {
         VfsError::new(
             VfsErrorKind::Transient,
             "OpenSSH could not resolve the host. Check your SSH alias, DNS and network connection",
         )
-    } else if message.contains("connection refused")
-        || message.contains("timed out")
-        || message.contains("no route to host")
-        || message.contains("network is unreachable")
-        || message.contains("connection reset")
-        || message.contains("connection closed")
-    {
+        .with_issue(SshIssue::NameResolution)
+    } else if message.contains("connection refused") {
         VfsError::new(
             VfsErrorKind::Transient,
-            "OpenSSH could not reach the server. Check its network, port and SSH service",
+            "SSH connection refused. Check the server port and SSH service",
         )
+        .with_issue(SshIssue::Refused)
+    } else if message.contains("timed out") {
+        VfsError::new(
+            VfsErrorKind::Transient,
+            "SSH connection timed out. Check network reachability",
+        )
+        .with_issue(SshIssue::Timeout)
+    } else if message.contains("no route to host") || message.contains("network is unreachable") {
+        VfsError::new(VfsErrorKind::Transient, "SSH network route unavailable")
+            .with_issue(SshIssue::Unreachable)
+    } else if message.contains("connection reset") || message.contains("connection closed") {
+        VfsError::new(
+            VfsErrorKind::Transient,
+            "SSH connection closed before setup finished",
+        )
+        .with_issue(SshIssue::ChannelClosed)
     } else {
-        VfsError::new(fallback.kind, format!("OpenSSH could not start SFTP. Check host trust and noninteractive access ({fallback})"))
+        VfsError::new(
+            fallback.kind,
+            "OpenSSH could not start SFTP. Check host trust and noninteractive access",
+        )
+        .with_issue(fallback.connection_issue())
     }
 }
 
@@ -405,6 +422,29 @@ mod tests {
             &args[args.len() - 7..],
             ["-p", "2022", "-l", "me", "--", "::1", "sftp"]
         );
+    }
+
+    #[test]
+    fn connection_causes_are_stable_and_do_not_expose_server_output() {
+        use crate::model::event::SshIssue;
+        for (text, expected) in [
+            ("Permission denied (publickey).", SshIssue::Authentication),
+            ("Host key verification failed.", SshIssue::HostKey),
+            ("Could not resolve hostname", SshIssue::NameResolution),
+            ("Connection timed out", SshIssue::Timeout),
+            ("Network is unreachable", SshIssue::Unreachable),
+            ("Connection refused", SshIssue::Refused),
+            ("subsystem request failed", SshIssue::Subsystem),
+            ("Connection reset by remote", SshIssue::ChannelClosed),
+            ("unrecognized message", SshIssue::Protocol),
+        ] {
+            let error = failure(
+                &format!("private-key-path / {text}"),
+                VfsError::new(VfsErrorKind::Protocol, "private-key-path"),
+            );
+            assert_eq!(error.connection_issue(), expected);
+            assert!(!error.detail.contains("private-key-path"));
+        }
     }
 
     #[test]

@@ -11,6 +11,7 @@ const unchecked = new Set();
 const folded = new Set();
 let jobIndex = 0, targetIndex = 0, folder = '', identical = false, tree = true, full = false;
 const demo = (title, message = 'This action is available in the desktop app. Sample files stay unchanged.') => {
+  find('#share-setting').hidden = title !== 'Sync history';
   find('dialog h2').textContent = title;
   find('dialog p').textContent = message;
   find('dialog').showModal();
@@ -32,6 +33,37 @@ for (const id of ['log','autoscan']) find('#'+id).onclick = event => {
   event.currentTarget.setAttribute('aria-pressed', String(active));
   if (id === 'log') find('.logpanel').hidden = !active;
 };
+find('#history').onclick = () => demo('Sync history',
+  'Save the agreed file list inside both folders. Use a separate local archive on each device. Compare reads both folders in full.');
+find('#share-setting input').onchange = event => {
+  find('#history-mode').textContent = event.target.checked ? 'Shared' : 'Local';
+};
+const panels = document.querySelectorAll('[data-inspect]');
+for (const button of panels) button.onclick = () => {
+  for (const other of panels) {
+    other.classList.toggle('is-active', other === button);
+    other.setAttribute('aria-pressed', String(other === button));
+    find('#' + other.dataset.inspect).hidden = other !== button;
+  }
+  find('#check-inspection').hidden = ['events', 'snapshots'].includes(button.dataset.inspect);
+  find('#reload-inspection').hidden = button.dataset.inspect === 'snapshots';
+  find('#check-inspection').textContent = button.dataset.inspect === 'connections' ? 'Test connection' : 'Check sizes';
+  find('.inspection-notice').textContent = '';
+};
+find('#load-snapshots').onclick = () => { find('#sample-versions').hidden = false; };
+find('#check-inspection').onclick = event => {
+  find('.inspection-notice').textContent = event.target.textContent === 'Check sizes'
+    ? '24 MiB staged for the selected target.'
+    : 'Target · win · Connected in 420 ms · Folder checked in 18 ms · Hard links, file flush and space checks available';
+};
+find('#reload-inspection').onclick = () => {
+  find('.inspection-notice').textContent = 'Sample records refreshed.';
+};
+find('#open-recovery-job').onclick = () => {
+  find('#log').click();
+  find('.statusmsg').textContent = 'Studio library selected. Run Compare and review the remaining changes.';
+};
+find('#close-inspection').onclick = () => find('#log').click();
 function clearScope() {
   selectedTypes.clear();
   folder = search.value = '';

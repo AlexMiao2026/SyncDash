@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Current job-file schema. A missing key is schema v1; persistence applies each migration in
 /// sequence before exposing a job to callers.
-pub const SCHEMA: u32 = 4;
+pub const SCHEMA: u32 = 5;
 
 #[derive(Serialize, Deserialize, Clone, Debug, ts_rs::TS)]
 #[cfg_attr(feature = "export-types", ts(export))]
@@ -34,6 +34,12 @@ pub struct Job {
     /// Local archive of agreed entries for this sync pair, refreshed after a successful Apply.
     #[serde(default)]
     pub archive: Option<PathBuf>,
+    /// Mirror agreement inside both roots so either client can start the next run.
+    /// The local archive pins this client's last verified shared generation.
+    // An absent field keeps the existing local-only job encoding stable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub shared_history: bool,
     /// include allowlist (FFS filter syntax; empty = `*`, everything)
     #[serde(default)]
     pub include: Vec<String>,
@@ -123,6 +129,7 @@ impl Default for Job {
             source: String::new(),
             targets: vec![String::new()],
             archive: None,
+            shared_history: false,
             include: Vec::new(),
             // Presets are materialized so the editor and engine share one exclude policy.
             exclude: crate::job::junk::default_junk_patterns(),

@@ -11,6 +11,11 @@ use crate::cli::args::LogsCmd;
 /// path from a run identifier.
 pub(super) fn run_logs(cmd: LogsCmd) -> std::io::Result<i32> {
     match cmd {
+        LogsCmd::Connections { record_id, offset } => {
+            let page = history::connections::timeline(&record_id, offset)?;
+            println!("{}", serde_json::to_string_pretty(&page)?);
+            Ok(0)
+        }
         LogsCmd::List { job, limit } => {
             // history_merged rather than history: an interrupted run has only a directory and no index line,
             // and that is precisely the run that most needs to be seen

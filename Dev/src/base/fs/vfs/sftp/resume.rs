@@ -24,20 +24,24 @@ fn refused(reason: &str) -> VfsError {
 
 // russh-sftp erases the protocol error type in AsyncRead and AsyncWrite.
 // Accept only known transport failures. A server's generic Failure is not a retry.
-pub(super) fn transport_message(message: &str) -> bool {
-    matches!(
-        message,
+pub(super) fn transport_issue(message: &str) -> Option<crate::model::event::SshIssue> {
+    use crate::model::event::SshIssue;
+    match message {
+        "Timeout" => Some(SshIssue::Timeout),
         "session closed"
-            | "sender dropped"
-            | "Timeout"
-            | "SendError: channel closed"
-            | "RecvError: channel closed"
-    )
+        | "sender dropped"
+        | "SendError: channel closed"
+        | "RecvError: channel closed" => Some(SshIssue::ChannelClosed),
+        _ => None,
+    }
 }
 
 pub(super) fn stream_error(error: io::Error) -> VfsError {
-    if error.kind() == io::ErrorKind::Other && transport_message(&error.to_string()) {
-        return VfsError::new(VfsErrorKind::Transient, error.to_string());
+    if error.kind() == io::ErrorKind::Other {
+        let message = error.to_string();
+        if let Some(issue) = transport_issue(&message) {
+            return VfsError::new(VfsErrorKind::Transient, message).with_issue(issue);
+        }
     }
     error.into()
 }

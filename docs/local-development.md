@@ -122,6 +122,22 @@ Use the same client for Compare and Apply. Repeat in both directions with a temp
 job, isolated recovery data and independent SHA-256 manifests. See the
 [Windows and Linux checks](sync-audit.md#windows-clients-and-linux-ssh-servers).
 
+To check [shared history](../README.md#start-a-two-way-sync-from-either-device),
+use the same two folders and a new archive on each client. Enable `shared_history` in
+both schema 5 jobs. Use the same case handling, filters and Report conflict policy.
+Start on one device and check the other device's `shared-history` output. Reverse the
+initiator for a rename, deletion and a same-size edit. Then edit a file on both sides,
+edit a second file while deleting its counterpart and sync an unrelated addition.
+Verify both conflicts survive. Resolve them, compare from each client and check the
+SHA-256 manifests and history pages.
+
+Run `diagnose JOB` on each client. Include an absent folder and verify it stays absent.
+For an interrupted transfer save `recovery` output before `recovery --check JOB`.
+Check that Compare leaves the partial intact and the next approved Apply verifies the
+prefix before resuming. Use `logs connections RECORD_ID` to check the retry and recovery
+events. A separate edit to the staged part of the source should reject the old receipt
+without modifying the previous partial.
+
 For the [many-file test](../Script/performance/ssh-files.mjs), use a trusted `win`
 OpenSSH alias, Python 3 on both hosts and a Mac CLI that matches the checkout. The script
 creates fresh folders on the Mac and under `D:/Code/0_temporary/testing/SyncDash/`.
@@ -136,7 +152,15 @@ node Script/performance/ssh-files.mjs --cli /path/to/syncdash --apply \
   --files-per-side 2048 --interrupt-after 128
 ```
 
-Use `--interrupt-after 0` for a control run. Add `--blocks` to test the
+Use `--interrupt-after 0` for a control run. Add `--updates` to change each author's
+original files and verify a second Apply with the same operation count. Both trash
+manifests must match the original files by name, size and SHA-256. A nonzero
+interrupt count applies to each phase. Use `--shared-history` to check the two folders'
+agreed versions, file counts and conflicts after the final Compare. Run performance
+comparisons alone with the same CLI profile and transfer settings. Use fresh folders
+for each run and report Copy, Update and no-change Compare separately.
+
+Add `--blocks` to test the
 [matching server CLI](../README.md#changed-block-updates). An isolated test binary
 can be selected with `SYNCDASH_SSH_BLOCKS_EXE` in the **client process environment**.
 Use a trusted absolute path with forward slashes and single-word path components, ending

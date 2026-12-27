@@ -13,6 +13,7 @@ use super::{
     handshake, map_sftp_err, meta_of, Conn, EndpointSpec, VfsEntryKind, VfsError, VfsErrorKind,
     VfsResult,
 };
+use crate::model::event::{ReconnectState, SshDiagnostic, SshIssue};
 
 #[derive(Clone)]
 pub(super) struct Connector {
@@ -129,6 +130,18 @@ impl Connection {
         }
     }
 
+    pub(super) fn check_lease(&self, guard: &ReconnectGuard) -> VfsResult<()> {
+        self.read(|session| {
+            block_with_timeout(
+                self.rt.handle(),
+                self.timeout,
+                "SSH lease verification",
+                None,
+                verify_lease(session, &self.root_abs, guard),
+            )
+        })
+    }
+
     pub fn recover(
         &self,
         failed: &Arc<SftpSession>,
@@ -149,6 +162,13 @@ impl Connection {
         }
         // Reap the previous private SSH child before opening any existing temp by name.
         // On exhaustion this terminal error also prevents another worker starting a retry storm.
+        let started = std::time::Instant::now();
+        let mut last_issue = error.connection_issue();
+        let diagnostic = |issue, state| SshDiagnostic {
+            issue,
+            state,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+        };
         state.current = Err((error.kind, error.detail));
         let mut attempt = 0;
         while monitored || attempt < UNMONITORED_ATTEMPTS {
@@ -162,7 +182,11 @@ impl Connection {
             }
             let guard = state.guard.as_ref();
             if let Some(guard) = guard {
-                guard.stop.report(attempt, Some(delay));
+                guard.stop.report(
+                    attempt,
+                    Some(delay),
+                    diagnostic(last_issue, ReconnectState::Retrying),
+                );
             }
             let replacement = self.rt.block_on(async {
                 let attempt = async {
@@ -171,13 +195,14 @@ impl Connection {
                         .await
                         .map_err(|_| {
                             VfsError::new(VfsErrorKind::Transient, "SSH reconnect timed out")
+                                .with_issue(SshIssue::Timeout)
                         })?
                 };
                 if let Some(guard) = guard {
                     tokio::select! {
                         biased;
                         _ = guard.stop.wake.notified() => Err(VfsError::new(VfsErrorKind::Io,
-                            "Apply stopped during SSH reconnect")),
+                            "Apply stopped during SSH reconnect").with_issue(SshIssue::Stopped)),
                         result = attempt => result,
                     }
                 } else {
@@ -188,7 +213,11 @@ impl Connection {
                 Ok(next) => {
                     crate::log_info!("sftp", "SSH reconnected after {attempt} attempt(s)");
                     if let Some(guard) = guard {
-                        guard.stop.report(attempt, None);
+                        guard.stop.report(
+                            attempt,
+                            None,
+                            diagnostic(last_issue, ReconnectState::Restored),
+                        );
                     }
                     let session = next.sftp.clone();
                     state.current = Ok(next);
@@ -201,6 +230,19 @@ impl Connection {
                     } else {
                         error.kind
                     };
+                    last_issue = error.connection_issue();
+                    if kind != VfsErrorKind::Transient {
+                        if let Some(guard) = guard {
+                            let outcome = if last_issue == SshIssue::Stopped {
+                                ReconnectState::Stopped
+                            } else {
+                                ReconnectState::Blocked
+                            };
+                            guard
+                                .stop
+                                .report(attempt, None, diagnostic(last_issue, outcome));
+                        }
+                    }
                     state.current = Err((kind, format!("SSH reconnect failed: {}", error.detail)));
                     if error.kind != VfsErrorKind::Transient {
                         break;
@@ -246,10 +288,11 @@ impl Connection {
             return Err(VfsError::new(
                 VfsErrorKind::Protocol,
                 "SSH endpoint, root or capabilities changed on a new connection",
-            ));
+            )
+            .with_issue(SshIssue::EndpointChanged));
         }
         if let Some(guard) = guard {
-            verify_lease(&next, guard).await?;
+            verify_lease(&next.sftp, &next.root_abs, guard).await?;
         }
         Ok(next)
     }
@@ -266,35 +309,54 @@ fn capacity(unit: u64, blocks: u64, free: u64, available: u64) -> VfsResult<(u64
     Ok((available * unit, total))
 }
 
-async fn verify_lease(conn: &Conn, guard: &ReconnectGuard) -> VfsResult<()> {
-    let root = conn.root_abs.trim_end_matches('/');
+/// Never combine observations from two connections. Drain every file
+/// handle before reporting an error or retrying the whole proof.
+async fn verify_lease(session: &SftpSession, root: &str, guard: &ReconnectGuard) -> VfsResult<()> {
+    let base = root.trim_end_matches('/');
     let lost = || {
         VfsError::new(
             VfsErrorKind::Protocol,
-            "root lease changed during SSH reconnect",
+            "SSH root lease changed or was released",
         )
+        .with_issue(SshIssue::LeaseChanged)
     };
-    let lookup = |e| map_sftp_err("reconnect lease check", e);
-    for (rel, expected) in &guard.records {
-        let path = format!("{root}/{rel}");
-        let meta = meta_of(&conn.sftp.symlink_metadata(&path).await.map_err(lookup)?)?;
+    let lookup = |e| map_sftp_err("lease check", e);
+    let verify = |index: usize| async move {
+        let (rel, expected) = &guard.records[index];
+        let path = format!("{base}/{rel}");
+        let meta = meta_of(&session.symlink_metadata(&path).await.map_err(lookup)?)?;
         if meta.kind != VfsEntryKind::File || meta.size != expected.len() as u64 {
             return Err(lost());
         }
-        let mut file = conn.sftp.open(path).await.map_err(lookup)?;
-        let mut bytes = Vec::new();
-        (&mut file)
+        let mut file = session.open(path).await.map_err(lookup)?;
+        let mut bytes = Vec::with_capacity(expected.len() + 1);
+        let read = (&mut file)
             .take(meta.size + 1)
             .read_to_end(&mut bytes)
-            .await
-            .map_err(super::resume::stream_error)?;
-        file.shutdown().await.map_err(super::resume::stream_error)?;
+            .await;
+        let close = file.shutdown().await;
+        read.map_err(super::resume::stream_error)?;
+        close.map_err(super::resume::stream_error)?;
         if &bytes != expected {
             return Err(lost());
         }
-    }
-    let entries = conn.sftp.read_dir(&conn.root_abs).await.map_err(lookup)?;
-    if entries
+        Ok(())
+    };
+    let release = async {
+        let path = format!("{base}/{}", guard.release);
+        match session.symlink_metadata(&path).await.map_err(lookup) {
+            Ok(_) => Err(lost()),
+            Err(e) if e.kind == VfsErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    };
+    let (anchor, claim, absent, listing) =
+        tokio::join!(verify(0), verify(1), release, session.read_dir(root));
+    anchor?;
+    claim?;
+    absent?;
+    if listing
+        .map_err(lookup)?
         .into_iter()
         .any(|entry| entry.file_name() == guard.release)
     {

@@ -8,13 +8,14 @@ use crate::foundation::names::MARKER_NAME;
 use crate::foundation::path::RootRelativeDir;
 use crate::fs::local_root::LocalRoot;
 
-/// Check both roots before the first lease write. Only the receiving side needs
-/// the SFTP fsync extension for staged file payloads.
+/// Check both roots before the first lease write. A shared agreement is
+/// always sealed durably on both sides, even on an otherwise read-only side.
 pub(crate) fn write_blocker(
     side: crate::model::plan::Side,
     root: &dyn crate::fs::vfs::Vfs,
     ops: &[crate::model::plan::Op],
     fsync: bool,
+    shared_history: bool,
 ) -> Option<String> {
     use crate::fs::vfs::Support;
     use crate::model::plan::Action;
@@ -27,6 +28,11 @@ pub(crate) fn write_blocker(
             "exclusive file publication"
         };
         return Some(format!("{label} root lock requires {requirement}. Compare is available, but Apply cannot safely lock this root"));
+    }
+    if shared_history && caps.protocol == "sftp" && caps.fsync != Support::Yes {
+        return Some(format!(
+            "{label} shared history requires fsync@openssh.com to save agreements on both folders"
+        ));
     }
     if fsync
         && caps.protocol == "sftp"

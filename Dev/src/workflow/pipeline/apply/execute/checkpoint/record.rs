@@ -13,24 +13,15 @@ use super::super::schedule::Shared;
 #[cfg(test)]
 mod tests;
 
-const MAX_RECEIPT: u64 = 2048;
+use crate::pipeline::apply::recovery::{slot_key, Description, Record, MAX_RECEIPT};
 const CHECKPOINT_INTERVAL: u64 = 4 * 1024 * 1024;
-
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Record {
-    version: u8,
-    binding: [u8; 32],
-    pub stage: PartialStage,
-    pub confirmed: u64,
-    pub digest: [u8; 32],
-}
 
 pub(super) struct Slot {
     root: LocalRoot,
     name: RootRelativePath,
     key: [u8; 32],
     binding: [u8; 32],
+    description: Option<Description>,
 }
 
 pub(in crate::pipeline::apply::execute) struct Checkpoint {
@@ -67,16 +58,14 @@ impl Slot {
         if source.size < 1024 * 1024 || !supported(exec.as_ref()) || !supported(other.as_ref()) {
             return Ok(None);
         }
-        let bytes = serde_json::to_vec(&(
-            "ssh-transfer-v1",
-            sh.source.identity(),
+        let key = slot_key(
+            sh.source.as_ref(),
             left,
-            sh.target.identity(),
+            sh.target.as_ref(),
             right,
             &op.side,
             &op.path,
-        ))?;
-        let key = blake3::hash(&bytes);
+        )?;
         let name =
             RootRelativePath::new(format!("transfer-{}", key.to_hex())).map_err(|_| invalid())?;
         let mut binding = serde_json::to_vec(&(
@@ -99,6 +88,16 @@ impl Slot {
             name,
             key: *key.as_bytes(),
             binding: *blake3::hash(&binding).as_bytes(),
+            description: Some(Description {
+                job: sh.ctx.label.as_ref().map(|label| label.name.clone()),
+                job_id: sh.ctx.label.as_ref().and_then(|label| label.job_id.clone()),
+                target_index: sh.ctx.label.as_ref().and_then(|label| label.target_index),
+                destination: exec.display(),
+                path: RootRelativePath::try_from(op.path.as_str()).map_err(|_| invalid())?,
+                side: op.side.clone(),
+                local: exec.local_root().is_some(),
+                size: source.size,
+            }),
         }))
     }
 
@@ -110,7 +109,7 @@ impl Slot {
         };
         let mut bytes = Vec::new();
         (&handle).take(MAX_RECEIPT + 1).read_to_end(&mut bytes)?;
-        let record = match self.decode(&bytes) {
+        let record = match Record::decode(&self.key, &bytes) {
             Ok(record) => record,
             Err(error) => {
                 // Untrusted bytes cannot select a stage, even for cleanup.
@@ -130,26 +129,24 @@ impl Slot {
         if record.binding != self.binding {
             // A fresh Compare saw different inputs. Do not automatically turn
             // a retry into consent for a different replacement.
-            self.clear(&handle)?;
+            self.reject()?;
             return Err(io::Error::new(io::ErrorKind::InvalidData,
                 "source or destination changed since the interrupted transfer. Partial file left untouched. Review a fresh Compare before applying again"));
         }
         Ok(Some((record, handle)))
     }
 
-    fn decode(&self, bytes: &[u8]) -> io::Result<Record> {
-        if bytes.len() < 32 || bytes.len() as u64 > MAX_RECEIPT {
-            return Err(invalid());
-        }
-        let (checksum, body) = bytes.split_at(32);
-        if blake3::keyed_hash(&self.key, body).as_bytes() != checksum {
-            return Err(invalid());
-        }
-        let record: Record = serde_json::from_slice(body).map_err(|_| invalid())?;
-        if record.version != 1 {
-            return Err(invalid());
-        }
-        Ok(record)
+    /// A valid receipt rejected by revalidation remains inspectable but
+    /// leaves the active namespace. It can never be adopted automatically.
+    pub(super) fn reject(&self) -> io::Result<()> {
+        let saved = RootRelativePath::new(format!(
+            "rejected-{}-{}",
+            blake3::Hash::from(self.key).to_hex(),
+            crate::fs::vfs::random_name_token()?
+        ))
+        .map_err(|_| invalid())?;
+        self.root.rename_noreplace(&self.name, &saved)?;
+        self.root.sync_parent(&saved)
     }
 
     fn write(&self, record: &Record, first: bool) -> io::Result<std::fs::File> {
@@ -180,7 +177,8 @@ impl Slot {
 impl Checkpoint {
     pub(super) fn create(slot: Slot, stage: PartialStage) -> io::Result<Self> {
         let record = Record {
-            version: 1,
+            version: 2,
+            description: slot.description.clone(),
             binding: slot.binding,
             stage,
             confirmed: 0,
@@ -218,6 +216,10 @@ impl Checkpoint {
             self.handle = self.slot.write(&self.record, false)?;
         }
         Ok(self)
+    }
+
+    pub(in crate::pipeline::apply::execute) fn reject(self) -> io::Result<()> {
+        self.slot.reject()
     }
 
     pub(in crate::pipeline::apply::execute) fn retire(self) -> io::Result<()> {

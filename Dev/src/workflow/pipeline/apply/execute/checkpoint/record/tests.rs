@@ -26,6 +26,7 @@ fn slot(root: &LocalRoot, binding: u8) -> Slot {
         name: RootRelativePath::new("transfer-test").unwrap(),
         key: [1; 32],
         binding: [binding; 32],
+        description: None,
     }
 }
 
@@ -64,6 +65,16 @@ fn mismatched_or_corrupt_receipts_cannot_be_used_or_permanently_block_a_copy() {
         assert!(slot(root, 3).load().is_err());
         let store = slot(root, 2);
         assert!(store.load().unwrap().is_none());
+        let rejected = std::fs::read_dir(root.display_path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert!(rejected
+            .file_name()
+            .to_string_lossy()
+            .starts_with("rejected-"));
+        std::fs::remove_file(rejected.path()).unwrap();
         for bytes in [vec![0; 8], vec![7; 80], vec![0; MAX_RECEIPT as usize + 1]] {
             drop(create());
             std::fs::write(root.display_path().join(store.name.as_str()), &bytes).unwrap();
