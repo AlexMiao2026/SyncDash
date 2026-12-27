@@ -5,6 +5,10 @@
 //! Compare never creates anchors or metadata. Only the dual-lease Apply
 //! transaction may advance the two copies, then the local high-water mark.
 
+mod catalog;
+mod publication;
+pub(crate) mod retention;
+mod segments;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -26,7 +30,7 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-fn fingerprint(data: &impl serde::Serialize) -> io::Result<String> {
+fn fingerprint(data: &(impl serde::Serialize + ?Sized)) -> io::Result<String> {
     let bytes = serde_json::to_vec(data).map_err(io::Error::other)?;
     Ok(blake3::hash(&bytes).to_hex().to_string())
 }
@@ -138,6 +142,15 @@ impl Pair<'_> {
             target_ledger,
             head,
             scope,
+            repair: directory
+                .as_ref()
+                .and_then(|dir| dir.pending.as_ref())
+                .map(|p| p.token.clone()),
+            retention: directory
+                .as_ref()
+                .filter(|dir| dir.compacted > 0)
+                .map(|dir| fingerprint(&dir.names[..dir.compacted]))
+                .transpose()?,
         };
         let view = View {
             revision,
@@ -259,7 +272,11 @@ impl<'a> Transaction<'a> {
 }
 
 impl apply::LeasedHistory for Transaction<'_> {
-    fn before(&mut self, generations: [u64; 2]) -> io::Result<()> {
+    fn before(
+        &mut self,
+        generations: [u64; 2],
+        verify: &dyn Fn() -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut expected = self
             .plan
             .header
@@ -283,7 +300,17 @@ impl apply::LeasedHistory for Transaction<'_> {
                 "A folder or shared history changed after Compare. Review a fresh Compare",
             ));
         }
-        self.view = Some(current);
+        self.view = Some(if current.revision.repair.is_some() {
+            let recovered = self.pair.repair(&current, verify)?;
+            self.ctx.log(
+                LogLevel::Info,
+                "archive",
+                "Recovered interrupted shared history under both folder leases",
+            );
+            recovered
+        } else {
+            current
+        });
         Ok(())
     }
 

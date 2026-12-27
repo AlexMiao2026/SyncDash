@@ -105,7 +105,7 @@ fn read_capabilities_resolved(
             severity: CapSeverity::Info,
             requested: "changed blocks".into(),
             actual: "remote block proofs enabled".into(),
-            effect: "Compare and archive refresh hash both files in full without cache. The server hashes large remote files locally".into(),
+            effect: "Compare and refresh verify every file. The server checks small files in directory groups and hashes large files locally".into(),
         });
     }
     report
@@ -177,6 +177,10 @@ fn compare_once(
         target: tv,
     };
     let shared = job.shared_history.then(|| pair.observe()).transpose()?;
+    if shared.as_ref().is_some_and(|v| v.revision.repair.is_some()) {
+        ctx.log(crate::model::event::LogLevel::Warn, "archive",
+            "Interrupted history publication verified. Apply will restore its missing metadata before any file changes. Use Storage to repair only the history.");
+    }
     let (mut s, mut t) = schedule_scans(
         same_local_volume,
         || scan::scan_root(sv, opt, ctx, scan::ScanStage::Source),
@@ -247,7 +251,7 @@ fn compare_once(
     } else {
         plan
     };
-    if let Some(path) = super::protection::strengthen(
+    let mut stale = super::protection::strengthen(
         &mut plan,
         archive.as_ref(),
         &copts,
@@ -255,7 +259,35 @@ fn compare_once(
         tv.as_ref(),
         opt.use_cache,
         &pp,
-    )? {
+    )?;
+    if stale.is_none() {
+        stale = compare::offer_resolutions(
+            &mut plan,
+            &s,
+            &t,
+            &copts,
+            &opt.filter,
+            |side, file| {
+                let root = match side {
+                    crate::model::plan::Side::Source => sv,
+                    crate::model::plan::Side::Target => tv,
+                };
+                let mut hash = file.identity.plan_hash();
+                let matches = super::protection::strengthen_hash(
+                    root.as_ref(),
+                    side.as_str(),
+                    file.path.as_str(),
+                    file.size,
+                    &mut hash,
+                    opt.use_cache,
+                    &pp,
+                )?;
+                Ok(hash.filter(|_| matches))
+            },
+            |op| super::protection::validate_absences(op, sv.as_ref(), tv.as_ref()).is_ok(),
+        )?;
+    }
+    if let Some(path) = stale {
         if !opt.use_cache {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,

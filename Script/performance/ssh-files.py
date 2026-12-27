@@ -75,10 +75,10 @@ def run(action, directory, nonce, count):
     base = Path(directory)
     windows = sys.platform == "win32"
     if not base.is_absolute() or (windows and base != Path(
-            "D:/Code/0_temporary/testing/SyncDash", "ssh-files-" + nonce)):
+            "D:/Code/0_tmp/testing/SyncDash", "ssh-files-" + nonce)):
         raise ValueError("Unexpected test directory")
     for parent in reversed(base.parents):
-        if windows and action == "prepare" and parent.name in {"0_temporary", "testing", "SyncDash"}:
+        if windows and action == "prepare" and parent.name in {"0_tmp", "testing", "SyncDash"}:
             parent.mkdir(exist_ok=True)
         checked(parent)
     if windows and action == "prepare":
@@ -103,10 +103,12 @@ def run(action, directory, nonce, count):
     if action == "prepare":
         root.mkdir()
         group = root / ("Windows edits" if windows else "Mac edits")
+        group.mkdir()
         for index in range(count):
             folder = group / f"batch {index // 32:03}"
-            folder.mkdir(parents=True, exist_ok=True)
-            label = "mix" if index % 8 else "\u7247\u6bb5"
+            if index % 32 == 0:
+                folder.mkdir()
+            label = "\u7247\u6bb5" if index == 1 or index % 8 == 0 else "mix"
             size = (index * 7919) % 24576 + 1 if index % 137 else 0
             with (folder / f"clip {index:04} #{label}.bin").open("xb") as out:
                 out.write(os.urandom(size))

@@ -1,4 +1,4 @@
-import { effectiveOperation, rowTransferBytes, type PlanDto } from '#core/domain/compare/plan.ts';
+import { effectiveOperation, resolutionSteps, rowTransferBytes, type PlanDto, type Resolutions } from '#core/domain/compare/plan.ts';
 
 export interface ApplyReviewTotals {
   copyCount: number;
@@ -9,6 +9,8 @@ export interface ApplyReviewTotals {
   deletionBytes: number;
   reversedCount: number;
   checkedOutsideScope: number;
+  conflictPreviews: { path: string; steps: string[] }[];
+  skippedConflicts: number;
   /** The target's own entry count, which the overwrite and move shares are measured against. */
   targetEntries: number;
   /** Both sides, in the order the engine checks them. Deletions are judged per side. */
@@ -32,6 +34,7 @@ export function summarizeApplyReview(
   executableIndices: number[],
   reversedRows: boolean[],
   includedRows: boolean[],
+  resolutions?: Resolutions,
 ): ApplyReviewTotals {
   const deletesBySide: Record<'source' | 'target', number> = { source: 0, target: 0 };
   const totals: ApplyReviewTotals = {
@@ -43,28 +46,41 @@ export function summarizeApplyReview(
     deletionBytes: 0,
     reversedCount: 0,
     checkedOutsideScope: 0,
+    conflictPreviews: [],
+    skippedConflicts: plan.header.conflict_count,
     targetEntries: plan.header.target_entries,
     deletionSides: [],
   };
   for (const index of executableIndices) {
-    const operation = effectiveOperation(plan, reversedRows, index);
-    if (operation.action === 'copy') {
-      totals.copyCount++;
-      totals.transferBytes += rowTransferBytes(plan, reversedRows, index);
-    } else if (operation.action === 'update') {
-      totals.updateCount++;
-      totals.transferBytes += rowTransferBytes(plan, reversedRows, index);
-    } else if (operation.action === 'chmod') {
-      totals.updateCount++;
-    } else if (operation.action === 'move') {
-      totals.moveCount++;
-    } else if (operation.action === 'delete' || operation.action === 'delete_dir') {
-      totals.deleteCount++;
-      totals.deletionBytes += operation.size ?? 0;
-      // The share counts what the engine counts, and the engine keeps directory removals out of it.
-      // Reversal has already moved the row to the other side, exactly as `reverse_op` does before
-      // the engine splits its statistics by side.
-      if (operation.action === 'delete') deletesBySide[operation.side]++;
+    const steps = resolutionSteps(plan, index, resolutions?.[index]);
+    if (steps) {
+      totals.skippedConflicts--;
+      totals.conflictPreviews.push({
+        path: plan.ops[index].path,
+        steps: steps.map(step => step.action + ' on ' + step.side + ' · ' + step.path),
+      });
+    }
+    const count = steps?.length ?? 1;
+    for (let step = 0; step < count; step++) {
+      const operation = steps?.[step] ?? effectiveOperation(plan, reversedRows, index);
+      if (operation.action === 'copy') {
+        totals.copyCount++;
+        totals.transferBytes += steps ? operation.size ?? 0 : rowTransferBytes(plan, reversedRows, index);
+      } else if (operation.action === 'update') {
+        totals.updateCount++;
+        totals.transferBytes += steps ? operation.size ?? 0 : rowTransferBytes(plan, reversedRows, index);
+      } else if (operation.action === 'chmod') {
+        totals.updateCount++;
+      } else if (operation.action === 'move') {
+        totals.moveCount++;
+      } else if (operation.action === 'delete' || operation.action === 'delete_dir') {
+        totals.deleteCount++;
+        totals.deletionBytes += operation.size ?? 0;
+        // The share counts what the engine counts, and the engine keeps directory removals out of it.
+        // Reversal has already moved the row to the other side, exactly as `reverse_op` does before
+        // the engine splits its statistics by side.
+        if (operation.action === 'delete') deletesBySide[operation.side]++;
+      }
     }
     if (reversedRows[index]) totals.reversedCount++;
   }

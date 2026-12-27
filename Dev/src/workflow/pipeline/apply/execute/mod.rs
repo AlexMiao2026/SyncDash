@@ -28,7 +28,18 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
     sh.checkpoint(pp)?;
     let (exec, _) = sh.exec_other(&op.side);
     match op.action {
-        Action::Copy | Action::Update => operations::copy_file::execute(sh, op, pp),
+        Action::Copy | Action::Update => {
+            if sh
+                .renamed_copies
+                .get(&(op.side == crate::model::plan::Side::Target, op.other_path()))
+                .is_some_and(|done| done.get().is_none())
+            {
+                return Err(std::io::Error::other(
+                    "The reviewed conflict copy was not created. Compare again.",
+                ));
+            }
+            operations::copy_file::execute(sh, op, pp)
+        }
         Action::Chmod => {
             let mode = op.mode.ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::InvalidInput, "chmod op without mode")
@@ -46,6 +57,26 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
         }
         Action::Move => {
             operations::move_file::execute(sh, op, pp)?;
+            if let Some(completed) = sh.renamed_copies.get(&(
+                op.side == crate::model::plan::Side::Source,
+                op.path.as_str(),
+            )) {
+                let meta = exec.stat(&op.path)?.ok_or_else(|| {
+                    std::io::Error::other("The conflict copy disappeared after rename.")
+                })?;
+                let correction = destination::rename_correction(sh, op, meta.mtime_ms)?;
+                if correction.ondisk_ms != correction.intended_ms {
+                    sh.mtime_fixes.lock().unwrap().push((
+                        op.side == crate::model::plan::Side::Source,
+                        op.path.clone(),
+                        correction.ondisk_ms,
+                        correction.intended_ms,
+                    ));
+                }
+                completed
+                    .set(correction)
+                    .map_err(|_| std::io::Error::other("Duplicate conflict rename."))?;
+            }
             if let Some(from) = op.from.as_deref() {
                 if let Some(completed) = sh
                     .recreations

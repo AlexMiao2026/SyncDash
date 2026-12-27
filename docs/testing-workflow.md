@@ -26,6 +26,22 @@ review and skip product Clippy. Settings UI changes reach Rust with
 
 ## Quick start
 
+Start with the smallest fixture that reproduces the change. Run the affected local
+checks first. A test plan, a full regression request and a performance flag all
+leave real SSH transfers disabled.
+
+```text
+Edit -> affected local checks -> authorized regression if required
+Live SSH request -> preview -> 8 files per device -> verify -> clean up
+Stress request -> explicit scale and time budget -> separate measurement
+```
+
+For a [live SSH check](local-development.md#live-ssh-check), use one pass. Add only
+the requested failure or update scenario. Stop on a failure, cancellation or budget
+expiry and report what remains unverified. Never turn a routine check into a
+sequence of larger runs. Use in-memory inputs for large row counts and test the
+specific file boundary with the fewest real files possible.
+
 ```sh
 npm run test:plan
 npm run test:changed -- --stage iterate --module history

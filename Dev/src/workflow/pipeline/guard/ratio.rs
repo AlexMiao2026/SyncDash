@@ -16,13 +16,21 @@ pub fn check_delete_ratio(
     v: &mut Verdict,
 ) {
     let removals = side.deletes;
-    if removals == 0 || entries == 0 {
+    if entries == 0 {
         return;
     }
     if !(g.max_delete_ratio > 0.0 && g.max_delete_ratio < 1.0) {
         return;
     }
     let ratio = removals as f64 / entries as f64;
+    let changes = removals.saturating_add(side.updates);
+    let share = changes as f64 / entries as f64;
+    if side.updates != 0 && changes >= 2 && share >= g.max_delete_ratio {
+        v.warnings.push(format!(
+            "{label} will replace {} and delete {removals} of {entries} entries ({:.0}%). Check the selected folders and review the affected files before Apply.",
+            side.updates, share * 100.0
+        ));
+    }
     if ratio < g.max_delete_ratio {
         return;
     }
@@ -51,6 +59,26 @@ mod tests {
         assert!(v.ok(), "a deletion share must never refuse the run");
         assert_eq!(v.warnings.len(), 1, "and it must always be reported");
         assert!(v.warnings[0].contains("60 of 100"));
+    }
+
+    #[test]
+    fn a_mix_of_deletions_and_replacements_at_the_threshold_requires_review() {
+        let mut v = Verdict::default();
+        let side = SideStats {
+            updates: 39,
+            deletes: 11,
+            ..Default::default()
+        };
+        let guards = Guards {
+            max_delete_ratio: 0.5,
+            ..Guards::default()
+        };
+        check_delete_ratio("source", &side, 101, &guards, &mut v);
+        assert!(v.warnings.is_empty());
+        check_delete_ratio("source", &side, 100, &guards, &mut v);
+        assert!(v.ok());
+        assert_eq!(v.warnings.len(), 1);
+        assert!(v.warnings[0].contains("replace 39 and delete 11"));
     }
 
     #[test]

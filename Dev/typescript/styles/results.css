@@ -382,3 +382,22 @@ td.c-path { max-width: 330px; overflow: hidden; text-overflow: ellipsis; white-s
   .result-bar-scope-count { padding-inline: 4px; }
   .result-bar-primary-actions { flex: 0 1 auto; }
 }
+
+.plan-table .conflict-choice {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+  min-width: 0;
+  padding: 1px 2px;
+  font: var(--fs-sm) var(--sans);
+  color: var(--text-1);
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.plan-table .conflict-choice:focus-visible { outline: 2px solid var(--accent); }
+
+.review-conflicts { max-height: 160px; overflow: auto; overflow-wrap: anywhere; font-size: var(--fs-sm); }
+.review-conflicts summary { cursor: pointer; font-weight: 600; }
+.review-conflicts > div { padding-block: 6px; }
+.review-conflicts p { color: var(--text-2); }

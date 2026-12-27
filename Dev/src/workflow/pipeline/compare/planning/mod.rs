@@ -3,6 +3,9 @@
 mod conflict_policy;
 mod names;
 mod permissions;
+mod resolutions;
+
+pub(crate) use resolutions::offer_resolutions;
 mod symlinks;
 
 use std::collections::HashMap;
@@ -248,10 +251,8 @@ pub fn compare(
                             continue;
                         }
                         if has_archive {
-                            // Historic generations distinguish a lagging side from a concurrent edit.
-                            // One side merely being **behind** (stuck on some old version) is not a concurrent edit —
-                            // syncthing achieves the same thing with PreviousBlocksHash
-                            // (`lib/protocol/bep_fileinfo.go:200-207`).
+                            // Matching a previous generation cannot distinguish an offline replica
+                            // from an intentional restore. Only the current agreement is automatic.
                             let r = archive_entry(se);
                             let sg = generation_of(se, r, win);
                             let tg = generation_of(te, r, win);
@@ -286,18 +287,9 @@ pub fn compare(
                                 });
                             };
                             match (sg, tg) {
-                                // source sits on a known version, target has new content → target changed it
-                                (Known(_), New) => push_to_source(&mut ops, "target-changed"),
-                                (New, Known(_)) => push_to_target(&mut ops, "source-changed"),
-                                // Both sides sit on known versions but at different generations → the newer generation wins; not a conflict
-                                (Known(a), Known(b)) if a < b => {
-                                    push_to_target(&mut ops, "target-behind-by-generations")
-                                }
-                                (Known(a), Known(b)) if a > b => {
-                                    push_to_source(&mut ops, "source-behind-by-generations")
-                                }
-                                // Concurrent edits and disputed samples both need conflict handling.
-                                _ => ops.push(Op {
+                                (Known(0), New) => push_to_source(&mut ops, "target-changed"),
+                                (New, Known(0)) => push_to_target(&mut ops, "source-changed"),
+                                (left, right) => ops.push(Op {
                                     prior: None,
                                     side: Side::Target,
                                     action: Action::Conflict,
@@ -308,7 +300,14 @@ pub fn compare(
                                     hash: None,
                                     link: None,
                                     mode: None,
-                                    reason: "both-changed".into(),
+                                    reason: if matches!(left, Known(1..))
+                                        || matches!(right, Known(1..))
+                                    {
+                                        "possible-restored-version"
+                                    } else {
+                                        "both-changed"
+                                    }
+                                    .into(),
                                 }),
                             }
                         } else if resolve_newer {
@@ -587,6 +586,7 @@ pub fn compare(
             target_unread_paths: unread_paths(target),
             source_unread_entries: suppressed_entries(source, &unread),
             target_unread_entries: suppressed_entries(target, &unread),
+            conflict_choices: None,
             shared_history: None,
         },
         ops,

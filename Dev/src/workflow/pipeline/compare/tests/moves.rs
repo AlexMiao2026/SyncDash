@@ -5,7 +5,7 @@
 
 use super::super::*;
 use super::fixtures::*;
-use crate::model::plan::{Action, Side};
+use crate::model::plan::Action;
 use crate::model::table::TableEvidence;
 
 #[test]
@@ -112,26 +112,26 @@ fn full_file_identities_enable_moves_inside_a_sampled_table() {
 // Multi-generation archive attribution.
 
 #[test]
-fn a_side_that_is_merely_behind_is_not_a_conflict() {
-    // The archive has advanced to H2; source moved on to H3, target is still stuck at H1 (last sync didn't complete).
-    // Previously both sides != the archive's current generation → false both-changed.
-    let s = snap("windows", vec![file("f.txt", "H3")]);
-    let t = snap("macos", vec![file("f.txt", "H1")]);
-    let a = snap("windows", vec![arch("f.txt", "H2", &["H1", "H0"])]);
-    let plan = compare(&s, &t, "sync", Some(&a), false, &CompareOptions::default());
-    assert_eq!(
-        plan.header.conflict_count,
-        0,
-        "being behind is not concurrent editing: {:?}",
-        actions(&plan)
-    );
-    let up = plan
-        .ops
-        .iter()
-        .find(|o| o.action == Action::Update)
-        .expect("should propagate");
-    assert_eq!(up.side, Side::Target);
-    assert_plan_hash(up, "H3");
+fn an_old_version_facing_a_new_edit_always_needs_review() {
+    for conflict in [
+        ConflictPolicy::Report,
+        ConflictPolicy::Copy,
+        ConflictPolicy::Newer,
+    ] {
+        let s = snap("windows", vec![file("f.txt", "H3")]);
+        let t = snap("macos", vec![file("f.txt", "H1")]);
+        let a = snap("windows", vec![arch("f.txt", "H2", &["H1", "H0"])]);
+        let options = CompareOptions {
+            conflict,
+            ..Default::default()
+        };
+        for (left, right) in [(&s, &t), (&t, &s)] {
+            let plan = compare(left, right, "sync", Some(&a), false, &options);
+            assert_eq!(plan.header.conflict_count, 1);
+            assert_eq!(plan.ops[0].reason, "possible-restored-version");
+            assert!(!plan.ops.iter().any(|op| op.action.is_executable()));
+        }
+    }
 }
 
 #[test]
@@ -145,20 +145,15 @@ fn genuinely_novel_content_on_both_sides_is_still_a_conflict() {
 }
 
 #[test]
-fn newer_generation_wins_when_both_sides_are_behind() {
-    // source sits at generation 1, target at generation 2 → source is newer, propagate to target
+fn different_prior_generations_do_not_choose_a_winner() {
     let s = snap("windows", vec![file("f.txt", "H1")]);
-    let t = snap("macos", vec![file("f.txt", "H0")]);
     let a = snap("windows", vec![arch("f.txt", "H2", &["H1", "H0"])]);
-    let plan = compare(&s, &t, "sync", Some(&a), false, &CompareOptions::default());
-    assert_eq!(plan.header.conflict_count, 0);
-    let up = plan
-        .ops
-        .iter()
-        .find(|o| o.action == Action::Update)
-        .unwrap();
-    assert_eq!(up.side, Side::Target);
-    assert!(up.reason.contains("behind-by-generations"), "{}", up.reason);
+    for other in ["H0", "H2"] {
+        let t = snap("macos", vec![file("f.txt", other)]);
+        let plan = compare(&s, &t, "sync", Some(&a), false, &CompareOptions::default());
+        assert_eq!(plan.header.conflict_count, 1);
+        assert_eq!(plan.ops[0].reason, "possible-restored-version");
+    }
 }
 
 #[test]

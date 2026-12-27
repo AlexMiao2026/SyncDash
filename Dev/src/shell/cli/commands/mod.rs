@@ -39,6 +39,8 @@ pub(super) fn dispatch(command: Cmd) -> std::io::Result<i32> {
         command @ Cmd::Cred { .. } => credentials::execute(command),
         command @ (Cmd::Logs { .. }
         | Cmd::History { .. }
+        | Cmd::Conflicts { .. }
+        | Cmd::Storage { .. }
         | Cmd::Recovery { .. }
         | Cmd::SharedHistory { .. }
         | Cmd::Diagnose { .. }) => history::execute(command),

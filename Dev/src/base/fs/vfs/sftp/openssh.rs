@@ -9,7 +9,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
 use super::super::error::{VfsError, VfsErrorKind, VfsResult};
-use super::{handshake, EndpointSpec, SftpSession};
+use super::{handshake, EndpointSpec, Session};
 
 pub(super) struct Process(Child);
 
@@ -157,7 +157,7 @@ pub(super) async fn auxiliary(conn: &super::Connection, hashes: bool) -> VfsResu
 
 pub(super) async fn open(
     connector: &super::Connector,
-) -> VfsResult<(Process, SftpSession, handshake::Extensions, String)> {
+) -> VfsResult<(Process, Session, handshake::Extensions, String)> {
     let spec = &connector.spec;
     let mut command = connector.system_command()?;
     configure(&mut command, spec, None)?;
@@ -220,7 +220,7 @@ async fn start(
     mut command: Command,
     timeout: Duration,
     traffic: &std::sync::Arc<super::traffic::Traffic>,
-) -> VfsResult<(Process, SftpSession, handshake::Extensions)> {
+) -> VfsResult<(Process, Session, handshake::Extensions)> {
     let mut child = Process(
         command
             .stdin(Stdio::piped())

@@ -1,3 +1,4 @@
+import type { Resolutions } from '#core/domain/compare/plan.ts';
 import { useId, useRef } from 'react';
 import { usePlanTableCanvas } from './usePlanTableCanvas.ts';
 import { usePlanTableFocusState, usePlanTableNavigation } from './usePlanTableNavigation.ts';
@@ -9,6 +10,7 @@ import type { ResultViewport } from './useVirtualRows.ts';
 
 interface UsePlanTableControllerProps {
   plan: PlanDto;
+  resolutions: Resolutions;
   reversedRows: boolean[];
   includedRows: boolean[];
   rowPlan: RowSpec[];
@@ -26,6 +28,7 @@ interface UsePlanTableControllerProps {
 export function usePlanTableController(props: UsePlanTableControllerProps) {
   const {
     plan,
+    resolutions,
     reversedRows,
     includedRows,
     rowPlan,
@@ -72,6 +75,7 @@ export function usePlanTableController(props: UsePlanTableControllerProps) {
   });
   const selection = usePlanTableSelection({
     plan,
+    resolutions,
     reversedRows,
     includedRows,
     displayOrder,

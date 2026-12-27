@@ -22,6 +22,7 @@ use super::super::{state as rules, ScanOptions};
 /// state to report.
 pub(super) struct VfsDiscovery {
     pub entries: Vec<ObservedEntry>,
+    pub listings: Vec<crate::model::chunk::directory::Listing>,
     pub pending_files: Vec<PendingFile>,
     pub excluded_dirs: u64,
     pub excluded_files: u64,
@@ -74,6 +75,7 @@ pub(super) fn discover(
 
     let mut found = VfsDiscovery {
         entries: Vec::new(),
+        listings: Vec::new(),
         pending_files: Vec::new(),
         excluded_dirs: 0,
         excluded_files: 0,
@@ -84,120 +86,175 @@ pub(super) fn discover(
     };
 
     let mut stack: Vec<String> = vec![String::new()];
-    while let Some(dir) = stack.pop() {
+    // Independent SFTP listings may overlap. Only enqueue children after their
+    // own parent passed the same masks, and bound in-flight directory buffers.
+    let caps = vfs.caps();
+    let width = if caps.protocol == "sftp" {
+        caps.max_parallel_streams.clamp(1, 4)
+    } else {
+        1
+    };
+    let mut pool = None;
+    while !stack.is_empty() {
         phase_progress.checkpoint()?;
-        let list = match vfs.read_dir(&dir) {
-            Ok(l) => l,
-            Err(e) if dir.is_empty() => {
-                let ioe: std::io::Error = e.into();
-                return Err(std::io::Error::new(
+        let start = stack.len().saturating_sub(width);
+        let batch = stack.split_off(start);
+        let listings = if batch.len() == 1 {
+            vec![vfs.read_dir(&batch[0])]
+        } else {
+            use rayon::prelude::*;
+            if pool.is_none() {
+                pool = Some(
+                    rayon::ThreadPoolBuilder::new()
+                        .num_threads(width)
+                        .build()
+                        .map_err(std::io::Error::other)?,
+                );
+            }
+            pool.as_ref()
+                .unwrap()
+                .install(|| batch.par_iter().map(|dir| vfs.read_dir(dir)).collect())
+        };
+        for (dir, result) in batch.into_iter().zip(listings).rev() {
+            phase_progress.checkpoint()?;
+            let list = match result {
+                Ok(l) => l,
+                Err(e) if dir.is_empty() => {
+                    let ioe: std::io::Error = e.into();
+                    return Err(std::io::Error::new(
                     ioe.kind(),
                     format!(
                         "scan of '{}' could not read the root directory: {ioe} — with no evidence at all, every entry on the other side would read as deleted",
                         vfs.display()
                     ),
                 ));
-            }
-            Err(e) if e.kind == VfsErrorKind::NotFound => {
-                // The directory vanished between being listed and being read: a scan race,
-                // same class as a local walk error
-                found.walk_errors += 1;
-                if found.walk_error_samples.len() < 5 {
-                    found.walk_error_samples.push(format!("{dir}: {e}"));
                 }
-                continue;
-            }
-            Err(e) => {
-                let ioe: std::io::Error = e.into();
-                found.note_unread(validated(&dir), &ioe);
-                continue;
-            }
-        };
-        for de in list {
-            let rel = if dir.is_empty() {
-                de.name.as_str().to_owned()
-            } else {
-                format!("{dir}/{}", de.name)
+                Err(e) if e.kind == VfsErrorKind::NotFound => {
+                    // The directory vanished between being listed and being read: a scan race,
+                    // same class as a local walk error
+                    found.walk_errors += 1;
+                    if found.walk_error_samples.len() < 5 {
+                        found.walk_error_samples.push(format!("{dir}: {e}"));
+                    }
+                    continue;
+                }
+                Err(e) => {
+                    let ioe: std::io::Error = e.into();
+                    found.note_unread(validated(&dir), &ioe);
+                    continue;
+                }
             };
-            let relative = RootRelativePath::try_from(rel.as_str()).map_err(|error| {
-                std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
-            })?;
-            match de.meta.kind {
-                VfsEntryKind::Directory => {
-                    let (pass, child_might_match) = options.filter.pass_dir(&rel);
-                    if pass {
-                        found
-                            .entries
-                            .push(ObservedEntry::Directory(ObservedDirectory {
+            if options.hash && caps.block_proofs {
+                use crate::model::chunk::directory::Listing;
+                let mut names: Vec<_> = list.iter().map(|de| de.name.as_str()).collect();
+                names.sort_unstable();
+                if names.windows(2).any(|n| n[0] == n[1]) {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "Duplicate name in SSH listing",
+                    ));
+                }
+                found.listings.push(Listing {
+                    path: crate::foundation::path::RootRelativeDir::try_from(dir.as_str())
+                        .map_err(|e| {
+                            std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())
+                        })?,
+                    count: names.len() as u64,
+                    names: Listing::fingerprint(&names),
+                    stamps: Vec::new(),
+                });
+            }
+            for de in list {
+                let rel = if dir.is_empty() {
+                    de.name.as_str().to_owned()
+                } else {
+                    format!("{dir}/{}", de.name)
+                };
+                let relative = RootRelativePath::try_from(rel.as_str()).map_err(|error| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
+                })?;
+                match de.meta.kind {
+                    VfsEntryKind::Directory => {
+                        let (pass, child_might_match) = options.filter.pass_dir(&rel);
+                        if pass {
+                            found
+                                .entries
+                                .push(ObservedEntry::Directory(ObservedDirectory {
+                                    path: relative,
+                                    mtime_ms: de.meta.mtime_ms,
+                                }));
+                        }
+                        if pass || child_might_match {
+                            stack.push(rel);
+                        } else {
+                            found.excluded_dirs += 1; // whole subtree pruned — and never even listed
+                        }
+                    }
+                    VfsEntryKind::Symlink => {
+                        if !options.filter.pass_file(&rel) {
+                            found.excluded_files += 1;
+                            continue;
+                        }
+                        if !options.symlinks_direct {
+                            found.skipped_symlinks += 1;
+                        }
+                        if options.symlinks_direct {
+                            let target = match de.meta.link {
+                                Some(target) => target,
+                                None => match vfs.read_link(&rel) {
+                                    Ok(target) => target,
+                                    // A symlink whose target will not read has no faithful row: an
+                                    // invented one points somewhere it does not, and omitting it
+                                    // silently is a deletion on the other side.
+                                    Err(error) => {
+                                        found.note_unread(relative, &std::io::Error::from(error));
+                                        continue;
+                                    }
+                                },
+                            };
+                            found.entries.push(ObservedEntry::Symlink(ObservedSymlink {
                                 path: relative,
                                 mtime_ms: de.meta.mtime_ms,
+                                target,
                             }));
+                        }
                     }
-                    if pass || child_might_match {
-                        stack.push(rel);
-                    } else {
-                        found.excluded_dirs += 1; // whole subtree pruned — and never even listed
+                    VfsEntryKind::File => {
+                        if !options.filter.pass_file(&rel) {
+                            found.excluded_files += 1;
+                            continue;
+                        }
+                        let size = de.meta.size;
+                        let raw_mtime_ms = de.meta.mtime_ms;
+                        let mtime_ms = rules::resolve_mtime(
+                            mtime_fixes,
+                            matched_mtime_fixes,
+                            &rel,
+                            raw_mtime_ms,
+                        );
+                        let hash = rules::reusable_cached_digest(
+                            cache,
+                            matched_mtime_fixes,
+                            options,
+                            sampled,
+                            &rel,
+                            size,
+                            mtime_ms,
+                        );
+                        found.pending_files.push(PendingFile {
+                            relative,
+                            size,
+                            raw_mtime_ms,
+                            mtime_ms,
+                            hash,
+                            hash_failed: false,
+                            observed_file_id: None,
+                            file_id: de.meta.file_id,
+                            mode: de.meta.mode,
+                        });
+                        phase_progress
+                            .item_done(found.pending_files.last().unwrap().relative.as_str());
                     }
-                }
-                VfsEntryKind::Symlink => {
-                    if !options.filter.pass_file(&rel) {
-                        found.excluded_files += 1;
-                        continue;
-                    }
-                    if !options.symlinks_direct {
-                        found.skipped_symlinks += 1;
-                    }
-                    if options.symlinks_direct {
-                        let target = match de.meta.link {
-                            Some(target) => target,
-                            None => match vfs.read_link(&rel) {
-                                Ok(target) => target,
-                                // A symlink whose target will not read has no faithful row: an
-                                // invented one points somewhere it does not, and omitting it
-                                // silently is a deletion on the other side.
-                                Err(error) => {
-                                    found.note_unread(relative, &std::io::Error::from(error));
-                                    continue;
-                                }
-                            },
-                        };
-                        found.entries.push(ObservedEntry::Symlink(ObservedSymlink {
-                            path: relative,
-                            mtime_ms: de.meta.mtime_ms,
-                            target,
-                        }));
-                    }
-                }
-                VfsEntryKind::File => {
-                    if !options.filter.pass_file(&rel) {
-                        found.excluded_files += 1;
-                        continue;
-                    }
-                    let size = de.meta.size;
-                    let raw_mtime_ms = de.meta.mtime_ms;
-                    let mtime_ms =
-                        rules::resolve_mtime(mtime_fixes, matched_mtime_fixes, &rel, raw_mtime_ms);
-                    let hash = rules::reusable_cached_digest(
-                        cache,
-                        matched_mtime_fixes,
-                        options,
-                        sampled,
-                        &rel,
-                        size,
-                        mtime_ms,
-                    );
-                    found.pending_files.push(PendingFile {
-                        relative,
-                        size,
-                        raw_mtime_ms,
-                        mtime_ms,
-                        hash,
-                        hash_failed: false,
-                        observed_file_id: None,
-                        file_id: de.meta.file_id,
-                        mode: de.meta.mode,
-                    });
-                    phase_progress.item_done(found.pending_files.last().unwrap().relative.as_str());
                 }
             }
         }

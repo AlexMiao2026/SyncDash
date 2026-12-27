@@ -7,6 +7,40 @@ use syncdash::run::diagnostics::ConnectionCheck;
 use syncdash::run::history::connections::ConnectionPage;
 use syncdash::{job, run};
 
+fn selected_job(request: &InspectionTarget) -> Result<job::SingleTargetJob, String> {
+    let (_, saved) = job::load_by_id(&request.job_id).map_err(|e| e.to_string())?;
+    if job::config_revision(&saved)? != request.config_revision {
+        return Err("The job changed. Refresh it before checking these folders.".into());
+    }
+    saved.select_target(request.target_index)
+}
+
+pub(crate) async fn storage(
+    target: InspectionTarget,
+    keep: usize,
+) -> Result<run::storage::StorageReport, String> {
+    inspect(Some(target), move |job| {
+        run::storage::inspect(job.ok_or("Select a saved job.")?, keep).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+pub(crate) async fn maintain(
+    lifecycle: std::sync::Arc<crate::features::operations::lifecycle::RunLifecycle>,
+    target: InspectionTarget,
+    keep: usize,
+    approval: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        lifecycle.with_idle_mutation("Maintaining shared history", || {
+            let selected = selected_job(&target)?;
+            run::storage::apply(&selected, keep, &approval).map_err(|e| e.to_string())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 async fn inspect<T: Send + 'static>(
     target: Option<InspectionTarget>,
     action: impl FnOnce(Option<&job::SingleTargetJob>) -> Result<T, String> + Send + 'static,
@@ -21,11 +55,7 @@ async fn inspect<T: Send + 'static>(
         let _gate = LIVE.try_lock().map_err(|_| {
             "Another connection check is in progress. Try again shortly.".to_string()
         })?;
-        let (_, saved) = job::load_by_id(&request.job_id).map_err(|e| e.to_string())?;
-        if job::config_revision(&saved)? != request.config_revision {
-            return Err("The job changed. Refresh the job before checking the connection.".into());
-        }
-        let selected = saved.select_target(request.target_index)?;
+        let selected = selected_job(&request)?;
         action(Some(&selected))
     })
     .await

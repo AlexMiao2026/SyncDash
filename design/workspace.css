@@ -23,3 +23,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 
 #share-setting { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
 .inspection-notice:not(:empty) { font-size: var(--fs-sm); padding: 4px 12px; }
+
+.conflict-choice, .storage-keep { color: var(--text-1); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 3px 5px; font-size: var(--fs-sm); }
+.storage-keep { width: 64px; }
+.storage-preview { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; }
+.storage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }

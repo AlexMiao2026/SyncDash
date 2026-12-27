@@ -6,7 +6,7 @@ use std::sync::Arc;
 use crate::fs::vfs::error::{VfsError, VfsErrorKind, VfsResult};
 use crate::fs::vfs::{block_with_timeout, CommitReport, ReadStream, WriteHint, WriteStaged};
 
-use russh_sftp::client::SftpSession;
+use super::Session;
 use russh_sftp::protocol::FileAttributes;
 
 use super::connection::Connection;
@@ -26,7 +26,7 @@ pub(super) struct SftpStaged {
     pub(super) copier: Option<super::copy_data::Copier>,
     pub(super) reused: bool,
     pub(super) verified_session: SessionPin,
-    pub(super) sftp: Arc<SftpSession>,
+    pub(super) sftp: Arc<Session>,
     pub(super) tmp_abs: String,
     pub(super) tmp_rel: String,
     pub(super) abandoned: Arc<std::sync::Mutex<Vec<String>>>,
@@ -54,20 +54,7 @@ impl SftpStaged {
         }
     }
 
-    fn block<F, T>(&self, what: &str, fut: F) -> VfsResult<T>
-    where
-        F: std::future::Future<Output = Result<T, russh_sftp::client::error::Error>>,
-    {
-        crate::fs::vfs::block_with_timeout(
-            self.connection.rt.handle(),
-            self.connection.timeout,
-            what,
-            None,
-            async move { fut.await.map_err(|e| map_sftp_err(what, e)) },
-        )
-    }
-
-    fn publish_session(&self) -> VfsResult<Arc<SftpSession>> {
+    fn publish_session(&self) -> VfsResult<Arc<Session>> {
         let session = self.connection.session()?;
         let readback = self.verified_session.get();
         if (self.upload.resumed_at.is_some() || self.reused) && readback.is_none() {
@@ -93,27 +80,30 @@ impl SftpStaged {
         // publication on the checked session, including best-effort cleanup.
         let session = self.publish_session()?;
         if replace {
-            let s = session.clone();
             // Preservation belongs to Apply. Never unlink a file that arrived after Compare.
             let (temp, destination) = (self.tmp_abs.clone(), self.dst_abs.clone());
-            self.block("rename into place", async move {
-                s.rename(temp, destination).await
-            })?;
+            session.command(
+                "rename into place",
+                None,
+                session.api.rename(temp, destination),
+            )?;
             self.committed = true;
         } else {
-            let s = session.clone();
             let (temp, destination) = (self.tmp_abs.clone(), self.dst_abs.clone());
-            let hardlinked = match self.block("publish without replacement", async move {
-                s.hardlink(temp, destination).await
-            }) {
+            let hardlinked = match session.command(
+                "publish without replacement",
+                None,
+                session.api.hardlink(temp, destination),
+            ) {
                 Ok(linked) => linked,
                 Err(e) if e.kind == VfsErrorKind::Protocol => {
-                    let s = session.clone();
                     let dst = self.dst_abs.clone();
-                    if self
-                        .block("check occupied name", async move {
-                            s.symlink_metadata(dst).await
-                        })
+                    if session
+                        .command(
+                            "check occupied name",
+                            None,
+                            session.api.symlink_metadata(dst),
+                        )
                         .is_ok()
                     {
                         return Err(VfsError::new(
@@ -130,11 +120,12 @@ impl SftpStaged {
                 // best-effort temp cleanup so a cleanup failure cannot make Drop remove published
                 // data or make a lock caller report a successful exclusive acquisition as failed.
                 self.committed = true;
-                let s = session.clone();
                 let temp = self.tmp_abs.clone();
-                if let Err(error) = self.block("remove linked staged file", async move {
-                    s.remove_file(temp).await
-                }) {
+                if let Err(error) = session.command(
+                    "remove linked staged file",
+                    None,
+                    session.api.remove_file(temp),
+                ) {
                     self.remember_abandoned_stage();
                     crate::log_warn!(
                         "sftp",
@@ -157,17 +148,17 @@ impl SftpStaged {
                 atime: secs,
                 ..attrs_none()
             };
-            let s = session.clone();
             let dst = self.dst_abs.clone();
-            if let Err(e) = self.block("setstat after publication", async move {
-                s.set_metadata(dst, attrs).await
-            }) {
+            if let Err(e) = session.command(
+                "setstat after publication",
+                None,
+                session.api.set_metadata(dst, attrs),
+            ) {
                 report.mtime_error = Some(e);
             } else {
-                let s = session.clone();
                 let dst = self.dst_abs.clone();
                 if let Ok(attributes) =
-                    self.block("stat back", async move { s.symlink_metadata(dst).await })
+                    session.command("stat back", None, session.api.symlink_metadata(dst))
                 {
                     report.mtime_ondisk_ms = attributes.mtime.map(|seconds| seconds as i64 * 1000);
                 }
@@ -259,7 +250,7 @@ impl WriteStaged for SftpStaged {
                 }
                 let offset = self
                     .upload
-                    .flush_before_copy(conn, self.file.as_mut().expect("copy after seal"))?;
+                    .flush_before_copy(&self.sftp, self.file.as_mut().expect("copy after seal"))?;
                 if self.copier.is_none() {
                     self.copier = Some(super::copy_data::Copier::open(
                         conn,
@@ -319,7 +310,7 @@ impl WriteStaged for SftpStaged {
 
     fn write(&mut self, buf: &[u8]) -> VfsResult<()> {
         let file = self.file.as_mut().expect("write after seal");
-        match self.upload.write(&self.connection, file, buf) {
+        match self.upload.write(&self.sftp, file, buf) {
             Ok(()) => Ok(()),
             Err(error) => self.resume(error, 0).map(drop),
         }
@@ -351,30 +342,23 @@ impl WriteStaged for SftpStaged {
             }
         }
         while let Some(mut file) = self.file.take() {
-            let conn = &self.connection;
-            let result = block_with_timeout(
-                conn.rt.handle(),
-                conn.timeout,
-                "seal SFTP stage",
-                None,
-                async {
-                    file.flush().await.map_err(stream_error)?;
-                    if let Some(mode) = self.hint.mode {
-                        file.set_metadata(FileAttributes {
-                            permissions: Some(mode),
-                            ..attrs_none()
-                        })
+            let result = self.sftp.block("seal SFTP stage", async {
+                file.flush().await.map_err(stream_error)?;
+                if let Some(mode) = self.hint.mode {
+                    file.set_metadata(FileAttributes {
+                        permissions: Some(mode),
+                        ..attrs_none()
+                    })
+                    .await
+                    .map_err(|e| map_sftp_err("set staged mode", e))?;
+                }
+                if fsync {
+                    file.sync_all()
                         .await
-                        .map_err(|e| map_sftp_err("set staged mode", e))?;
-                    }
-                    if fsync {
-                        file.sync_all()
-                            .await
-                            .map_err(|e| map_sftp_err("fsync stage", e))?;
-                    }
-                    file.shutdown().await.map_err(stream_error)
-                },
-            );
+                        .map_err(|e| map_sftp_err("fsync stage", e))?;
+                }
+                file.shutdown().await.map_err(stream_error)
+            });
             match result {
                 Ok(()) => self.upload.confirm(),
                 Err(error) => {
@@ -391,15 +375,16 @@ impl WriteStaged for SftpStaged {
         let attrs = self.connection.read(|session| {
             let conn = &self.connection;
             if !Arc::ptr_eq(&self.sftp, session) {
-                block_with_timeout(
-                    conn.rt.handle(),
-                    conn.timeout,
+                session.block(
                     "check stage parents",
-                    None,
-                    super::resume::check_parents(session, &conn.root_abs, &self.tmp_abs),
+                    super::resume::check_parents(&session.api, &conn.root_abs, &self.tmp_abs),
                 )?;
             }
-            self.block("staged_len", session.symlink_metadata(&self.tmp_abs))
+            session.command(
+                "staged_len",
+                None,
+                session.api.symlink_metadata(&self.tmp_abs),
+            )
         })?;
         let meta = super::meta_of(&attrs)?;
         if meta.kind != super::VfsEntryKind::File {
@@ -448,12 +433,10 @@ impl Drop for SftpStaged {
     fn drop(&mut self) {
         if !self.committed {
             use tokio::io::AsyncWriteExt;
-            let d = self.connection.timeout;
             if let Some(mut f) = self.file.take() {
-                let _ = self
-                    .connection
-                    .rt
-                    .block_on(async { tokio::time::timeout(d, f.shutdown()).await });
+                let _ = self.sftp.block("close staged upload", async {
+                    f.shutdown().await.map_err(stream_error)
+                });
             }
             if self.retain_partial {
                 return;
@@ -471,11 +454,13 @@ impl Drop for SftpStaged {
                 );
                 return;
             }
-            let t = self.tmp_abs.clone();
-            let removed = self.connection.rt.block_on(async {
-                tokio::time::timeout(d, async move { s.remove_file(t).await }).await
-            });
-            if !matches!(removed, Ok(Ok(_))) {
+            if s.command(
+                "remove abandoned stage",
+                None,
+                s.api.remove_file(&self.tmp_abs),
+            )
+            .is_err()
+            {
                 self.remember_abandoned_stage();
             }
         }

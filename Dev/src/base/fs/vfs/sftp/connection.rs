@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::Session;
 use russh_sftp::client::SftpSession;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -111,14 +112,11 @@ impl Connection {
         })
     }
 
-    pub fn session(&self) -> VfsResult<Arc<SftpSession>> {
+    pub fn session(&self) -> VfsResult<Arc<Session>> {
         Ok(self.state.lock().unwrap().live()?.sftp.clone())
     }
 
-    pub fn read<T>(
-        &self,
-        mut request: impl FnMut(&Arc<SftpSession>) -> VfsResult<T>,
-    ) -> VfsResult<T> {
+    pub fn read<T>(&self, mut request: impl FnMut(&Arc<Session>) -> VfsResult<T>) -> VfsResult<T> {
         let mut session = self.session()?;
         let mut reopens = 0;
         loop {
@@ -132,22 +130,19 @@ impl Connection {
 
     pub(super) fn check_lease(&self, guard: &ReconnectGuard) -> VfsResult<()> {
         self.read(|session| {
-            block_with_timeout(
-                self.rt.handle(),
-                self.timeout,
+            session.block(
                 "SSH lease verification",
-                None,
-                verify_lease(session, &self.root_abs, guard),
+                verify_lease(&session.api, &self.root_abs, guard),
             )
         })
     }
 
     pub fn recover(
         &self,
-        failed: &Arc<SftpSession>,
+        failed: &Arc<Session>,
         error: VfsError,
         reopens: usize,
-    ) -> VfsResult<Arc<SftpSession>> {
+    ) -> VfsResult<Arc<Session>> {
         if error.kind != VfsErrorKind::Transient {
             return Err(error);
         }
@@ -265,9 +260,16 @@ impl Connection {
                 let probe = self.checked_connection(None).await?;
                 let info = probe
                     .sftp
-                    .fs_info(&probe.root_abs)
-                    .await
-                    .map_err(|e| map_sftp_err("statvfs", e))?
+                    .channel
+                    .watch(async {
+                        probe
+                            .sftp
+                            .api
+                            .fs_info(&probe.root_abs)
+                            .await
+                            .map_err(|e| map_sftp_err("statvfs", e))
+                    })
+                    .await?
                     .ok_or_else(|| VfsError::unsupported("missing statvfs v2"))?;
                 capacity(
                     info.fragment_size,
@@ -292,7 +294,10 @@ impl Connection {
             .with_issue(SshIssue::EndpointChanged));
         }
         if let Some(guard) = guard {
-            verify_lease(&next.sftp, &next.root_abs, guard).await?;
+            next.sftp
+                .channel
+                .watch(verify_lease(&next.sftp.api, &next.root_abs, guard))
+                .await?;
         }
         Ok(next)
     }

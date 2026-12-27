@@ -34,7 +34,8 @@ export interface LogRow {
   searchText: string;
 }
 
-export function formatLogCount(value: number, unit: 'file' | 'record' | 'interruption' | 'item' | 'error' | 'warning') {
+export function formatLogCount(value: number, unit: 'file' | 'record' | 'interruption' | 'item' | 'error' | 'warning'
+  | 'stage' | 'older version' | 'earlier version' | 'full version') {
   return formatCount(value) + ' ' + unit + (value === 1 ? '' : 's');
 }
 

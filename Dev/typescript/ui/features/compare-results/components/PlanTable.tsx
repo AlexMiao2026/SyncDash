@@ -1,3 +1,4 @@
+import type { ResolveConflict, Resolutions } from '#core/domain/compare/plan.ts';
 import { usePlanTableController } from '#ui/features/compare-results/hooks/usePlanTableController.ts';
 import { PlanTableHeader } from './plan-table/PlanTableHeader.tsx';
 import { PlanTableColumnGroup } from './plan-table/PlanTablePrimitives.tsx';
@@ -9,6 +10,7 @@ import type { ResultViewport } from '#ui/features/compare-results/hooks/useVirtu
 
 interface PlanTableProps {
   plan: PlanDto;
+  resolutions: Resolutions;
   reversedRows: boolean[];
   includedRows: boolean[];
   rowPlan: RowSpec[];
@@ -26,6 +28,7 @@ interface PlanTableProps {
   wrap: HTMLElement | null;
   onSetRowIncluded: (index: number, value: boolean) => void;
   onSetRowsIncluded: (indices: number[], value: boolean) => void;
+  onResolveConflict: ResolveConflict;
   onToggleRowDirection: (index: number) => void;
   onToggleFolderFold: (folderPath: string) => void;
   onSort: (key: SortKey) => void;
@@ -36,6 +39,7 @@ interface PlanTableProps {
 export function PlanTable(props: PlanTableProps) {
   const {
     plan,
+    resolutions,
     reversedRows,
     includedRows,
     rowPlan,
@@ -51,6 +55,7 @@ export function PlanTable(props: PlanTableProps) {
     wrap: scrollContainer,
     onSetRowIncluded,
     onSetRowsIncluded,
+    onResolveConflict,
     onToggleRowDirection,
     onToggleFolderFold,
     onSort,
@@ -59,6 +64,7 @@ export function PlanTable(props: PlanTableProps) {
   } = props;
   const table = usePlanTableController({
     plan,
+    resolutions,
     reversedRows,
     includedRows,
     rowPlan,
@@ -120,6 +126,7 @@ export function PlanTable(props: PlanTableProps) {
           gridLabelId={table.gridLabelId}
           columnCount={table.columnCount}
           plan={plan}
+          resolutions={resolutions}
           reversedRows={reversedRows}
           includedRows={includedRows}
           displayOrder={displayOrder}
@@ -132,6 +139,7 @@ export function PlanTable(props: PlanTableProps) {
           synchronizationSelectionCountPrefix={table.synchronizationSelectionCountPrefix}
           onSetRowIncluded={onSetRowIncluded}
           onSetRowsIncluded={onSetRowsIncluded}
+          onResolveConflict={onResolveConflict}
           onToggleRowDirection={onToggleRowDirection}
           onToggleFolderFold={onToggleFolderFold}
           onContextRow={onContextRow}

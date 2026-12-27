@@ -1,6 +1,8 @@
 // These transitions mutate one exact retained workspace. Repository routing separately decides
 // which review actions require current execution authority and which remain available view-only.
 
+import { resolutionSteps } from '#core/domain/compare/plan.ts';
+import type { ConflictChoice } from '#core/types/generated/ConflictChoice.ts';
 import type { ResultType, Sort } from '#core/domain/compare/plan.ts';
 import type { AdvancedScopeFilter } from '#core/domain/compare/runScope.ts';
 import type { IdenticalRow } from '#core/types/generated/IdenticalRow.ts';
@@ -20,6 +22,7 @@ import type {
 } from './compareWorkspaceModel.ts';
 
 export type CompareWorkspaceReviewAction =
+  | { type: 'conflict_reviewed'; resultKey: CompareResultKey; index: number; choice: ConflictChoice | null }
   | { type: 'row_inclusion_replaced'; resultKey: CompareResultKey; rowIncluded: boolean[] }
   | { type: 'row_reversal_replaced'; resultKey: CompareResultKey; rowReversed: boolean[] }
   | { type: 'result_view_changed'; resultKey: CompareResultKey; view: CompareResultView }
@@ -99,6 +102,18 @@ export function reduceCompareWorkspaceReview(
   action: CompareWorkspaceReviewAction,
 ): CompareWorkspace {
   switch (action.type) {
+    case 'conflict_reviewed': {
+      const { index, choice } = action;
+      const previous = workspace.differences;
+      if (!Number.isSafeInteger(index) || workspace.plan.ops[index]?.action !== 'conflict'
+        || previous.rowReversed[index] || (choice && !resolutionSteps(workspace.plan, index, choice))) return workspace;
+      const resolutions = { ...previous.resolutions };
+      if (choice) resolutions[index] = choice;
+      else delete resolutions[index];
+      const rowIncluded = [...previous.rowIncluded];
+      rowIncluded[index] = !!choice;
+      return withReviewMutation(workspace, { ...previous, resolutions, rowIncluded });
+    }
     case 'row_inclusion_replaced': {
       if (action.rowIncluded.length !== workspace.plan.ops.length
         || sameBooleanArray(action.rowIncluded, workspace.differences.rowIncluded)) return workspace;

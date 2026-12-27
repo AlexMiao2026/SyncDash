@@ -25,6 +25,10 @@ import {
 } from '#core/application/compare-workspace/compareWorkspaceExecution.ts';
 import { reduceCompareWorkspaces } from '#core/application/compare-workspace/compareWorkspaceRepository.ts';
 import type { CompareWorkspaceAction } from '#core/application/compare-workspace/compareWorkspaceRepository.ts';
+import { buildReviewedRowDecisions } from '#core/domain/compare/plan.ts';
+import { computeExecutableIndices } from '#core/domain/compare/runScope.ts';
+import { applyReviewKey } from '#core/application/operations/operationReview.ts';
+import { summarizeApplyReview } from '#ui/features/apply-review/model/applyReviewTotals.ts';
 import type { PlanDto, PlanOperation } from '#core/domain/compare/plan.ts';
 import type { CompareIdentity } from '#core/types/generated/CompareIdentity.ts';
 import type { CompareOwner } from '#core/types/generated/CompareOwner.ts';
@@ -204,6 +208,49 @@ test('workspace creation validates plan shape and derives executable review defa
     () => createCompareWorkspace({ ...resultPlan, metas: [] }),
     /exactly one entry per operation/,
   );
+});
+
+test('conflict decisions stay bound to exact rows, review totals and the execution scope', () => {
+  const result = plan(owner('job-a', 0, 'rev', 14, 'A'));
+  result.header.mode = 'sync';
+  result.header.conflict_count = 1;
+  result.header.conflict_choices = [{
+    index: 1,
+    keep_source: [operation('update', 'docs/conflict.txt')],
+    keep_target: [],
+    keep_both: [operation('move', 'kept'), operation('copy', 'kept'), operation('update', 'docs/conflict.txt')],
+  }];
+  const resultKey = compareResultKey(result.owner.identity);
+  let repo = publish(emptyCompareWorkspaceRepository, result);
+  const state = () => workspaceByResultKey(repo, resultKey)!.differences;
+  const select = (choice: 'keep_both' | 'keep_source' | 'keep_target' | null) => {
+    repo = dispatch(repo, { type: 'conflict_reviewed', resultKey, index: 1, choice });
+  };
+  const selected = (scope: number[]) => computeExecutableIndices(
+    result, state().rowReversed, scope, state().rowIncluded, state().resolutions,
+  );
+  const identity = () => applyReviewKey(result.owner.identity, 'job-a', 'rev', 0, 1, {
+    indices: [1], reversedRows: state().rowReversed, resolutions: state().resolutions,
+  });
+  select('keep_target');
+  assert.deepEqual(selected([1]), []);
+  select('keep_source');
+  const first = identity();
+  select('keep_both');
+  assert.notEqual(identity(), first);
+  assert.deepEqual(selected([0, 2]), [0, 2]);
+  assert.deepEqual(selected([0, 1, 2]), [0, 1, 2]);
+  const totals = summarizeApplyReview(result, selected([1]), state().rowReversed, state().rowIncluded, state().resolutions);
+  assert.deepEqual([totals.copyCount, totals.moveCount, totals.updateCount, totals.transferBytes], [1, 1, 1, 256]);
+  assert.equal(totals.skippedConflicts, 0);
+  assert.equal(totals.checkedOutsideScope, 2);
+  assert.equal(totals.conflictPreviews[0].steps.length, 3);
+  assert.deepEqual(buildReviewedRowDecisions([1], state().rowReversed, state().resolutions), [
+    { index: 1, direction_reversed: false, resolution: 'keep_both' },
+  ]);
+  select(null);
+  assert.deepEqual(selected([0, 1, 2]), [0, 2]);
+  assert.equal(result.ops[1].action, 'conflict');
 });
 
 test('switching jobs and targets preserves the complete exact-result workspace', () => {

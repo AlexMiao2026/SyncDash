@@ -85,6 +85,12 @@ fn prepare_retained_apply(
 ) -> Result<PreparedApply, String> {
     let reviewed_operations = resolve_reviewed_operations(
         &retained_plan.plan.ops,
+        retained_plan
+            .plan
+            .header
+            .conflict_choices
+            .as_deref()
+            .unwrap_or_default(),
         &retained_plan.plan_metadata,
         &reviewed_row_decisions,
     )?;
@@ -99,6 +105,15 @@ fn prepare_retained_apply(
 }
 
 fn server_owned_reviewed_row_decisions(ops: &[Op]) -> Result<Vec<ReviewedRowDecisionDto>, String> {
+    if ops
+        .iter()
+        .any(|op| op.action == syncdash::model::plan::Action::Conflict)
+    {
+        return Err(
+            "AutoScan found unresolved conflicts. Review the Differences before applying changes."
+                .into(),
+        );
+    }
     let reviewed_row_decisions: Vec<ReviewedRowDecisionDto> = ops
         .iter()
         .enumerate()
@@ -106,6 +121,7 @@ fn server_owned_reviewed_row_decisions(ops: &[Op]) -> Result<Vec<ReviewedRowDeci
         .map(|(index, _)| ReviewedRowDecisionDto {
             index,
             direction_reversed: false,
+            resolution: None,
         })
         .collect();
     if reviewed_row_decisions.is_empty() {
@@ -155,7 +171,7 @@ mod tests {
     fn autoscan_review_decisions_are_server_owned_complete_ordered_and_not_reversed() {
         let ops = vec![
             op(Action::Copy, "copy"),
-            op(Action::Conflict, "conflict"),
+            op(Action::Note, "notice"),
             op(Action::Note, "note"),
             op(Action::Delete, "delete"),
         ];
@@ -164,14 +180,22 @@ mod tests {
             vec![
                 ReviewedRowDecisionDto {
                     index: 0,
-                    direction_reversed: false
+                    direction_reversed: false,
+                    resolution: None,
                 },
                 ReviewedRowDecisionDto {
                     index: 3,
-                    direction_reversed: false
+                    direction_reversed: false,
+                    resolution: None,
                 },
             ]
         );
         assert!(server_owned_reviewed_row_decisions(&ops[1..3]).is_err());
+        assert!(server_owned_reviewed_row_decisions(&[
+            op(Action::Copy, "ready"),
+            op(Action::Conflict, "possible restore")
+        ])
+        .unwrap_err()
+        .contains("unresolved conflicts"));
     }
 }

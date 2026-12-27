@@ -105,12 +105,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
         && !live_meta.as_ref().is_some_and(|meta| {
             meta.kind == VfsEntryKind::File
                 && op.size.is_none_or(|size| size == meta.size)
-                && destination::planned_mtime_matches(
-                    other.as_ref(),
-                    origin,
-                    op.mtime_ms,
-                    meta.mtime_ms,
-                )
+                && destination::planned_source_mtime_matches(sh, op, meta.mtime_ms)
         })
     {
         return Err(io::Error::new(

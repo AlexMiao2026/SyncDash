@@ -189,6 +189,9 @@ pub(crate) struct ReviewedRowDecisionDto {
     #[ts(type = "number")]
     pub(crate) index: usize,
     pub(crate) direction_reversed: bool,
+    #[serde(default)]
+    #[ts(optional)]
+    pub(crate) resolution: Option<syncdash::model::plan::ConflictChoice>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, ts_rs::TS)]

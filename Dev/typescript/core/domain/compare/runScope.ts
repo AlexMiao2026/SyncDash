@@ -9,7 +9,8 @@ import {
   rowModifiedTime,
   rowSize,
   rowTransferBytes,
-  isExecutableOperation,
+  executableRow,
+  type Resolutions,
 } from './plan.ts';
 import type { PlanDto, PlanOperation, ResultType } from './plan.ts';
 
@@ -112,12 +113,13 @@ export function computeExecutableIndices(
   reversedRows: boolean[],
   inScopeIndices: number[],
   includedRows: readonly boolean[],
+  resolutions?: Resolutions,
 ): number[] {
   // Most new plans select every row. Share the immutable scope until a row is excluded.
   let selected: number[] | undefined;
   for (let position = 0; position < inScopeIndices.length; position++) {
     const index = inScopeIndices[position];
-    if (includedRows[index] === true && isExecutableOperation(effectiveOperation(plan, reversedRows, index))) {
+    if (includedRows[index] === true && executableRow(plan, reversedRows, index, resolutions)) {
       selected?.push(index);
     } else {
       selected ??= inScopeIndices.slice(0, position);

@@ -70,6 +70,16 @@
       source_icloud_stub_samples: [], target_icloud_stub_samples: [], source_unread_paths: [],
       target_unread_paths: [], source_unread_entries: 0, target_unread_entries: 0,
     };
+    if (state === 'conflicts') {
+      const index = ops.findIndex(row => row.action === 'conflict');
+      const source = { ...ops[index], action: 'update' };
+      const saved = 'Design/Notes.sync-conflict-20261220-102000-target.md';
+      header.conflict_choices = [{
+        index, keep_source: [source], keep_target: [{ ...source, side: 'source' }],
+        keep_both: [{ ...source, action: 'move', path: saved, from: source.path },
+          { ...source, action: 'copy', path: saved, side: 'source' }, source],
+      }];
+    }
     const plan = {
       owner, header, ops, metas, identical_count: identical.length, identical_bytes: identical.reduce((sum, row) => sum + row.size, 0),
       mtime_window_ms: 2000,
@@ -192,8 +202,21 @@
             diagnostic: { state: 'restored', issue: 'channel_closed', elapsed_ms: 1270 } },
         ],
       };
+      case 'inspect_storage': {
+        const usage = {
+          history_bytes: 62 * MiB, trash_bytes: 200 * MiB, version_bytes: 940 * MiB, stage_count: 0,
+          stage_bytes: 0, unmatched_stages: 0, unmatched_examples: [],
+        };
+        return {
+          source: usage, target: { ...usage, stage_count: 2, stage_bytes: 24 * MiB, unmatched_stages: 1,
+            unmatched_examples: ['Audio/.syncdash.tmp.unknown'] },
+          history: { versions: 28, compacted: 2, eligible: 26 - args.keep, reclaimable_bytes: 14 * MiB,
+            repair_side: null, approval: 'verified-' + args.keep },
+          missing_stages: 1, missing_examples: ['Audio/Partial.wav'], local_trash_bytes: 321 * MiB,
+        };
+      }
       case 'shared_history': return {
-        total: 2, head: 'example', versions: args.offset > 0 ? [
+        total: 2, compacted: 1, repair_needed: false, head: 'example', versions: args.offset > 0 ? [
           { generation: 1, platform: 'macos', recorded_ms: now - 3600_000, files: 1, bytes: 83 * MiB, conflicts: 0 },
         ] : [
           { generation: 2, platform: 'windows', recorded_ms: now, files: 320, bytes: 85 * MiB, conflicts: 2 },

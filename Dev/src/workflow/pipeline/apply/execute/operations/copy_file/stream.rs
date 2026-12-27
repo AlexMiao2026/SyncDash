@@ -127,12 +127,7 @@ fn recheck_source(
     };
     if before.kind != VfsEntryKind::File
         || op.size.is_some_and(|size| size != before.size)
-        || !destination::planned_mtime_matches(
-            source.as_ref(),
-            origin,
-            op.mtime_ms,
-            before.mtime_ms,
-        )
+        || !destination::planned_source_mtime_matches(sh, op, before.mtime_ms)
         || !stable()?
     {
         return Err(changed());

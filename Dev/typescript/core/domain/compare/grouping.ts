@@ -6,7 +6,7 @@
 
 import { relativePathBaseName } from '#core/shared/format.ts';
 import { owningFolderOf, ROOT_FOLDER_PATH } from './folders.ts';
-import { effectiveOperation, keySpec, isExecutableOperation, sortValue } from './plan.ts';
+import { effectiveOperation, keySpec, isExecutableOperation, resolutionSteps, sortValue, type Resolutions } from './plan.ts';
 import type { PlanDto, Sort } from './plan.ts';
 
 /// One rendered line. Normal rows stay bare plan indices: at hundreds of thousands of operations,
@@ -58,6 +58,7 @@ export interface PlanLayout {
 }
 
 export interface LayoutInput {
+  resolutions?: Resolutions;
   plan: PlanDto;
   reversedRows: boolean[];
   /// From computeInScopeIndices(): membership, in plan order.
@@ -216,8 +217,10 @@ export function buildLayout(input: LayoutInput): PlanLayout {
     let bytes = 0;
     for (const index of direct) {
       const operation = effectiveOperation(plan, reversedRows, index);
-      if (isExecutableOperation(operation)) executableCount++;
-      bytes += operation.size ?? 0;
+      const steps = resolutionSteps(plan, index, input.resolutions?.[index]);
+      if (isExecutableOperation(operation) || steps) executableCount++;
+      bytes += steps ? steps.reduce((n, op) => n + (op.action === 'copy' || op.action === 'update' ? op.size ?? 0 : 0), 0)
+        : operation.size ?? 0;
     }
     for (const child of node.children) {
       firstPlanIndex = Math.min(firstPlanIndex, child.firstPlanIndex);

@@ -76,7 +76,7 @@ pub(super) fn full_hash(
 
 /// Cached whole-file hashes can be stale too. Verify the original evidence
 /// while collecting the stronger proof, without a second trip for each sample.
-fn strengthen_hash(
+pub(super) fn strengthen_hash(
     vfs: &dyn Vfs,
     side: &str,
     path: &str,
@@ -150,6 +150,40 @@ fn baselines<'a>(
     wanted
 }
 
+/// Check prospective destinations too. A conflict alias can exceed a
+/// server's path limit even when its original name is visible on both hosts.
+pub(super) fn validate_absences(op: &Op, source: &dyn Vfs, target: &dyn Vfs) -> io::Result<()> {
+    let (exec, other) = match op.side {
+        Side::Source => (source, target),
+        Side::Target => (target, source),
+    };
+    match op.action {
+        Action::Delete | Action::DeleteDir => other.validate_absent_path(op.other_path())?,
+        Action::Copy => exec.validate_absent_path(&op.path)?,
+        Action::Move => {
+            exec.validate_absent_path(&op.path)?;
+            if let Some(PriorEntry::Peer {
+                path,
+                alternate,
+                hash,
+                ..
+            }) = op.prior.as_deref()
+            {
+                if hash.is_none() {
+                    other.validate_absent_path(path)?;
+                }
+                if let Some(alias) = alternate {
+                    other.validate_absent_path(alias)?;
+                }
+            } else if let Some(from) = &op.from {
+                other.validate_absent_path(from)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Return the first path whose digest contradicted the scan. The caller must
 /// discard this entire plan, including any decisions based on a cached digest.
 pub(super) fn strengthen(
@@ -169,6 +203,14 @@ pub(super) fn strengthen(
             Side::Source => (source, target, Side::Target),
             Side::Target => (target, source, Side::Source),
         };
+        validate_absences(op, source, target)?;
+        // In a two-way sync, deletion is valid only while the peer remains absent.
+        // A file recreated after Compare must be considered on the next pass.
+        if op.action == Action::Delete && plan.header.mode == "sync" {
+            op.prior = Some(Box::new(PriorEntry::absent_peer(
+                op.other_path().to_owned(),
+            )));
+        }
         let side = op.side.as_str();
         let missing = || {
             io::Error::new(
@@ -259,6 +301,6 @@ pub(super) fn guarded(op: &Op) -> bool {
                 && (op.action == Action::Chmod
                     || (op.size.is_some() && op.hash.as_deref().is_some_and(is_blake3_hex)))
         }
-        None => false,
+        Some(PriorEntry::Peer { .. }) | None => false,
     }
 }

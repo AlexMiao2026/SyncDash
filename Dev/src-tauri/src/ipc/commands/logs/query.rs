@@ -63,6 +63,16 @@ pub async fn probe_connections(
 }
 
 #[tauri::command]
+pub async fn inspect_storage(
+    window: tauri::WebviewWindow,
+    target: InspectionTarget,
+    keep: usize,
+) -> Result<syncdash::run::storage::StorageReport, String> {
+    require_window_role(&window, WindowRole::Main)?;
+    inspection::storage(target, keep).await
+}
+
+#[tauri::command]
 pub async fn shared_history(
     window: tauri::WebviewWindow,
     target: InspectionTarget,

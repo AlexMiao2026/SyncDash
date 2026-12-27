@@ -255,6 +255,12 @@ pub(in crate::pipeline::apply::execute) fn verify_move_evidence(
             format!("claimed move source disappeared: {hold}"),
         )
     })?;
+    if matches!(
+        op.prior.as_deref(),
+        Some(crate::model::plan::PriorEntry::Peer { .. })
+    ) {
+        super::destination::rename_correction(sh, op, before.mtime_ms)?;
+    }
     let expected_kind = if op.link.is_some() {
         crate::fs::vfs::VfsEntryKind::Symlink
     } else {

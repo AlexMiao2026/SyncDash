@@ -10,6 +10,7 @@
 
 mod discovery;
 mod hashing;
+mod index;
 
 use std::collections::{HashMap, HashSet};
 
@@ -108,7 +109,12 @@ pub(super) fn scan_vfs(
         &mut discovered.pending_files,
         opt,
         sampled,
-        &hashing::ScanReporting { phase: &pp, side },
+        hashing::ScanReporting {
+            phase: &pp,
+            side,
+            cache: &cache,
+            listings: discovered.listings,
+        },
         caps.max_parallel_streams,
         &mut metrics,
     )?;
@@ -125,6 +131,7 @@ pub(super) fn scan_vfs(
     metrics.finalize_ms = measured.elapsed().as_millis() as u64;
     let measured = std::time::Instant::now();
     if opt.hash
+        && !crate::store::hashcache::already_indexed(&cache, &entries, coverage, &retain_absent)
         && crate::store::hashcache::save_by_key(&identity, &entries, coverage, &retain_absent)
             == crate::store::StateWriteStatus::Failed
     {

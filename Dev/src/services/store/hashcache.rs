@@ -113,6 +113,36 @@ pub(crate) fn discard_disproved(source: &dyn crate::fs::vfs::Vfs, path: &str, ex
     }
 }
 
+/// A verified unchanged generation needs no sorting, JSON encoding or
+/// atomic replacement. This decision is made *after* all required reads.
+/// Missing, rejected and partial state still go through normal reconciliation.
+pub(crate) fn already_indexed(
+    cache: &HashCache,
+    entries: &[ObservedEntry],
+    coverage: super::ScanCoverage,
+    retain_absent: &std::collections::HashSet<String>,
+) -> bool {
+    if cache.is_empty() || coverage != super::ScanCoverage::Complete || !retain_absent.is_empty() {
+        return false;
+    }
+    let mut previous = None;
+    let mut seen = 0;
+    for file in entries.iter().filter_map(ObservedEntry::as_file) {
+        if previous.is_some_and(|key| key >= file.path.as_str())
+            || !cache.get(&file.path).is_some_and(|row| {
+                row.size == file.size
+                    && row.mtime_ms == file.mtime_ms
+                    && row.identity == file.identity
+            })
+        {
+            return false;
+        }
+        seen += 1;
+        previous = Some(file.path.as_str());
+    }
+    seen == cache.len()
+}
+
 fn merge_entries(map: &mut HashCache, entries: &[ObservedEntry]) {
     for entry in entries {
         let Some(file) = entry.as_file() else {
@@ -243,6 +273,40 @@ mod tests {
             transferred_digest: None,
             previous_identities: Vec::new(),
         })
+    }
+
+    #[test]
+    fn only_an_exact_unchanged_complete_index_skips_publication() {
+        use crate::store::ScanCoverage::{Complete, Partial};
+        let files = [entry("a", Some("a")), entry("b", Some("b"))];
+        let mut cache = HashCache::new();
+        let empty = std::collections::HashSet::new();
+        assert!(!already_indexed(&cache, &[], Complete, &empty));
+        merge_entries(&mut cache, &files);
+        assert!(already_indexed(&cache, &files, Complete, &empty));
+        assert!(!already_indexed(&cache, &files, Partial, &empty));
+        assert!(!already_indexed(
+            &cache,
+            &files,
+            Complete,
+            &["c".to_owned()].into()
+        ));
+        assert!(!already_indexed(&cache, &files[1..], Complete, &empty));
+        for alternate in [
+            entry("a", Some("a")),
+            entry("b", Some("different")),
+            entry("b", None),
+            entry("c", Some("b")),
+        ] {
+            assert!(!already_indexed(
+                &cache,
+                &[files[0].clone(), alternate],
+                Complete,
+                &empty
+            ));
+        }
+        cache.get_mut("b").unwrap().mtime_ms += 1;
+        assert!(!already_indexed(&cache, &files, Complete, &empty));
     }
 
     fn write_complete(file: &Path, binding: &[u8], entries: &[ObservedEntry]) {

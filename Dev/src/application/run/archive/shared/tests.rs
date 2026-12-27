@@ -4,6 +4,9 @@ use crate::fs::vfs::memory::MemVfs;
 use crate::model::plan::Action;
 use crate::run::{e2e, local};
 
+mod recovery;
+mod resolutions;
+
 struct Hosts {
     a: Arc<MemVfs>,
     b: Arc<MemVfs>,
@@ -265,7 +268,7 @@ fn damage_under_an_unchanged_name_during_apply_blocks_the_next_agreement() {
     let plan = hosts.compare(0).unwrap();
     let ctx = RunCtx::null();
     let mut transaction = Transaction::new(pair, &plan, &ctx);
-    transaction.before([1, 1]).unwrap();
+    transaction.before([1, 1], &|| Ok(())).unwrap();
     let pin = job.archive.as_ref().unwrap();
     let previous = std::fs::read(pin).unwrap();
     let head = pair.capture().unwrap().revision.head.unwrap();

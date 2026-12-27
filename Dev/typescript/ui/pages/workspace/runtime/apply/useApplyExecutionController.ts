@@ -123,7 +123,7 @@ export function useApplyExecutionController({
     try {
       const review = await operationsIpc.reviewApply(
         plan.owner.identity,
-        buildReviewedRowDecisions(reviewSelection.indices, reviewSelection.reversedRows),
+        buildReviewedRowDecisions(reviewSelection.indices, reviewSelection.reversedRows, reviewSelection.resolutions),
       );
       if (!ownsOperationReviewRequest(applyReviewRequestRef.current, request, currentReviewKeyRef.current)) return;
       if (review.status === 'direct_authorized' && !directAuthorization(review)) {

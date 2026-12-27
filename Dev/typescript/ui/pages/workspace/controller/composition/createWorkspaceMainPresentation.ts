@@ -146,6 +146,8 @@ export function createWorkspaceMainPresentation({
     : null;
   const planTableProps = plan && hasDifferences && selectedCompareWorkspace
     ? {
+        resolutions: selectedCompareWorkspace.differences.resolutions,
+        onResolveConflict: resultTable.resolveConflict,
         plan,
         reversedRows,
         includedRows,
@@ -258,6 +260,7 @@ export function createWorkspaceMainPresentation({
       workspaceExecutionAccess,
     } : null,
     executionNotice: selectedCompareWorkspace && workspaceExecutionAccess ? {
+      historyRepair: !compareRun.active && !!plan?.header.shared_history?.repair,
       access: workspaceExecutionAccess,
       execution: selectedScopeWorkspace?.execution ?? null,
     } : null,
@@ -348,6 +351,11 @@ export function createWorkspaceMainPresentation({
   const logPanel: LogPanelProps | null = panels.logOpen ? {
     target: selectedJob?.ssh_checks[selectedTargetIndex] ? inspection : null,
     sharedTarget: selectedJob?.shared_history ? inspection : null,
+    storageTarget: selectedJob && !selectedJob.is_peer_job && inspection ? {
+      owner: inspection,
+      label: selectedJob.name + (selectedJob.targets.length > 1 ? ' · Target ' + (selectedTargetIndex + 1) : ''),
+      shared: selectedJob.shared_history,
+    } : null,
     recoveryAction: ({ job_id, target_index, status }) => {
       if (busy || reviewBusy || !job_id || target_index === null || status === 'unreadable') return null;
       const job = session.jobs.find(saved => saved.job_id === job_id);

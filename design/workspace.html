@@ -14,7 +14,7 @@
   <nav class="strip" aria-label="Preview options">
     <strong>SyncDash · Demo</strong>
     <label>Theme <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
-    <label>Result <select id="state"><option value="review">Compared</option><option value="ready">Ready</option><option value="expired">View only</option></select></label>
+    <label>Result <select id="state"><option value="review">Compared</option><option value="interrupted">Interrupted history</option><option value="ready">Ready</option><option value="expired">View only</option></select></label>
     <span>Sample data only. No files will change.</span>
     <a href="progress.html">Progress ↗</a>
   </nav>
@@ -65,6 +65,10 @@
           </div>
         </div>
         <div class="compare-workspace-notice view-only" hidden>View only · Compare again before applying changes.</div>
+        <div class="compare-workspace-notice candidate" id="repair-history" hidden>
+          <strong>Interrupted history update</strong>
+          <span>Apply repairs shared history first. For history only, open Log → Storage.</span>
+        </div>
         <section class="result-bar">
           <div class="result-bar-primary">
             <div class="result-bar-tabs">
@@ -114,6 +118,7 @@
             <button class="segmented-option is-active" aria-pressed="true" data-inspect="events">Run log</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="snapshots">History</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="recovery">Recovery</button>
+            <button class="segmented-option" aria-pressed="false" data-inspect="storage">Storage</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="connections">Connections</button>
           </div>
           <button class="btn" id="reload-inspection">Refresh</button>
@@ -133,6 +138,28 @@
               <summary><b>Version 3 · macOS</b><span>Today at 1:26 PM · 318 files · 83 MiB</span></summary>
               <p>No conflicts at Compare.</p>
             </details>
+          </div>
+        </div>
+        <div class="inspection" id="storage" hidden>
+          <div class="inspection-title">
+            <strong>Storage</strong>
+            <label>Keep last <input class="storage-keep" id="keep-count" type="number" min="2" step="1" value="10"> versions</label>
+            <button class="btn" id="inspect-storage">Inspect folders</button>
+          </div>
+          <p>Only older shared history can be compacted. File versions, trash and transfers are preserved.</p>
+          <div id="usage" hidden>
+            <article class="check-result storage-preview">
+              <div><strong id="savings"></strong><p id="maintenance-note">Each compacted version keeps its identifier for offline devices.</p></div>
+              <button id="maintain" class="btn">Apply cleanup</button>
+            </article>
+            <div class="storage-grid">
+              <article class="check-result"><strong>Source</strong>
+                <dl><dt>Shared history</dt><dd>46 MiB</dd><dt>Trash in folder</dt><dd>3.6 GiB</dd><dt>File versions</dt><dd>640 MiB</dd><dt>Staged · 0 files</dt><dd>0 B</dd></dl>
+              </article>
+              <article class="check-result"><strong>Target</strong>
+                <dl><dt>Shared history</dt><dd>46 MiB</dd><dt>Trash in folder</dt><dd>1.2 GiB</dd><dt>File versions</dt><dd>0 B</dd><dt>Staged · 1 file</dt><dd>24 MiB</dd></dl>
+              </article>
+            </div>
           </div>
         </div>
         <div class="inspection" id="recovery" hidden>

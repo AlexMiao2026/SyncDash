@@ -148,12 +148,48 @@ pub(crate) type PublishedCopies =
 /// Shared agreement must be fenced by the same leases as the file operations.
 /// The run layer owns the archive format and supplies both checks.
 pub(crate) trait LeasedHistory {
-    fn before(&mut self, generations: [u64; 2]) -> std::io::Result<()>;
+    fn before(
+        &mut self,
+        generations: [u64; 2],
+        verify: &dyn Fn() -> std::io::Result<()>,
+    ) -> std::io::Result<()>;
     fn publish(
         &mut self,
         copies: &PublishedCopies,
         verify: &dyn Fn() -> std::io::Result<()>,
     ) -> std::io::Result<()>;
+}
+
+/// A maintenance grant covers only the reviewed metadata operation. Use the
+/// normal crashed-owner recovery rules without starting a transfer or watcher.
+pub(crate) fn with_history_leases<T>(
+    source: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
+    target: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
+    action: impl FnOnce(&dyn Fn() -> std::io::Result<()>) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    use crate::fs::lock::RootLock;
+    let store = lease::recovery_store(source.as_ref(), target.as_ref())?;
+    let mut first = RootLock::acquire_for_apply(source, store.as_ref())?;
+    let mut second = match RootLock::acquire_for_apply(target, store.as_ref()) {
+        Ok(lock) => lock,
+        Err(error) => {
+            first.finish()?;
+            return Err(error);
+        }
+    };
+    let check = || {
+        if !first.verify_lease_identity() || !second.verify_lease_identity() {
+            return Err(std::io::Error::other(
+                "History maintenance lost a folder lease",
+            ));
+        }
+        Ok(())
+    };
+    let result = check().and_then(|_| action(&check));
+    let release = first.finish();
+    second.finish()?;
+    release?;
+    result
 }
 
 pub(crate) fn apply_for_archive(

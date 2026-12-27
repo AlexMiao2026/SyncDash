@@ -68,6 +68,9 @@ pub struct SharedVersion {
 pub struct SharedPage {
     #[ts(type = "number")]
     pub total: usize,
+    #[ts(type = "number")]
+    pub compacted: usize,
+    pub repair_needed: bool,
     pub head: Option<String>,
     pub versions: Vec<SharedVersion>,
 }
@@ -93,7 +96,14 @@ pub fn shared_history(
 
 pub(super) fn page(pair: Pair<'_>, offset: usize, head: Option<&str>) -> io::Result<SharedPage> {
     let view = pair.capture()?;
-    if head.is_some() && head != view.revision.head.as_deref() {
+    let compacted = view.directory.as_ref().map_or(0, |dir| dir.compacted);
+    let repair_needed = view.revision.repair.is_some();
+    let cursor = if compacted > 0 || repair_needed {
+        Some(super::fingerprint(&view.revision)?)
+    } else {
+        view.revision.head.clone()
+    };
+    if head.is_some() && head != cursor.as_deref() {
         return Err(invalid(
             "History changed during browsing. Refresh to see the latest version",
         ));
@@ -101,9 +111,12 @@ pub(super) fn page(pair: Pair<'_>, offset: usize, head: Option<&str>) -> io::Res
     let mut versions = Vec::new();
     let mut total = 0;
     if let Some(dir) = &view.directory {
-        total = dir.names.len();
+        total = dir.names.len() - compacted;
         let mut remaining = PAGE_BYTES;
-        for index in (0..total.saturating_sub(offset)).rev().take(MAX_VERSIONS) {
+        for index in (compacted..dir.names.len().saturating_sub(offset))
+            .rev()
+            .take(MAX_VERSIONS)
+        {
             let budget = if versions.is_empty() {
                 u64::MAX
             } else {
@@ -139,7 +152,9 @@ pub(super) fn page(pair: Pair<'_>, offset: usize, head: Option<&str>) -> io::Res
     pair.unchanged(&view.revision)?;
     Ok(SharedPage {
         total,
-        head: view.revision.head,
+        compacted,
+        repair_needed,
+        head: cursor,
         versions,
     })
 }

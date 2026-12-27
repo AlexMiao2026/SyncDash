@@ -109,9 +109,27 @@ pub enum PriorEntry {
     Symlink {
         link: String,
     },
+    /// A reviewed removal or keep-both move depends on the other root too.
+    /// No hash and no size means the peer's original name must still be missing.
+    Peer {
+        path: String,
+        alternate: Option<String>,
+        hash: Option<String>,
+        #[ts(type = "number | null")]
+        size: Option<u64>,
+    },
 }
 
 impl PriorEntry {
+    pub(crate) fn absent_peer(path: String) -> Self {
+        Self::Peer {
+            path,
+            alternate: None,
+            hash: None,
+            size: None,
+        }
+    }
+
     pub fn file(file: &crate::model::table::ObservedFile) -> Self {
         Self::File {
             size: file.size,
@@ -254,6 +272,11 @@ pub struct PlanHeader {
     #[serde(default)]
     #[ts(type = "number")]
     pub target_unread_entries: u64,
+    /// Read-only alternatives indexed by the original conflict row. A caller
+    /// may select one alternative, but cannot submit replacement operations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub conflict_choices: Option<Vec<ConflictOffer>>,
     /// The ordered roots and shared generation actually seen by Compare.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, inline)]
@@ -267,6 +290,48 @@ pub struct HistoryRevision {
     pub source_ledger: Option<String>,
     pub target_ledger: Option<String>,
     pub head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repair: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub retention: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, ts_rs::TS)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictChoice {
+    KeepSource,
+    KeepTarget,
+    KeepBoth,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, ts_rs::TS)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+#[serde(deny_unknown_fields)]
+pub struct ConflictOffer {
+    #[ts(type = "number")]
+    pub index: usize,
+    pub keep_source: Vec<Op>,
+    pub keep_target: Vec<Op>,
+    pub keep_both: Vec<Op>,
+}
+
+impl ConflictOffer {
+    pub fn selected(&self, choice: ConflictChoice) -> Result<&[Op], String> {
+        let ops = match choice {
+            ConflictChoice::KeepSource => &self.keep_source,
+            ConflictChoice::KeepTarget => &self.keep_target,
+            ConflictChoice::KeepBoth => &self.keep_both,
+        };
+        if ops.is_empty() || ops.iter().any(|op| !op.action.is_executable()) {
+            return Err("That conflict decision is unavailable. Run Compare again.".into());
+        }
+        Ok(ops)
+    }
 }
 
 pub struct Plan {
@@ -302,11 +367,17 @@ impl Plan {
         operations: &[Op],
         w: &mut dyn std::io::Write,
     ) -> std::io::Result<()> {
-        writeln!(w, "{}", serde_json::to_string(header)?)?;
+        use std::io::Write;
+        // Offers carry full reviewed operations. Stream even a large conflict
+        // header through the same canonical encoder used for plan identities.
+        let mut out = std::io::BufWriter::new(w);
+        serde_json::to_writer(&mut out, header)?;
+        out.write_all(b"\n")?;
         for op in operations {
-            writeln!(w, "{}", serde_json::to_string(op)?)?;
+            serde_json::to_writer(&mut out, op)?;
+            out.write_all(b"\n")?;
         }
-        Ok(())
+        out.flush()
     }
     pub fn load(path: &std::path::Path) -> std::io::Result<Plan> {
         Plan::from_reader(std::io::BufReader::new(std::fs::File::open(path)?))
@@ -439,6 +510,7 @@ mod tests {
             target_unread_paths: Vec::new(),
             source_unread_entries: 0,
             target_unread_entries: 0,
+            conflict_choices: None,
             shared_history: None,
         }
     }

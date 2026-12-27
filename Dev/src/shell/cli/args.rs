@@ -240,6 +240,27 @@ pub enum Cmd {
         #[arg(long)]
         head: Option<String>,
     },
+    /// Preview exact per-file decisions for reviewed two-way conflicts.
+    Conflicts {
+        job: String,
+        #[arg(long, default_value_t = 0)]
+        target_index: usize,
+        /// Recompare and apply only the matching choice. Omit to skip all conflicts.
+        #[arg(long, value_name = "CHOICE_ID")]
+        apply: Option<String>,
+    },
+    /// Inspect storage and preview shared history maintenance without changing files.
+    Storage {
+        job: String,
+        #[arg(long, default_value_t = 0)]
+        target_index: usize,
+        /// Minimum number of full history snapshots to keep.
+        #[arg(long, default_value_t = 10)]
+        keep: usize,
+        /// Authorize the exact repair or compaction from the preview.
+        #[arg(long, value_name = "PREVIEW_ID")]
+        apply: Option<String>,
+    },
     /// Test SSH connections and folder access for a job without changing any sync files.
     Diagnose {
         job: String,

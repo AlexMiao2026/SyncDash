@@ -36,6 +36,38 @@ pub(super) fn validate_operation_paths(
             ));
         }
         crate::pipeline::name_safety::validate_other_path(op)?;
+        if let Some(crate::model::plan::PriorEntry::Peer {
+            path,
+            alternate,
+            hash,
+            size,
+        }) = op.prior.as_deref()
+        {
+            let consistent = match op.action {
+                Action::Move => alternate.is_some() && hash.is_some() == size.is_some(),
+                Action::Delete => {
+                    path == op.other_path()
+                        && alternate.is_none()
+                        && hash.is_none()
+                        && size.is_none()
+                }
+                _ => false,
+            };
+            if !consistent
+                || hash
+                    .as_deref()
+                    .is_some_and(|h| !crate::model::digest::is_blake3_hex(h))
+            {
+                return Err(format!("invalid conflict evidence for {}", op.path));
+            }
+            for name in [Some(path), alternate.as_ref()].into_iter().flatten() {
+                let checked = crate::foundation::path::RootRelativePath::try_from(name.as_str())
+                    .map_err(|_| format!("unsafe conflict path: {name}"))?;
+                if crate::foundation::names::is_internal_artifact_path(&checked) {
+                    return Err(format!("reserved conflict path: {name}"));
+                }
+            }
+        }
         if matches!(op.action, Action::Move) {
             let from = op
                 .from
@@ -122,6 +154,18 @@ pub(super) fn validate_operation_name_rules(
             Side::Source => (source_rules, target_rules),
             Side::Target => (target_rules, source_rules),
         };
+        if reading_rules == NameRules::Windows {
+            if let Some(crate::model::plan::PriorEntry::Peer {
+                path, alternate, ..
+            }) = operation.prior.as_deref()
+            {
+                for name in [Some(path), alternate.as_ref()].into_iter().flatten() {
+                    if windows_name_fault(name).is_some() {
+                        return Err(format!("invalid conflict path on Windows: {name}"));
+                    }
+                }
+            }
+        }
         let roles = crate::pipeline::name_safety::NameRoles::of(&operation.action);
 
         for path in [Some(operation.path.as_str()), operation.from.as_deref()]

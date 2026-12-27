@@ -34,10 +34,29 @@ fn apply_review() -> ApplyReview {
         vec![ReviewedRowDecisionDto {
             index: 3,
             direction_reversed: true,
+            resolution: None,
         }],
         "health-a".into(),
     )
     .unwrap()
+}
+
+#[test]
+fn changing_one_conflict_choice_invalidates_authorization() {
+    use syncdash::model::plan::ConflictChoice::*;
+    let choices = [None, Some(KeepSource), Some(KeepTarget), Some(KeepBoth)];
+    let ids: std::collections::HashSet<_> = choices
+        .into_iter()
+        .map(|resolution| {
+            reviewed_row_decisions_digest(&[ReviewedRowDecisionDto {
+                index: 0,
+                direction_reversed: false,
+                resolution,
+            }])
+            .unwrap()
+        })
+        .collect();
+    assert_eq!(ids.len(), 4);
 }
 
 #[test]
@@ -47,10 +66,12 @@ fn reviewed_decisions_and_digest_are_created_atomically() {
         ReviewedRowDecisionDto {
             index: 2,
             direction_reversed: false,
+            resolution: None,
         },
         ReviewedRowDecisionDto {
             index: 2,
             direction_reversed: true,
+            resolution: None,
         },
     ])
     .is_err());
@@ -58,10 +79,12 @@ fn reviewed_decisions_and_digest_are_created_atomically() {
         ReviewedRowDecisionDto {
             index: 2,
             direction_reversed: false,
+            resolution: None,
         },
         ReviewedRowDecisionDto {
             index: 1,
             direction_reversed: true,
+            resolution: None,
         },
     ])
     .unwrap();
@@ -69,10 +92,12 @@ fn reviewed_decisions_and_digest_are_created_atomically() {
         ReviewedRowDecisionDto {
             index: 1,
             direction_reversed: true,
+            resolution: None,
         },
         ReviewedRowDecisionDto {
             index: 2,
             direction_reversed: false,
+            resolution: None,
         },
     ])
     .unwrap();

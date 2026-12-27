@@ -532,6 +532,11 @@ pub trait Vfs: Send + Sync {
     /// lstat semantics (never follows links). `Ok(None)` = confirmed absent, see
     /// module docs. `rel = ""` probes the root itself.
     fn stat(&self, rel: &str) -> VfsResult<Option<VMeta>>;
+    /// Reject a missing path when this transport could silently omit it
+    /// from a successful listing. Existing entries still use normal stat.
+    fn validate_absent_path(&self, _rel: &str) -> VfsResult<()> {
+        Ok(())
+    }
     /// One directory level, names + metadata in one round-trip.
     fn read_dir(&self, rel: &str) -> VfsResult<Vec<VDirEntry>>;
     /// Names-only listing for callers that need nothing else (delete-dir residue
@@ -542,6 +547,16 @@ pub trait Vfs: Send + Sync {
             .into_iter()
             .map(|e| (e.name, e.meta.kind))
             .collect())
+    }
+    /// Verify ordered pages of small files on a cooperating SSH host. Missing
+    /// support leaves the ordinary streaming scanner in control.
+    fn directory_proofs(
+        &self,
+        _listings: Vec<crate::model::chunk::directory::Listing>,
+        _pages: Vec<crate::model::chunk::directory::Page>,
+        _checkpoint: &mut dyn FnMut() -> std::io::Result<()>,
+    ) -> VfsResult<Option<Vec<crate::model::chunk::directory::Reply>>> {
+        Ok(None)
     }
     /// Evidence is always computed on a fresh handle. An unavailable capability
     /// returns None. A failed or incomplete proof must never imply a missing file.

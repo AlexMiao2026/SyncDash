@@ -68,7 +68,7 @@ peer.
 
 Without a usable archive, `sync` fills missing items, reports differences and possible moves, and avoids attributing a missing file to deletion. Keep a separate local archive outside both roots for each ordered pair and case policy. After a successful Apply, SyncDash rescans both sides and advances history only for entries that agree at the selected evidence tier. This adds a target scan, including on remote jobs.
 
-**Restoring older content.** When both versions match different full digests in the same archive, Sync chooses the more recent generation. An intentional restore to an exact older version can therefore be copied over. Check the proposed direction in Compare before Apply. When both edits are new to the archive, the default policy reports a conflict.
+**Restoring older content.** If the two files differ and either matches a known older version, Sync reports a possible restore for review. A disconnected replica and a deliberate rollback can have the same bytes. Check both versions before choosing a winner. A skipped restore stays unresolved during unrelated syncs. Sync also checks that the other copy is still absent immediately before propagating a deletion.
 
 **Upgrading existing jobs.** An older archive without a pair binding cannot authorize deletes. Review the first Compare carefully because missing files can be copied back. The first successful refresh keeps an immutable backup of the unbound archive and writes paired history. A job pointing at another pair's bound archive stops. Offline `compare --archive` ignores mismatched history with a warning.
 
@@ -189,15 +189,36 @@ Use **Basics → Share sync history across devices** to let a second client pick
 
 If the folders are already identical, the app has no executable rows to approve. The first reviewed change can establish the baseline. To establish it sooner, use `syncdash run photos` to check for zero operations, then explicitly authorize the baseline with `syncdash run photos --apply`. The CLI compares again and can apply new differences, so keep both folders idle for these two commands.
 
-Shared mode reads file contents in full on both sides, including during history refresh. Budget for that traffic. Each new agreement adds a complete metadata snapshot to both `.syncdash/` folders. This includes relative names and digests. File contents, credentials, client logs and resumable transfer receipts stay separate. Keep versioning or backups for restoring actual files. Only use trusted folders. Shared history requires the SFTP hard-link and file flush extensions even if file uploads have `fsync` disabled. A published snapshot can be up to 128 MiB, and a pair supports up to 99,999 generations. There is no automatic pruning.
+Shared mode reads file contents in full on both sides, including during history refresh. The optional matching SSH helper can verify files on their owning device to reduce network traffic. Each new agreement adds a complete metadata snapshot to both `.syncdash/` folders. This includes relative names and digests. File contents, credentials, client logs and resumable transfer receipts stay separate. Keep versioning or backups for restoring actual files. Only use trusted folders. Shared history requires the SFTP hard-link and file flush extensions even if file uploads have `fsync` disabled. A published snapshot can be up to 128 MiB, and a pair supports up to 99,999 generations. There is no automatic pruning.
 
-Keep each client's archive and the internal metadata on both sides. A missing generation, incompatible settings or a damaged latest snapshot can block sync. If publication stops between folders, protect both copies and restore consistent metadata from a verified backup before comparing again. Avoid deleting the history to clear a warning.
+Keep each client's archive and the internal metadata on both sides. A missing generation, incompatible settings or damaged history can block sync. Protect both copies and restore verified metadata if that happens. Avoid deleting history to clear a warning.
+
+### Repair shared history and manage storage
+
+If one device published the last version before the connection broke, Compare checks both preparation records, the previous version, settings and the available snapshot. A verified interruption appears in the preview. Compare leaves both folders untouched. The next authorized Apply repairs the missing history under both folder locks before changing files. A missing or changed record stops recovery.
+
+To repair only history, or to review disk use, select the saved job and open **Log → Storage → Inspect folders**. **Apply history repair** writes the verified missing metadata. Inspect again before cleanup. Check the source and target totals for history, trash, file versions and unfinished transfers. Local trash covers all jobs. Unmatched stages can belong to another device. They remain in place.
+
+For a shared job, **Keep last** defaults to 10 full versions and accepts a minimum of two. Review the count and estimated bytes, then choose **Apply cleanup** to compact older metadata. Each device retains all version IDs for offline clients. The history page shows the remaining complete versions. Cleanup preserves user files, trash, file versions and transfer stages. It does not reset the generation counter. Run Compare again after maintenance.
+
+```sh
+syncdash storage photos --keep 10
+syncdash storage photos --keep 10 --apply APPROVAL_FROM_PREVIEW
+```
 
 ### Changed-block updates
 
 1. Make the matching `syncdash` CLI available on the server's noninteractive SSH PATH. The account must allow the read-only `syncdash ssh-blocks` command as well as the SFTP subsystem. Check it with `syncdash cred test "ssh://studio/srv/Audio|blocks"`, even for an empty folder. SyncDash never installs it for you.
 2. Enable **Delta updates** (`delta = true`). Use one local or mounted folder and one SSH root ending in `|blocks`, for example `ssh://win/D:/Data/Projects|blocks` or `ssh://studio/srv/Data|timeout=60|blocks`.
 3. Run a fresh **Compare**. Compare and archive refresh hash both sides in full without relying on cached size or timestamps. When changing evidence tiers, review any differences before applying. SyncDash keeps a copy of the previous archive beside its replacement. If the helper is missing or incompatible, fix the server PATH or remove `|blocks` and compare again.
+
+### Incremental directory checks
+
+For files smaller than 4 MiB, the matching SSH helper verifies groups of up to 128 files and 16 MiB in the same directory. Compare still walks the folders. The helper checks the names against a native listing and reads included files on their owning machine. A matching digest lets the client reuse the indexed hashes for the entire group. A complete, unchanged directory that fits one group needs no per-file name or hash exchange with the helper. Changed groups return fresh file hashes. This catches equal-size edits with an unchanged timestamp.
+
+Use `syncdash run photos -v` to see pages checked and matched, native directories checked and whole directories reused. An unchanged complete index stays in place. Both ends need the updated CLI for `|blocks`. Remove the flag for standard SFTP. Some Windows SFTP servers silently omit long paths. A native listing mismatch or an ambiguous missing Windows path stops the operation. Move the test or sync roots closer to the drive root before comparing again.
+
+### Large file transfers
 
 Updates with both files between 4 MiB and 4 TiB use a 4 MiB block index. On download, matching blocks at any offset are read from the local predecessor. On upload, the server can reuse matching blocks from any offset with the SFTP `copy-data` extension. A server without that extension receives an ordinary upload. A new file or small file needs a full transfer. Large downloads with whole-file evidence can read up to eight ranges at once on one SSH connection. Changes that shift the block boundaries can require a full transfer.
 
@@ -222,7 +243,13 @@ If SSH drops just before publication, Apply checks the sealed file again on the 
 
 Outside full-evidence mode, quick and sampled scans can still miss changes to otherwise identical-looking files. Reversing a new Copy to a deletion uses the evidence gathered for that Copy. Choose Paranoid when you need a full content comparison before reversing it.
 
-When a file is edited on one side and deleted on the other, applying unrelated changes keeps that conflict visible. Resolve it by choosing the file contents to keep on both sides or removing the file from both. Compare again to verify the choice.
+In **Differences**, an ordinary file conflict starts at **Skip conflict**. Choose **Keep source**, **Keep target** or **Keep both** where offered. The source and target are the folders in this job, so the roles may switch on another device. Review the selected actions before Apply.
+
+- When both files exist, **Keep both** keeps the source at the original name and saves the target under a conflict name on both devices.
+- When only the edit survives, **Keep both** preserves it under a conflict name on both devices and leaves the original name deleted. A choice that accepts a deletion is labeled **Delete source** or **Delete target**.
+- If a file matches an older agreed version, review the possible restore. Applying unrelated changes leaves it unresolved. AutoScan pauses unattended Apply for conflicts and health warnings, including a high combined share of replacements and deletions.
+
+The CLI can preview a choice for one conflict with `syncdash conflicts photos`. Review the paths and steps. Pass that choice's approval with `syncdash conflicts photos --apply APPROVAL_FROM_PREVIEW`. SyncDash compares again and rejects stale evidence. Run Compare again after applying a choice.
 
 Tailscale can provide the network route to an ordinary SSH server. [Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh) also has its own access policy. A connected network alone does not establish SFTP access or extension support. Check the actual destination with `cred test`. See [OpenSSH client configuration](https://man.openbsd.org/ssh_config) for host aliases and jump hosts.
 
@@ -340,6 +367,10 @@ The npm aliases `test:plan` and `test:changed` invoke the same selector. For a f
 Run `npm run test:recorded` to replay [sanitized Windows and macOS runs](docs/recorded-fixtures.md)
 through Compare, desktop review and history migration. The tests use repository fixtures and
 isolated temporary directories. They never open live jobs or execute Apply.
+
+Local regression uses no live SSH transfers. A separate [live SSH check](docs/local-development.md#live-ssh-check)
+defaults to eight files per device and a 90-second work budget. Preview it without opening a connection
+with `node Script/performance/ssh-files.mjs --plan`. Large benchmarks require a separate request.
 
 For delivery, regenerate changed Rust exports with `npm run gen:types` and refresh the committed `dist/` once with `npm run build` if the frontend changed. Optimized macOS builds embed it without requiring Node. Run these [local development steps](docs/local-development.md) as needed and report any pending generation.
 

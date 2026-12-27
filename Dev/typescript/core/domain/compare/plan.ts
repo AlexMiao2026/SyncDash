@@ -1,3 +1,5 @@
+import type { ConflictChoice } from '#core/types/generated/ConflictChoice.ts';
+import type { ConflictOffer } from '#core/types/generated/ConflictOffer.ts';
 import type { Op } from '#core/types/generated/Op.ts';
 import type { PlanDto as GeneratedPlanDto } from '#core/types/generated/PlanDto.ts';
 import type { RowMeta } from '#core/types/generated/RowMeta.ts';
@@ -73,6 +75,7 @@ function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOper
       // The delete still acts on the measured entry, including its digest or link target.
       reversedOperation = {
         ...operation, side, action: 'delete', path, from, reason,
+        prior: { kind: 'peer', path: operation.path, alternate: null, hash: null, size: null },
       };
       break;
     case 'update': {
@@ -112,6 +115,7 @@ function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOper
       reversedOperation = {
         ...operation, side, action: 'copy', path, from, mtime_ms: null, reason,
       };
+      delete reversedOperation.prior;
       break;
     default:
       reversedOperation = null;
@@ -132,13 +136,44 @@ export function effectiveOperation(plan: PlanDto, rowReversed: boolean[], index:
 }
 
 /// Apply sends decisions only; Rust reconstructs operations from the authenticated plan.
+export type Resolutions = Readonly<Partial<Record<number, ConflictChoice>>>;
+export type ResolveConflict = (index: number, resolution: ConflictChoice | null) => void;
+
+// Compare emits offers in plan order, so no six-figure auxiliary map is needed.
+export function conflictOffer(plan: PlanDto, index: number): ConflictOffer | undefined {
+  const offers = plan.header.conflict_choices;
+  if (!offers || plan.ops[index]?.action !== 'conflict') return;
+  let start = 0;
+  let end = offers.length;
+  while (start < end) {
+    const mid = start + Math.floor((end - start) / 2);
+    const offer = offers[mid];
+    if (offer.index === index) return offer;
+    if (offer.index < index) start = mid + 1;
+    else end = mid;
+  }
+}
+
+export function resolutionSteps(plan: PlanDto, index: number, choice?: ConflictChoice) {
+  if (!choice) return;
+  const steps = conflictOffer(plan, index)?.[choice];
+  return steps?.length && steps.every(isExecutableOperation) ? steps : undefined;
+}
+
+export function executableRow(plan: PlanDto, reversed: boolean[], index: number, choices?: Resolutions): boolean {
+  return isExecutableOperation(effectiveOperation(plan, reversed, index))
+    || (!reversed[index] && !!resolutionSteps(plan, index, choices?.[index]));
+}
+
 export function buildReviewedRowDecisions(
   indices: number[],
   rowReversed: boolean[],
+  resolutions?: Resolutions,
 ): ReviewedRowDecisionDto[] {
   return indices.map((index) => ({
     index,
     direction_reversed: rowReversed[index] === true,
+    ...(resolutions?.[index] ? { resolution: resolutions[index] } : {}),
   }));
 }
 

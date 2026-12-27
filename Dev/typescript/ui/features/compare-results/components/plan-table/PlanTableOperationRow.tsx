@@ -1,3 +1,4 @@
+import type { ResolveConflict, Resolutions } from '#core/domain/compare/plan.ts';
 import {
   joinDisplayPath,
   parentRelativePath,
@@ -8,7 +9,8 @@ import {
   canReverseOperation,
   describeRowAction,
   effectiveOperation,
-  isExecutableOperation,
+  executableRow,
+  conflictOffer,
   newerSide,
   rowMetadata,
   sidePaths,
@@ -34,6 +36,7 @@ interface PlanTableOperationRowProps {
   synchronizationStatusId: string;
   hasAlternatingBackground: boolean;
   plan: PlanDto;
+  resolutions: Resolutions;
   reversedRows: boolean[];
   includedRows: boolean[];
   pathMode: 'relative' | 'full';
@@ -42,6 +45,7 @@ interface PlanTableOperationRowProps {
   visibleColumnDefinitions: ColumnDefinition[];
   visibleColumnIds: Set<ColumnId>;
   onSetRowIncluded: (index: number, value: boolean) => void;
+  onResolveConflict: ResolveConflict;
   onToggleRowDirection: (index: number) => void;
   onContextRow: (index: number, x: number, y: number) => void;
   onActivateRow: (logicalRowIndex: number) => void;
@@ -56,6 +60,7 @@ export function PlanTableOperationRow(props: PlanTableOperationRowProps) {
     synchronizationStatusId,
     hasAlternatingBackground,
     plan,
+    resolutions,
     reversedRows,
     includedRows,
     pathMode,
@@ -64,6 +69,7 @@ export function PlanTableOperationRow(props: PlanTableOperationRowProps) {
     visibleColumnDefinitions,
     visibleColumnIds,
     onSetRowIncluded,
+    onResolveConflict,
     onToggleRowDirection,
     onContextRow,
     onActivateRow,
@@ -74,7 +80,20 @@ export function PlanTableOperationRow(props: PlanTableOperationRowProps) {
   const folderTreeDepth = groupFolderPath === null || groupFolderPath === ''
     ? 0
     : groupFolderPath.split('/').length - 1;
-  const executableOperation = isExecutableOperation(operation);
+  const executableOperation = executableRow(plan, reversedRows, index, resolutions);
+  const choices = conflictOffer(plan, index);
+  const decision = resolutions[index];
+  const conflictDescription = choices && decision
+    ? choices[decision].map(step => {
+      if (step.action === 'move') return 'Save the ' + step.side + ' version as ' + step.path;
+      if (step.action === 'delete') return 'Remove the ' + step.side + ' copy of ' + step.path;
+      return (step.action === 'copy' ? 'Copy to ' : 'Update ') + step.side + ' · ' + step.path;
+    }).join('\n')
+    : 'Leave both folders unchanged for this conflict.';
+  const conflictHint = choices ? [
+    operation.reason === 'possible-restored-version' ? 'A file matches an earlier version.' : 'The two versions differ.',
+    conflictDescription,
+  ].join('\n') : undefined;
   const isReversible = canReverseOperation(plan, index);
   const actionPresentation = describeRowAction(operation);
   const [sourcePath, targetPath] = sidePaths(operation);
@@ -166,12 +185,38 @@ export function PlanTableOperationRow(props: PlanTableOperationRowProps) {
     's.mtime': buildTimestampCell(sideMetadata.src, highlightedColumn === 's.mtime'),
     action: {
       title: [
+        conflictHint,
         visibleColumnIds.has('reason') ? '' : operation.reason,
         isReversible && reviewEditable
           ? 'Activate to reverse the direction (activate again to restore)'
           : '',
       ].filter(Boolean).join('\n') || undefined,
       children: (
+        choices ? (
+          <select
+            className="conflict-choice"
+            aria-label={'Resolve ' + operation.path}
+            aria-description={conflictHint}
+            title={conflictHint}
+            disabled={!reviewEditable}
+            value={decision ?? ''}
+            tabIndex={isActiveRow ? 0 : -1}
+            onKeyDown={event => event.stopPropagation()}
+            onChange={event => {
+              const value = event.target.value;
+              onResolveConflict(index, value === 'keep_source' || value === 'keep_target' || value === 'keep_both' ? value : null);
+            }}
+          >
+            <option value="">Skip conflict</option>
+            {choices.keep_source.length > 0 && <option value="keep_source">
+              {choices.keep_source[0].action === 'delete' ? 'Delete target' : 'Keep source'}
+            </option>}
+            {choices.keep_target.length > 0 && <option value="keep_target">
+              {choices.keep_target[0].action === 'delete' ? 'Delete source' : 'Keep target'}
+            </option>}
+            {choices.keep_both.length > 0 && <option value="keep_both">Keep both</option>}
+          </select>
+        ) :
         isReversible && reviewEditable ? (
         <button
           type="button"

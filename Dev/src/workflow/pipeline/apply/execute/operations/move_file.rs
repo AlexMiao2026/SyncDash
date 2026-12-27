@@ -23,6 +23,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
         )
     })?;
 
+    super::super::destination::check_peer(sh, op, pp)?;
     // Claim the exact source pathname before creating a destination directory or staging
     // bytes. Later cleanup addresses only this hold, never `from`, so a new writer at the
     // original name cannot be deleted by this operation.

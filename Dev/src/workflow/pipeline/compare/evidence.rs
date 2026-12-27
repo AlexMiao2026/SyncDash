@@ -382,6 +382,7 @@ pub fn reverse_op(operation: &Op, metadata: &RowMeta) -> Option<Op> {
         // Copy and Delete reverse around the same existing entry. Its digest or link
         // target must still guard the delete or supply the copied content.
         Action::Copy => Some(Op {
+            prior: Some(Box::new(PriorEntry::absent_peer(operation.path.clone()))),
             side: opposite_side,
             action: Action::Delete,
             reason,
@@ -441,6 +442,7 @@ pub fn reverse_op(operation: &Op, metadata: &RowMeta) -> Option<Op> {
             Some(reversed)
         }
         Action::Delete => Some(Op {
+            prior: None,
             side: opposite_side,
             action: Action::Copy,
             mtime_ms: None,

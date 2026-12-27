@@ -327,7 +327,9 @@ export function useCompareExecutionController(options: CompareExecutionControlle
       if (resultBelongsToSelection) {
         setStatus(
           comparedPlan.ops.length === 0
-            ? 'No differences in the compared scope'
+            ? comparedPlan.header.shared_history?.repair
+              ? 'Files match. Open Log → Storage to repair shared history.'
+              : 'No differences in the compared scope'
             : `${comparedPlan.ops.length} items · ${comparedPlan.header.conflict_count} conflicts`,
           comparedPlan.header.conflict_count > 0 ? 'err' : '',
         );

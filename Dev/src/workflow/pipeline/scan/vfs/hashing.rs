@@ -33,6 +33,8 @@ enum SlotOutcome {
 pub(super) struct ScanReporting<'a, 'phase> {
     pub phase: &'a crate::obs::progress::PhaseProgress<'phase>,
     pub side: &'a str,
+    pub cache: &'a crate::store::hashcache::HashCache,
+    pub listings: Vec<crate::model::chunk::directory::Listing>,
 }
 
 /// Collect content evidence for every pending file that does not already carry a reusable digest,
@@ -45,13 +47,18 @@ pub(super) fn collect(
     pending: &mut [PendingFile],
     options: &ScanOptions,
     sampled: bool,
-    reporting: &ScanReporting<'_, '_>,
+    reporting: ScanReporting<'_, '_>,
     max_parallel_streams: usize,
     metrics: &mut ScanMetrics,
 ) -> std::io::Result<u64> {
     use crate::fs::vfs::error::VfsErrorKind;
 
-    let ScanReporting { phase: pp, side } = *reporting;
+    let ScanReporting {
+        phase: pp,
+        side,
+        cache,
+        listings,
+    } = reporting;
     let bytes_to_hash: u64 = if options.hash {
         pending
             .iter()
@@ -70,6 +77,11 @@ pub(super) fn collect(
     let actual_bytes_read = AtomicU64::new(0);
     let measured = std::time::Instant::now();
     let hash_errors = if options.hash {
+        if vfs.caps().block_proofs {
+            let verified =
+                super::index::verify(vfs.as_ref(), pending, cache, listings, pp, metrics)?;
+            actual_bytes_read.store(verified, Ordering::Relaxed);
+        }
         let width = max_parallel_streams.clamp(1, 4);
         metrics.workers = width;
         let next = AtomicUsize::new(0);
@@ -86,7 +98,7 @@ pub(super) fn collect(
                         continue; // cancelled: drain the remaining slots empty
                     }
                     if p.hash.is_some() {
-                        pp.item_done(p.relative.as_str()); // cache hit: nothing to read
+                        pp.item_done(p.relative.as_str());
                         let _ = hashes[i].set(SlotOutcome::Skipped);
                         continue;
                     }

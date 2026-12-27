@@ -10,7 +10,6 @@
 //! Tokio runtime stays behind the synchronous VFS.
 
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use super::error::{VfsError, VfsErrorKind, VfsResult};
 use super::spec::EndpointSpec;
@@ -19,10 +18,11 @@ use super::{
     CaseSense, ReadStream, Support, VDirEntry, VMeta, Vfs, VfsCaps, WriteHint, WriteStaged,
 };
 
-use russh_sftp::client::SftpSession;
+use channel::Session;
 use russh_sftp::protocol::{FileAttributes, StatusCode};
 
 mod blocks;
+mod channel;
 mod connection;
 mod copy_data;
 mod handshake;
@@ -40,7 +40,6 @@ pub struct SftpBackend {
     conn: OnceLock<Arc<Connection>>,
     abandoned: Arc<Mutex<Vec<String>>>,
     rt: Arc<tokio::runtime::Runtime>,
-    timeout: Duration,
     connect_gate: Mutex<()>,
 }
 
@@ -50,7 +49,7 @@ struct Conn {
     extensions: handshake::Extensions,
     server_line: String,
     resolved_host: Option<String>,
-    sftp: Arc<SftpSession>,
+    sftp: Arc<Session>,
     /// Absolute server-side root ('/'-separated, no trailing '/').
     root_abs: String,
 }
@@ -63,7 +62,6 @@ impl Drop for SftpBackend {
 
 impl SftpBackend {
     pub fn new(spec: EndpointSpec) -> SftpBackend {
-        let timeout = spec.timeout();
         let rt = super::backend_runtime("syncdash-sftp");
         SftpBackend {
             connector: Connector {
@@ -74,7 +72,6 @@ impl SftpBackend {
                 config: std::env::var_os("SYNCDASH_SSH_CONFIG").map(Into::into),
             },
             rt: Arc::new(rt),
-            timeout,
             conn: OnceLock::new(),
             abandoned: Arc::default(),
             connect_gate: Mutex::new(()),
@@ -124,8 +121,9 @@ impl SftpBackend {
                 ..attrs_none()
             };
             match self.block(
+                &sftp,
                 "open staged",
-                sftp.open_with_flags_and_attributes(
+                sftp.api.open_with_flags_and_attributes(
                     &tmp_abs,
                     OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::EXCLUDE,
                     attrs,
@@ -187,17 +185,11 @@ impl SftpBackend {
 
     /// Run one sftp operation with the backend's timeout, translating the protocol's own error
     /// into a `VfsError`.
-    fn block<F, T>(&self, what: &str, fut: F) -> VfsResult<T>
+    fn block<F, T>(&self, session: &Session, what: &str, fut: F) -> VfsResult<T>
     where
         F: std::future::Future<Output = Result<T, russh_sftp::client::error::Error>>,
     {
-        super::block_with_timeout(
-            self.rt.handle(),
-            self.timeout,
-            what,
-            Some(&self.connector.spec.display()),
-            async move { fut.await.map_err(|e| map_sftp_err(what, e)) },
-        )
+        session.command(what, Some(&self.connector.spec.display()), fut)
     }
 
     fn checked_lookup<T>(&self, rel: &str, result: VfsResult<T>) -> VfsResult<T> {
@@ -211,10 +203,11 @@ impl SftpBackend {
     /// its own parent listing. The blocking call and its timeout stay inside the closure, because
     /// a listing that times out must reach the shared rule as an error, not as an empty directory.
     fn confirm_absent(&self, rel: &str) -> VfsResult<()> {
+        self.validate_absent_path(rel)?;
         super::absence::confirm_absent(rel, |parent| {
             let p = self.abs(parent);
             self.conn()?
-                .read(|sftp| self.block("read_dir (absence check)", sftp.read_dir(&p)))
+                .read(|sftp| self.block(sftp, "read_dir (absence check)", sftp.api.read_dir(&p)))
                 .map(|dir| {
                     dir.into_iter()
                         .map(|entry| entry.file_name().to_owned())
@@ -422,10 +415,35 @@ impl Vfs for SftpBackend {
         Ok(())
     }
 
+    fn validate_absent_path(&self, rel: &str) -> VfsResult<()> {
+        // Windows OpenSSH can report both a successful listing and "not
+        // found" for a real entry beyond the Win32 path limit. Neither
+        // observation can authorize deletion of the other device's copy.
+        let root = self
+            .conn
+            .get()
+            .map_or(self.connector.spec.root.as_str(), |c| &c.root_abs)
+            .trim_matches('/');
+        const WIN32_LIMIT: usize = 260;
+        if root.len() + 1 + rel.len() >= WIN32_LIMIT
+            && super::spec::looks_like_drive_path(root)
+            && root.encode_utf16().count() + 1 + rel.encode_utf16().count() >= WIN32_LIMIT
+        {
+            return Err(VfsError::new(
+                VfsErrorKind::Protocol,
+                format!(
+                    "Windows SFTP cannot confirm that '{rel}' is missing. \
+                     Shorten the folder or file path on Windows and run Compare again."
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     fn stat(&self, rel: &str) -> VfsResult<Option<VMeta>> {
         let conn = self.conn()?;
         let p = self.abs(rel);
-        match conn.read(|sftp| self.block("stat", sftp.symlink_metadata(&p))) {
+        match conn.read(|sftp| self.block(sftp, "stat", sftp.api.symlink_metadata(&p))) {
             Ok(a) => meta_of(&a).map(Some),
             Err(e) if e.kind == VfsErrorKind::NotFound => {
                 if rel.is_empty() {
@@ -443,7 +461,7 @@ impl Vfs for SftpBackend {
         let p = self.abs(rel);
         let dir = self.checked_lookup(
             rel,
-            conn.read(|sftp| self.block("read_dir", sftp.read_dir(&p))),
+            conn.read(|sftp| self.block(sftp, "read_dir", sftp.api.read_dir(&p))),
         )?;
         let mut out = Vec::new();
         for e in dir {
@@ -463,6 +481,15 @@ impl Vfs for SftpBackend {
             });
         }
         Ok(out)
+    }
+
+    fn directory_proofs(
+        &self,
+        listings: Vec<crate::model::chunk::directory::Listing>,
+        pages: Vec<crate::model::chunk::directory::Page>,
+        checkpoint: &mut dyn FnMut() -> std::io::Result<()>,
+    ) -> VfsResult<Option<Vec<crate::model::chunk::directory::Reply>>> {
+        blocks::directories::fetch(self.conn()?, listings, pages, checkpoint)
     }
 
     fn file_proof(
@@ -502,8 +529,8 @@ impl Vfs for SftpBackend {
         self.checked_lookup(
             rel,
             conn.read(|sftp| {
-                self.block("read_range", async {
-                    let mut f = sftp.open(&p).await?;
+                self.block(sftp, "read_range", async {
+                    let mut f = sftp.api.open(&p).await?;
                     let mut bytes = Vec::with_capacity(len as usize);
                     let read = async {
                         f.seek(std::io::SeekFrom::Start(off)).await?;
@@ -522,7 +549,7 @@ impl Vfs for SftpBackend {
     fn read_link(&self, rel: &str) -> VfsResult<String> {
         let conn = self.conn()?;
         let p = self.abs(rel);
-        conn.read(|sftp| self.block("read_link", sftp.read_link(&p)))
+        conn.read(|sftp| self.block(sftp, "read_link", sftp.api.read_link(&p)))
     }
 
     // ---- write side ----
@@ -536,8 +563,7 @@ impl Vfs for SftpBackend {
             }
             prefix.push_str(seg);
             let abs = self.abs(&prefix);
-            let s = sftp.clone();
-            match self.block("mkdir", async move { s.create_dir(abs).await }) {
+            match self.block(&sftp, "mkdir", sftp.api.create_dir(abs)) {
                 Ok(()) => {}
                 Err(e) => {
                     // v3 answers a generic Failure for "already exists" — confirm before propagating
@@ -607,7 +633,7 @@ impl Vfs for SftpBackend {
         // classify by looking, never by guessing. Callers are entitled to tell "the destination is
         // occupied" apart from "the link broke": the first is an ordinary outcome they recover
         // from by staging elsewhere, the second is not.
-        match self.block("rename", async move { sftp.rename(f, t).await }) {
+        match self.block(&sftp, "rename", sftp.api.rename(f, t)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind == VfsErrorKind::Protocol => match self.stat(to_rel) {
                 Ok(Some(_)) => Err(VfsError::new(
@@ -623,13 +649,13 @@ impl Vfs for SftpBackend {
     fn remove_file(&self, rel: &str) -> VfsResult<()> {
         let sftp = self.conn()?.session()?;
         let p = self.abs(rel);
-        self.block("remove_file", async move { sftp.remove_file(p).await })
+        self.block(&sftp, "remove_file", sftp.api.remove_file(p))
     }
 
     fn remove_dir(&self, rel: &str) -> VfsResult<()> {
         let sftp = self.conn()?.session()?;
         let p = self.abs(rel);
-        match self.block("remove_dir", async move { sftp.remove_dir(p).await }) {
+        match self.block(&sftp, "remove_dir", sftp.api.remove_dir(p)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind == VfsErrorKind::Protocol => {
                 // v3's generic Failure: a non-empty directory is the overwhelmingly
@@ -657,10 +683,7 @@ impl Vfs for SftpBackend {
             atime: Some(secs),
             ..attrs_none()
         };
-        self.block(
-            "set_mtime",
-            async move { sftp.set_metadata(p, attrs).await },
-        )
+        self.block(&sftp, "set_mtime", sftp.api.set_metadata(p, attrs))
     }
 
     fn set_mode(&self, rel: &str, mode: u32) -> VfsResult<()> {
@@ -675,14 +698,14 @@ impl Vfs for SftpBackend {
             permissions: Some(mode),
             ..attrs_none()
         };
-        self.block("chmod", async move { sftp.set_metadata(p, attrs).await })
+        self.block(&sftp, "chmod", sftp.api.set_metadata(p, attrs))
     }
 
     fn make_symlink(&self, rel: &str, target: &str) -> VfsResult<()> {
         let sftp = self.conn()?.session()?;
         let link = self.abs(rel);
         let t = target.to_string();
-        self.block("symlink", async move { sftp.symlink(t, link).await })
+        self.block(&sftp, "symlink", sftp.api.symlink(t, link))
     }
 
     fn free_space(&self) -> VfsResult<Option<(u64, u64)>> {
@@ -749,15 +772,20 @@ async fn connect_and_open(connector: &Connector) -> VfsResult<Conn> {
 async fn connected(
     spec: &EndpointSpec,
     transport: impl Send + Sync + 'static,
-    sftp: SftpSession,
+    sftp: Session,
     extensions: handshake::Extensions,
     auth: &str,
     resolved_host: Option<String>,
 ) -> VfsResult<Conn> {
     let root_abs = if spec.root.is_empty() {
-        sftp.canonicalize(".")
-            .await
-            .map_err(|e| map_sftp_err("canonicalize home", e))?
+        sftp.channel
+            .watch(async {
+                sftp.api
+                    .canonicalize(".")
+                    .await
+                    .map_err(|e| map_sftp_err("canonicalize home", e))
+            })
+            .await?
     } else {
         format!("/{}", spec.root)
     };
@@ -861,6 +889,21 @@ mod tests {
             };
             assert!(spec.validate().is_err());
         }
+    }
+
+    #[test]
+    fn an_overlong_windows_path_cannot_authorize_a_delete_after_a_silent_listing_omission() {
+        for phrase in ["ssh://cloud/D:/data", "sftp://ben@host/c:/data/"] {
+            let backend = backend(phrase);
+            let name = "x".repeat(251);
+            assert!(backend.validate_absent_path(&name).is_ok());
+            assert!(backend.validate_absent_path(&format!("{name}x")).is_err());
+            assert!(backend.validate_absent_path(&"中".repeat(251)).is_ok());
+            assert!(backend.validate_absent_path(&"🗂".repeat(126)).is_err());
+        }
+        assert!(backend("ssh://win/srv/data")
+            .validate_absent_path(&"z".repeat(260))
+            .is_ok());
     }
 
     #[test]

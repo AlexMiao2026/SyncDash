@@ -2,6 +2,8 @@
 //! namespace, private handles, lease and no-replace transaction. Never grant
 //! upload authority to a digest request, even for a staging file.
 
+pub(super) mod directories;
+
 use std::io;
 use std::sync::Arc;
 
@@ -65,7 +67,15 @@ fn read_frame(
 type ProofReader = super::traffic::Meter<tokio::process::ChildStdout>;
 
 fn start(conn: &Connection, request: &[u8]) -> VfsResult<(tokio::process::Child, ProofReader)> {
-    if request.len() as u64 > SSH_REQUEST_LIMIT {
+    open_request(conn, request, SSH_REQUEST_LIMIT)
+}
+
+fn open_request(
+    conn: &Connection,
+    request: &[u8],
+    limit: u64,
+) -> VfsResult<(tokio::process::Child, ProofReader)> {
+    if request.len() as u64 > limit {
         return Err(invalid());
     }
     let Auxiliary {

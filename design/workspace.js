@@ -8,6 +8,7 @@ const labels = {copy:'Copies', update:'Updates', move:'Moves', delete:'Deletes',
 const search = find('#search');
 const selectedTypes = new Set();
 const unchecked = new Set();
+const decisions = new Map();
 const folded = new Set();
 let jobIndex = 0, targetIndex = 0, folder = '', identical = false, tree = true, full = false;
 const demo = (title, message = 'This action is available in the desktop app. Sample files stay unchanged.') => {
@@ -45,10 +46,28 @@ for (const button of panels) button.onclick = () => {
     other.setAttribute('aria-pressed', String(other === button));
     find('#' + other.dataset.inspect).hidden = other !== button;
   }
-  find('#check-inspection').hidden = ['events', 'snapshots'].includes(button.dataset.inspect);
-  find('#reload-inspection').hidden = button.dataset.inspect === 'snapshots';
+  find('#check-inspection').hidden = ['events', 'snapshots', 'storage'].includes(button.dataset.inspect);
+  find('#reload-inspection').hidden = ['snapshots', 'storage'].includes(button.dataset.inspect);
   find('#check-inspection').textContent = button.dataset.inspect === 'connections' ? 'Test connection' : 'Check sizes';
   find('.inspection-notice').textContent = '';
+};
+find('#keep-count').oninput = () => { find('#usage').hidden = true; };
+find('#inspect-storage').onclick = () => {
+  const keep = find('#keep-count');
+  if (!keep.reportValidity() || !keep.value) return;
+  const count = Math.max(0, 23 - keep.valueAsNumber);
+  find('#usage').hidden = false;
+  const repair = state.value === 'interrupted';
+  find('#maintenance-note').textContent = repair
+    ? 'Both preparation records match. Only the missing history will be written. Synced files stay unchanged.'
+    : 'Each compacted version keeps its identifier for offline devices.';
+  find('#maintain').textContent = repair ? 'Apply history repair' : 'Apply cleanup';
+  find('#savings').textContent = repair ? 'Restore missing history on the target' : count + (count === 1 ? ' older version · ' : ' older versions · ') + (count * 4) + ' MiB reclaimable';
+  find('#maintain').hidden = !repair && count === 0;
+};
+find('#maintain').onclick = () => {
+  find('#usage').hidden = true;
+  find('.inspection-notice').textContent = 'Sample history maintenance complete. Run Compare again before applying file changes.';
 };
 find('#load-snapshots').onclick = () => { find('#sample-versions').hidden = false; };
 find('#check-inspection').onclick = event => {
@@ -79,7 +98,7 @@ jobs.forEach(([name, mode], index) => {
     targetIndex = 0;
     state.value = 'ready';
     identical = false;
-    unchecked.clear(); folded.clear(); clearScope();
+    unchecked.clear(); decisions.clear(); find('#usage').hidden = true; folded.clear(); clearScope();
   };
   row.lastChild.onclick = () => demo('Edit ' + name, jobs[index][3].startsWith('ssh://')
     ? 'Use an OpenSSH alias like ssh://studio/srv/Audio or enter ssh://user@host:2222/srv/Audio. Keep passwords out of the path. To reuse large file blocks, enable Delta updates and add |blocks to the SSH root. The server needs the matching SyncDash CLI and copy-data for uploads.'
@@ -120,6 +139,7 @@ function render() {
   picker.selectedIndex = targetIndex;
   const ready = state.value === 'ready';
   find('.compare-workspace-notice').hidden = state.value !== 'expired';
+  find('#repair-history').hidden = state.value !== 'interrupted';
   find('.result-bar').hidden = ready;
   find('.run-scope-panel').hidden = ready || identical;
   find('.result-bar-scope').hidden = find('.result-bar-view').hidden = identical;
@@ -132,14 +152,14 @@ function render() {
     && path.toLowerCase().includes(search.value.trim().toLowerCase()));
   find('#fold').hidden = !tree || identical;
   find('#fold span').textContent = folded.size ? 'Expand Folders' : 'Collapse Folders';
-  const selected = rows.filter(([path,type]) => !unchecked.has(path) && type !== 'conflict' && !identical);
+  const selected = rows.filter(([path,type]) => !unchecked.has(path) && (type !== 'conflict' || decisions.has(path)) && !identical);
   const transfer = selected.reduce((n,[,type,size]) => n + (['copy','update'].includes(type) ? size : 0), 0);
   find('.stats').hidden = ready || identical;
   find('.stats').innerHTML = ['copy','update','move','delete'].map(type =>
     `<span class="st result-type-${type}">${type} <b>${selected.filter(row => row[1] === type).length}</b></span>`
   ).join('') + `<b>${transfer} MiB</b>`;
   find('#review').textContent = 'Review ' + mode;
-  find('#review').disabled = state.value !== 'review' || !selected.length;
+  find('#review').disabled = !['review', 'interrupted'].includes(state.value) || !selected.length;
   find('#review').onclick = () => demo('Review ' + mode, `${selected.length} selected · ${transfer} MiB to transfer. No changes can be applied in the demo.`);
   find('.run-scope-any').classList.toggle('on', !selectedTypes.size);
   for (const type of Object.keys(labels)) find('.result-type-'+type).classList.toggle('on', selectedTypes.has(type));
@@ -176,7 +196,27 @@ function render() {
     const row = find('tbody').insertRow();
     const value = root => full ? root+'/'+path : (tree && !identical ? file : path);
     row.innerHTML = `<td></td><td class="c-path">${type === 'delete' ? '—' : value(source)}</td><td class="c-size">${size} MiB</td><td><span class="plan-row-action result-type-${type}">${type}</span></td><td class="c-path">${type === 'copy' ? '—' : from || value(target)}</td>`;
-    if (!identical && type !== 'conflict') {
+    if (type === 'conflict') {
+      const choice = document.createElement('select');
+      choice.className = 'conflict-choice';
+      choice.setAttribute('aria-label', 'Resolve ' + path);
+      choice.disabled = !['review', 'interrupted'].includes(state.value);
+      for (const [id, name] of [['', 'Skip conflict'], ['keep_source', 'Keep source'], ['keep_target', 'Keep target'], ['keep_both', 'Keep both']]) {
+        choice.add(new Option(name, id));
+      }
+      choice.value = decisions.get(path) || '';
+      choice.title = choice.value === 'keep_both'
+        ? 'Keep the source at the original name. Save the target under a new name on both devices.'
+        : 'The files differ. Select a version or leave this conflict unresolved.';
+      choice.setAttribute('aria-description', choice.title);
+      choice.onchange = () => {
+        if (choice.value) decisions.set(path, choice.value); else decisions.delete(path);
+        unchecked.delete(path);
+        render();
+      };
+      row.cells[3].replaceChildren(choice);
+    }
+    if (!identical && (type !== 'conflict' || decisions.has(path))) {
       const box = document.createElement('input');
       box.type = 'checkbox'; box.checked = !unchecked.has(path); box.disabled = state.value === 'expired';
       box.setAttribute('aria-label','Include '+path);
@@ -189,9 +229,13 @@ find('.target-sel').onchange = event => {
   targetIndex = event.target.selectedIndex;
   state.value = 'ready';
   identical = false;
-  unchecked.clear(); folded.clear(); clearScope();
+  unchecked.clear(); decisions.clear(); find('#usage').hidden = true; folded.clear(); clearScope();
 };
-state.onchange = search.oninput = render;
+state.onchange = () => {
+  find('#usage').hidden = true;
+  render();
+};
+search.oninput = render;
 find('#fold').onclick = () => {
   if (folded.size) folded.clear();
   else for (const [path] of differences) folded.add(path.split('/')[0]);
@@ -200,7 +244,7 @@ find('#fold').onclick = () => {
 find('#clear').onclick = clearScope;
 find('.run-scope-clear-all').onclick = clearScope;
 find('.run-scope-any').onclick = () => { selectedTypes.clear(); render() };
-find('#compare').onclick = () => {state.value = 'review'; identical = false; unchecked.clear(); clearScope()};
+find('#compare').onclick = () => {state.value = 'review'; identical = false; unchecked.clear(); decisions.clear(); find('#usage').hidden = true; clearScope()};
 for (const id of ['differences','identical']) find('#'+id).onclick = () => { identical = id === 'identical'; render() };
 for (const id of ['tree','list']) find('#'+id).onclick = () => { tree = id === 'tree'; render() };
 for (const id of ['relative','full']) find('#'+id).onclick = () => { full = id === 'full'; render() };

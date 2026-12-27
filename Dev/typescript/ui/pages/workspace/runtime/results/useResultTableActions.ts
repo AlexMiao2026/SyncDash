@@ -7,7 +7,8 @@ import { owningFolderOf } from '#core/domain/compare/folders.ts';
 import {
   canReverseOperation,
   effectiveOperation,
-  isExecutableOperation,
+  executableRow,
+  type ResolveConflict,
   keySpec,
   sidePaths,
 } from '#core/domain/compare/plan.ts';
@@ -79,6 +80,11 @@ export function useResultTableActions({
     });
   }, [replaceIncludedRows]);
 
+  const resolveConflict = useCallback<ResolveConflict>((index, choice) => {
+    if (!workspace || !reviewEditable) return;
+    dispatch({ type: 'conflict_reviewed', resultKey: workspace.key, index, choice });
+  }, [dispatch, reviewEditable, workspace]);
+
   const toggleRowDirection = useCallback((index: number) => {
     replaceReversedRows((previous) => {
       const next = [...previous];
@@ -116,7 +122,7 @@ export function useResultTableActions({
     const folderPath = owningFolderOf(operation);
     const inFolderScope = inScopeIndices.filter((candidateIndex) => (
       matchesFolderScope(effectiveOperation(plan, reversedRows, candidateIndex), folderPath)
-      && isExecutableOperation(effectiveOperation(plan, reversedRows, candidateIndex))
+      && executableRow(plan, reversedRows, candidateIndex, workspace?.differences.resolutions)
     ));
     const copyPath = (path: string) => navigator.clipboard?.writeText(path).then(
       () => setStatus(`Copied: ${path}`),
@@ -168,7 +174,7 @@ export function useResultTableActions({
           disabled: !reviewEditable,
           run: () => replaceIncludedRows(plan.ops.map((_, candidateIndex) => (
             candidateIndex === index
-            && isExecutableOperation(effectiveOperation(plan, reversedRows, candidateIndex))
+            && executableRow(plan, reversedRows, candidateIndex, workspace?.differences.resolutions)
           ))),
         },
         {
@@ -189,12 +195,14 @@ export function useResultTableActions({
     setContextMenu,
     setRowsIncluded,
     setStatus,
+    workspace,
     toggleRowDirection,
   ]);
 
   return {
     openRowMenu,
     replaceIncludedRows,
+    resolveConflict,
     setRowIncluded,
     setRowsIncluded,
     toggleFolderFold,

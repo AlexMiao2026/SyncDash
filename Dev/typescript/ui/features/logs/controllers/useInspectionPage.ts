@@ -23,7 +23,13 @@ export function useInspectionRequest<T>() {
       if (fence.current.owns(ticket)) setPending(false);
     }
   }, []);
-  return { data, pending, error, request };
+  const clear = useCallback(() => {
+    fence.current.invalidate();
+    setPending(false);
+    setError('');
+    setData(null);
+  }, []);
+  return { data, pending, error, request, clear };
 }
 
 export function useInspectionPage<T extends { total: number }>(

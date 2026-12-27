@@ -1,6 +1,6 @@
 //! Reconstruction of executable operations from authenticated review decisions.
 
-use syncdash::model::plan::Op;
+use syncdash::model::plan::{Action, ConflictOffer, Op};
 use syncdash::pipeline::compare::evidence::RowMeta;
 
 use crate::contracts::compare::ReviewedRowDecisionDto;
@@ -10,6 +10,7 @@ use crate::contracts::compare::ReviewedRowDecisionDto;
 /// plan cannot authenticate a reversed row and is refused here rather than downgraded.
 pub(crate) fn resolve_reviewed_operations(
     plan_operations: &[Op],
+    choices: &[ConflictOffer],
     plan_metadata: &[Option<RowMeta>],
     reviewed_row_decisions: &[ReviewedRowDecisionDto],
 ) -> Result<Vec<Op>, String> {
@@ -37,16 +38,33 @@ pub(crate) fn resolve_reviewed_operations(
                 decision.index + 1
             ));
         }
-        decisions[decision.index] = Some(decision.direction_reversed);
+        decisions[decision.index] = Some(decision);
     }
 
     let mut operations = Vec::with_capacity(reviewed_row_decisions.len());
-    for (index, direction_reversed) in decisions.into_iter().enumerate() {
-        let Some(direction_reversed) = direction_reversed else {
+    for (index, submitted) in decisions.into_iter().enumerate() {
+        let Some(decision) = submitted else {
             continue;
         };
         let original = &plan_operations[index];
-        let operation = if direction_reversed {
+        if let Some(choice) = decision.resolution {
+            if original.action != Action::Conflict || decision.direction_reversed {
+                return Err(
+                    "A conflict decision cannot be combined with another operation or reversal"
+                        .into(),
+                );
+            }
+            let offer = choices
+                .binary_search_by_key(&index, |offer| offer.index)
+                .ok()
+                .map(|i| &choices[i])
+                .ok_or_else(|| {
+                    "No verified alternatives for this row. Run Compare again.".to_owned()
+                })?;
+            operations.extend_from_slice(offer.selected(choice)?);
+            continue;
+        }
+        let operation = if decision.direction_reversed {
             let metadata = plan_metadata[index].clone().unwrap_or_default();
             syncdash::pipeline::compare::evidence::reverse_op(original, &metadata).ok_or_else(
                 || {
@@ -73,7 +91,7 @@ pub(crate) fn resolve_reviewed_operations(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use syncdash::model::plan::{Action, Side};
+    use syncdash::model::plan::{ConflictChoice, Side};
     use syncdash::pipeline::compare::evidence::SideMeta;
 
     fn operation(action: Action, path: &str) -> Op {
@@ -107,6 +125,48 @@ mod tests {
     }
 
     #[test]
+    fn only_authenticated_unreversed_conflict_choices_expand_in_plan_order() {
+        let plan = [
+            operation(Action::Conflict, "note"),
+            operation(Action::Copy, "later"),
+        ];
+        let offers = [ConflictOffer {
+            index: 0,
+            keep_source: vec![operation(Action::Update, "note")],
+            keep_target: Vec::new(),
+            keep_both: vec![
+                operation(Action::Move, "alternate"),
+                operation(Action::Copy, "alternate"),
+            ],
+        }];
+        let select = |index, direction_reversed, resolution| ReviewedRowDecisionDto {
+            index,
+            direction_reversed,
+            resolution: Some(resolution),
+        };
+        let resolve = |rows: &[ReviewedRowDecisionDto]| {
+            resolve_reviewed_operations(&plan, &offers, &[None, None], rows)
+        };
+        let both = select(0, false, ConflictChoice::KeepBoth);
+        let result = resolve(&[
+            ReviewedRowDecisionDto {
+                index: 1,
+                direction_reversed: false,
+                resolution: None,
+            },
+            both.clone(),
+        ])
+        .unwrap();
+        assert_eq!(result.len(), 3);
+        assert_eq!(result[0].action, Action::Move);
+        assert_eq!(result[2].path, "later");
+        assert!(resolve(&[both.clone(), both]).is_err());
+        assert!(resolve(&[select(0, false, ConflictChoice::KeepTarget)]).is_err());
+        assert!(resolve(&[select(1, false, ConflictChoice::KeepSource)]).is_err());
+        assert!(resolve(&[select(0, true, ConflictChoice::KeepSource)]).is_err());
+    }
+
+    #[test]
     fn reviewed_row_decisions_reconstruct_operations_and_valid_reversals() {
         let plan = [
             operation(Action::Copy, "safe/file.txt"),
@@ -117,14 +177,16 @@ mod tests {
             ReviewedRowDecisionDto {
                 index: 1,
                 direction_reversed: false,
+                resolution: None,
             },
             ReviewedRowDecisionDto {
                 index: 0,
                 direction_reversed: true,
+                resolution: None,
             },
         ];
         let resolved =
-            resolve_reviewed_operations(&plan, &metadata, &reviewed_row_decisions).unwrap();
+            resolve_reviewed_operations(&plan, &[], &metadata, &reviewed_row_decisions).unwrap();
         assert_eq!(resolved.len(), 2);
         assert_eq!(resolved[0].path, "safe/file.txt");
         assert!(matches!(resolved[0].action, Action::Delete));
@@ -141,10 +203,12 @@ mod tests {
         let metadata = [both_sides_measured(12, 900)];
         let resolved = resolve_reviewed_operations(
             &plan,
+            &[],
             &metadata,
             &[ReviewedRowDecisionDto {
                 index: 0,
                 direction_reversed: true,
+                resolution: None,
             }],
         )
         .unwrap();
@@ -161,13 +225,16 @@ mod tests {
         let reverse_first_row = [ReviewedRowDecisionDto {
             index: 0,
             direction_reversed: true,
+            resolution: None,
         }];
 
-        assert!(resolve_reviewed_operations(&plan, &[], &reverse_first_row)
-            .unwrap_err()
-            .contains("does not cover its plan"));
         assert!(
-            resolve_reviewed_operations(&plan, &[None], &reverse_first_row)
+            resolve_reviewed_operations(&plan, &[], &[], &reverse_first_row)
+                .unwrap_err()
+                .contains("does not cover its plan")
+        );
+        assert!(
+            resolve_reviewed_operations(&plan, &[], &[None], &reverse_first_row)
                 .unwrap_err()
                 .contains("cannot be reversed")
         );
@@ -181,30 +248,35 @@ mod tests {
         ];
         let metadata = [None, None];
 
-        assert!(resolve_reviewed_operations(&plan, &metadata, &[])
+        assert!(resolve_reviewed_operations(&plan, &[], &metadata, &[])
             .unwrap_err()
             .contains("No executable differences"));
         assert!(resolve_reviewed_operations(
             &plan,
+            &[],
             &metadata,
             &[ReviewedRowDecisionDto {
                 index: 2,
                 direction_reversed: false,
+                resolution: None,
             }],
         )
         .unwrap_err()
         .contains("outside"));
         assert!(resolve_reviewed_operations(
             &plan,
+            &[],
             &metadata,
             &[
                 ReviewedRowDecisionDto {
                     index: 0,
                     direction_reversed: false,
+                    resolution: None,
                 },
                 ReviewedRowDecisionDto {
                     index: 0,
                     direction_reversed: true,
+                    resolution: None,
                 },
             ],
         )
@@ -212,10 +284,12 @@ mod tests {
         .contains("more than once"));
         assert!(resolve_reviewed_operations(
             &plan,
+            &[],
             &metadata,
             &[ReviewedRowDecisionDto {
                 index: 1,
                 direction_reversed: false,
+                resolution: None,
             }],
         )
         .unwrap_err()

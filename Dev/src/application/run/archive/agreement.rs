@@ -58,6 +58,13 @@ pub(super) fn reconcile(
             .map(|op| op.path.as_str()),
         ci,
     );
+    let restores = PathScope::from_paths(
+        plan.ops
+            .iter()
+            .filter(|op| op.action == Action::Conflict && op.reason == "possible-restored-version")
+            .map(|op| op.path.as_str()),
+        ci,
+    );
     let unread = PathScope::from_paths(
         source
             .header
@@ -104,8 +111,13 @@ pub(super) fn reconcile(
         if let (Some(left), Some(right)) = (pair.source, pair.target) {
             // Two conflicting versions must be judged afresh. A lone survivor instead needs
             // its old baseline, or the next Compare mistakes it for a new file to copy back.
-            if conflicts.covers_key(key) {
-                return false;
+            if conflicts.covers_key(key)
+                && !published.contains_key(left.path().as_str())
+                && !published.contains_key(right.path().as_str())
+            {
+                // A skipped restore still needs the old generation chain, or the next
+                // Compare could feed it to an automatic newer-wins policy.
+                return restores.covers_key(key);
             }
             if !unread.covers_key(key) && agreed(left, right, window, escalate) {
                 let mut entry = left.clone();

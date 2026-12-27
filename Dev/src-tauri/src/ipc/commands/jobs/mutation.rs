@@ -15,6 +15,19 @@ use crate::ipc::{require_window_role, WindowRole};
 use super::delivery::deliver_statuses;
 use crate::features::jobs::mutation::projection::job_save_dto;
 
+#[tauri::command]
+pub async fn maintain_history(
+    window: tauri::WebviewWindow,
+    run_lifecycle: tauri::State<'_, Arc<RunLifecycle>>,
+    target: crate::contracts::jobs::InspectionTarget,
+    keep: usize,
+    approval: String,
+) -> Result<(), String> {
+    require_window_role(&window, WindowRole::Main)?;
+    crate::features::inspection::maintain(run_lifecycle.inner().clone(), target, keep, approval)
+        .await
+}
+
 fn execute_job_root_mutation<F>(
     app: &tauri::AppHandle,
     run_lifecycle: &RunLifecycle,

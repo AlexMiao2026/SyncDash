@@ -7,10 +7,11 @@
     {"paths": ["Dev/src/application/run/e2e/lanes.rs", "Dev/src/application/run/e2e/unicode.rs"], "floor": 2, "add": ["core:fs::vfs::conformance::"], "separate": ["live-sftp"]},
     {"paths": ["Dev/src/base/fs/lock/owner.rs", "Dev/src/base/fs/vfs/partial.rs", "Dev/src/workflow/pipeline/apply/execute/checkpoint/", "Dev/src/workflow/pipeline/apply/execute/operations/copy_file/", "Dev/src/application/run/e2e/openssh/"], "floor": 3, "add": [], "separate": ["loopback-ssh", "live-sftp"]},
     {"paths": ["Dev/src-tauri/src/features/inspection.rs", "Dev/src-tauri/src/ipc/commands/logs/query.rs"], "floor": 2, "add": ["desktop:ipc::tests::", "audit:ipc-capabilities", "core:run::diagnostics::", "core:pipeline::apply::recovery::", "core:run::archive::shared::", "ui:log-parsing"], "separate": ["native-window", "live-sftp"]},
+    {"paths": ["Dev/src/application/run/storage.rs", "Dev/src/shell/cli/commands/history/conflicts.rs", "Dev/src/workflow/pipeline/compare/planning/resolutions.rs"], "floor": 3, "add": ["core:run::archive::shared::", "core:run::storage::", "desktop:features::operations::decisions::", "cli"], "separate": ["live-sftp"]},
     {"paths": ["Dev/src/application/run/archive/shared/"], "floor": 3, "add": ["core:run::archive::shared::"], "separate": ["live-sftp"]},
     {"paths": ["Dev/src/application/run/local/protection.rs", "Dev/src/application/run/archive/agreement.rs", "Dev/src/workflow/pipeline/apply/execute/destination.rs"], "floor": 3, "add": []},
     {"paths": ["Dev/src-tauri/src/ipc/", "Dev/typescript/core/infrastructure/tauri/", "Dev/src-tauri/permissions/", "Dev/src-tauri/capabilities/"], "floor": 2, "add": ["desktop:ipc::tests::", "audit:ipc-capabilities", "typecheck"]},
-    {"paths": ["Dev/src/base/model/event.rs", "Dev/src/base/model/plan.rs", "Dev/src/application/run/archive/shared/timeline.rs", "Dev/src/application/run/diagnostics.rs", "Dev/src/application/run/history/connections.rs", "Dev/src/workflow/pipeline/apply/recovery.rs", "Dev/src/application/run/history/model.rs", "Dev/src/application/run/history/relocation.rs", "Dev/src/application/job/model.rs", "Dev/src/application/job/persistence/types.rs", "Dev/src/services/store/settings.rs", "Dev/src/workflow/pipeline/compare/evidence.rs", "Dev/src-tauri/src/contracts/", "Dev/src-tauri/src/features/autoscan/model.rs", "Dev/src-tauri/src/features/operations/lifecycle/model.rs", "Dev/typescript/core/types/generated/"], "floor": 2, "add": ["bindings", "typecheck"]},
+    {"paths": ["Dev/src/base/model/event.rs", "Dev/src/base/model/plan.rs", "Dev/src/application/run/storage.rs", "Dev/src/application/run/archive/shared/retention.rs", "Dev/src/application/run/archive/shared/timeline.rs", "Dev/src/application/run/diagnostics.rs", "Dev/src/application/run/history/connections.rs", "Dev/src/workflow/pipeline/apply/recovery.rs", "Dev/src/application/run/history/model.rs", "Dev/src/application/run/history/relocation.rs", "Dev/src/application/job/model.rs", "Dev/src/application/job/persistence/types.rs", "Dev/src/services/store/settings.rs", "Dev/src/workflow/pipeline/compare/evidence.rs", "Dev/src-tauri/src/contracts/", "Dev/src-tauri/src/features/autoscan/model.rs", "Dev/src-tauri/src/features/operations/lifecycle/model.rs", "Dev/typescript/core/types/generated/"], "floor": 2, "add": ["bindings", "typecheck"]},
     {"paths": ["tsconfig.json"], "floor": 1, "add": ["typecheck"]},
     {"paths": ["index.html", "progress.html"], "floor": 1, "add": ["audit:frontend-contracts"], "separate": ["visual"]},
     {"paths": ["Dev/src/application/run/history/migration.rs", "Dev/src/application/run/history/codec.rs", "Dev/src/application/job/persistence/migration.rs", "Dev/src/workflow/pipeline/scan/vfs/"], "floor": 2, "add": []},
@@ -31,6 +32,7 @@
     {"files": ["Dev/typescript/styles/results.css"], "stage": "handoff", "level": 0, "require": ["review"], "exclude": ["typecheck", "audit:frontend-contracts", "ui:log-parsing"], "separate": ["visual"]},
     {"files": ["Dev/typescript/ui/features/settings/controllers/SettingsSheetController.tsx"], "stage": "handoff", "level": 1, "require": ["ui:settings-authority", "typecheck", "audit:frontend-contracts"], "exclude": ["core:store::settings::", "desktop:features::settings::"]},
     {"files": ["tools/builder/test.py"], "stage": "handoff", "level": 2, "require": ["ui:test-selection", "audit:testing-policy"], "exclude": ["full", "bindings"]},
+    {"files": ["Dev/src/application/run/storage.rs"], "stage": "handoff", "level": 3, "require": ["full", "lint:core"], "separate": ["live-sftp"]},
     {"files": ["Dev/src/application/run/archive/shared/mod.rs"], "stage": "handoff", "level": 3, "require": ["full", "lint:core"], "separate": ["live-sftp"]},
     {"files": ["Dev/src/application/run/diagnostics.rs"], "stage": "handoff", "level": 2, "require": ["core:run::diagnostics::", "core:run::history::connections::", "core:pipeline::apply::recovery::", "ui:log-parsing"], "separate": ["live-sftp"]},
     {"files": ["Dev/src-tauri/src/features/inspection.rs"], "stage": "handoff", "level": 2, "require": ["desktop:ipc::tests::", "audit:ipc-capabilities", "core:run::archive::shared::"], "separate": ["native-window", "live-sftp"]},
@@ -200,7 +202,7 @@
       "also": ["core:run::e2e::lanes::", "core:pipeline::guard::caps::", "core:pipeline::scan::", "core:pipeline::apply::"]
     },
     "ssh": {
-      "paths": ["Dev/src/base/fs/vfs/sftp/", "Dev/src/base/fs/ssh.rs", "Dev/src/workflow/pipeline/scan/ssh_blocks.rs"],
+      "paths": ["Dev/src/base/fs/vfs/sftp/", "Dev/src/base/fs/ssh.rs", "Dev/src/workflow/pipeline/scan/ssh_blocks.rs", "Dev/src/workflow/pipeline/scan/ssh_blocks/", "Dev/src/base/model/chunk/directory.rs"],
       "floor": 2, "own": ["core:fs::vfs::sftp::", "core:fs::vfs::spec::"],
       "also": ["core:fs::lock::pending::", "core:pipeline::scan::ssh_blocks::", "core:run::e2e::archive_tier::", "core:pipeline::apply::tests::stale::resume::", "core:run::e2e::lanes::", "core:pipeline::guard::caps::", "core:pipeline::guard::space::", "cli"],
       "separate": ["loopback-ssh", "live-sftp"]
@@ -237,8 +239,8 @@
       "also": ["ui:log-parsing", "integration:apply_ops#ledger_", "desktop:features::operations::events::"]
     },
     "ssh-inspection": {
-      "paths": ["Dev/src/application/run/diagnostics.rs", "Dev/src/application/run/recovery.rs", "Dev/src/workflow/pipeline/apply/recovery.rs", "Dev/src/workflow/pipeline/apply/recovery/"],
-      "floor": 2, "own": ["core:run::diagnostics::", "core:pipeline::apply::execute::checkpoint::", "core:pipeline::apply::recovery::"],
+      "paths": ["Dev/src/application/run/diagnostics.rs", "Dev/src/application/run/storage.rs", "Dev/src/application/run/recovery.rs", "Dev/src/workflow/pipeline/apply/recovery.rs", "Dev/src/workflow/pipeline/apply/recovery/"],
+      "floor": 2, "own": ["core:run::diagnostics::", "core:run::storage::", "core:pipeline::apply::execute::checkpoint::", "core:pipeline::apply::recovery::"],
       "also": ["ui:log-parsing", "core:run::history::connections::", "core:fs::vfs::sftp::"], "separate": ["live-sftp"]
     },
     "logs-ui": {
@@ -321,6 +323,10 @@
     "visual": {
       "paths": ["design/", "Script/visual/"],
       "floor": 0, "own": ["review"], "also": [], "separate": ["visual"]
+    },
+    "ssh-fixture": {
+      "paths": ["Script/performance/ssh-files.mjs", "Script/performance/ssh-files.py"],
+      "floor": 1, "own": ["ui:test-runner"], "also": [], "separate": []
     },
     "performance": {
       "paths": ["Script/performance/", "Dev/src/workflow/pipeline/compare/tests/performance.rs", "Dev/src-tauri/src/features/compare/evidence/repository/tests/durability/performance.rs"],

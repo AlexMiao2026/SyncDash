@@ -346,3 +346,122 @@ test('Open job selects the saved recovery target without connecting or running A
   assert.equal(await page.locator('.logpanel').count(), 0);
   assert.deepEqual(await page.evaluate(() => window.probes), []);
 });
+
+test('A conflict needs a choice, respects scope and reverts to Skip', async t => {
+  const page = await open(t, 'index', 'conflicts', 1280, 760, 'dark');
+  await page.locator('.job-select').first().click();
+  await page.waitForSelector('.vok');
+  const choice = page.getByLabel('Resolve Design/Notes.md');
+  const selected = page.locator('.result-bar-scope-count-selected dd');
+  assert.equal(await choice.inputValue(), '');
+  assert.equal(await selected.textContent(), '11');
+  await choice.selectOption('keep_both');
+  assert.equal(await selected.textContent(), '12');
+  await page.click('.run-scope-toggle[aria-expanded=false]');
+  await page.click('.run-scope-facet.result-type-conflict');
+  assert.equal(await selected.textContent(), '1');
+  assert.equal(await choice.inputValue(), 'keep_both');
+  assert.match(await choice.getAttribute('aria-description'), /Notes\.sync-conflict-.*-target\.md/);
+  assert.equal(await choice.getAttribute('title'), await choice.getAttribute('aria-description'));
+  await choice.selectOption('keep_target');
+  assert.equal(await selected.textContent(), '1');
+  await choice.selectOption('');
+  assert.equal(await selected.textContent(), '0');
+  await checkLayout(page, workspace);
+});
+
+for (const [width, height, theme] of [[1280, 760, 'dark'], [860, 560, 'light']]) {
+  test('Storage needs a fresh explicit preview at ' + width + ' in ' + theme, async t => {
+    const page = await open(t, 'index', 'inspection', width, height, theme, `
+      window.maintenance = [];
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = (command, args) => {
+        if (command === 'inspect_storage' || command === 'maintain_history') window.maintenance.push([command, args]);
+        if (command === 'maintain_history') return Promise.resolve();
+        return invoke(command, args);
+      };`);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await page.locator('.job-select').first().click();
+    await button('Log').click();
+    await button('Storage').click();
+    assert.deepEqual(await page.evaluate(() => window.maintenance), []);
+    await button('Inspect folders').click();
+    await page.getByText(/16 older versions/).waitFor();
+    await checkLayout(page, '.lp-head, .logpanel, .inspection, .storage-preview');
+    assert.ok(await page.locator('.storage-preview .btn').evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const pane = el.closest('.inspection').getBoundingClientRect();
+      return box.top >= pane.top && box.bottom <= pane.bottom;
+    }));
+    await page.getByText('1 record with a missing stage').click();
+    await page.getByText('Audio/Partial.wav').waitFor();
+    await checkLayout(page, '.lp-head, .logpanel, .inspection, .storage-grid');
+    const keep = page.getByLabel('History versions to keep');
+    await keep.fill('1');
+    assert.ok(await button('Inspect folders').isDisabled());
+    assert.equal(await button('Apply cleanup').count(), 0);
+    await keep.fill('10');
+    assert.equal(await button('Apply cleanup').count(), 0);
+    await keep.fill('4');
+    assert.equal(await button('Apply cleanup').count(), 0);
+    await button('Inspect folders').click();
+    await page.getByText(/22 older versions/).waitFor();
+    await button('Apply cleanup').click();
+    await page.getByText(/History maintenance complete/).waitFor();
+    const target = { job_id: 'studio-0', config_revision: 'revision-0', target_index: 0 };
+    assert.deepEqual(await page.evaluate(() => window.maintenance), [
+      ['inspect_storage', { target, keep: 10 }], ['inspect_storage', { target, keep: 4 }],
+      ['maintain_history', { target, keep: 4, approval: 'verified-4' }],
+    ]);
+  });
+}
+
+test('Verified interruption offers only the reviewed history repair', async t => {
+  const page = await open(t, 'index', 'inspection', 860, 560, 'light', `
+    window.writes = [];
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command === 'maintain_history') {
+        window.writes.push(args);
+        return;
+      }
+      const result = await invoke(command, args);
+      if (command === 'shared_history') result.repair_needed = true;
+      if (command === 'restore_compare' && result.status === 'found') {
+        const { plan } = result.workspace;
+        plan.ops = [];
+        plan.metas = [];
+        plan.header.op_count = plan.header.conflict_count = 0;
+        plan.header.shared_history = { scope: 'sample', head: 'version-3', source_ledger: 'a', target_ledger: 'b', repair: 'proof' };
+      }
+      if (command === 'inspect_storage') Object.assign(result.history, {
+        repair_side: 'target', eligible: 0, reclaimable_bytes: 0, approval: 'repair-ticket',
+      });
+      return result;
+    };`);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.locator('.job-select').first().click();
+  await page.getByText('Interrupted history update').waitFor();
+  await page.getByText(/For history only, open Log/).waitFor();
+  assert.ok(await page.locator('.mode-btn').isDisabled());
+  await button('Log').click();
+  await button('History').click();
+  await button('Read both folders').click();
+  await page.getByText(/Interrupted publication verified/).waitFor();
+  await button('Storage').click();
+  await button('Inspect folders').click();
+  await page.getByText('Restore missing history on the target').waitFor();
+  assert.equal(await button('Apply cleanup').count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.writes), []);
+  await checkLayout(page, '.lp-head, .logpanel, .inspection, .storage-preview');
+  const grid = page.locator('.storage-grid');
+  await grid.scrollIntoViewIfNeeded();
+  await checkLayout(page, '.storage-grid');
+  await button('Apply history repair').click();
+  await page.getByText(/History maintenance complete/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.writes), [{
+    target: { job_id: 'studio-0', config_revision: 'revision-0', target_index: 0 },
+    keep: 10, approval: 'repair-ticket',
+  }]);
+  assert.equal(await button('Apply history repair').count(), 0);
+});

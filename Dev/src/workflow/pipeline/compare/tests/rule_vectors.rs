@@ -175,6 +175,9 @@ fn vectors() -> Vec<RuleVector> {
             for profile in &PROFILES {
                 for (metadata_name, metadata) in metadata_cases() {
                     let prior = match (action, profile.name, metadata_name) {
+                        (Action::Delete, "measured", "unmeasured") => {
+                            Some(Box::new(PriorEntry::absent_peer(profile.path.to_owned())))
+                        }
                         (Action::Update, "measured", "both_sides") => {
                             let old = if side == Side::Source {
                                 metadata.src

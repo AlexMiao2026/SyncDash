@@ -5,19 +5,31 @@ use crate::contracts::compare::ReviewedRowDecisionDto;
 pub(super) fn reviewed_row_decisions_digest(
     reviewed_row_decisions: &[ReviewedRowDecisionDto],
 ) -> Result<String, String> {
-    let mut normalized: Vec<(usize, bool)> = reviewed_row_decisions
+    use syncdash::model::plan::ConflictChoice;
+    let mut normalized: Vec<_> = reviewed_row_decisions
         .iter()
-        .map(|decision| (decision.index, decision.direction_reversed))
+        .map(|decision| {
+            (
+                decision.index,
+                decision.direction_reversed,
+                match decision.resolution {
+                    None => 0,
+                    Some(ConflictChoice::KeepSource) => 1,
+                    Some(ConflictChoice::KeepTarget) => 2,
+                    Some(ConflictChoice::KeepBoth) => 3,
+                },
+            )
+        })
         .collect();
     normalized.sort_unstable();
     if normalized.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("The reviewed row decisions contain a duplicate index".into());
     }
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"syncdash-reviewed-row-decisions-v1\0");
-    for (index, direction_reversed) in normalized {
+    hasher.update(b"syncdash-reviewed-row-decisions-v2\0");
+    for (index, direction_reversed, resolution) in normalized {
         hasher.update(&(index as u64).to_le_bytes());
-        hasher.update(&[u8::from(direction_reversed)]);
+        hasher.update(&[u8::from(direction_reversed), resolution]);
     }
     Ok(hasher.finalize().to_hex().to_string())
 }

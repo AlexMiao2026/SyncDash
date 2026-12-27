@@ -44,9 +44,19 @@ pub(in crate::pipeline::apply) struct Shared<'a> {
     pub(in crate::pipeline::apply) ver_target: Mutex<Option<crate::store::version::VersionWriter>>,
     /// Directories already ensured on each side this run (spares one round-trip per network root)
     pub(in crate::pipeline::apply) mkdir_memo: Mutex<std::collections::HashSet<(bool, String)>>,
+    /// Load each pre-Apply correction table at most once, even for large batches.
+    pub(in crate::pipeline::apply) source_times:
+        std::sync::OnceLock<crate::store::mtimefix::MtimeCorrections>,
+    pub(in crate::pipeline::apply) target_times:
+        std::sync::OnceLock<crate::store::mtimefix::MtimeCorrections>,
     // Preserve rounded on-disk and intended mtimes so the next scan can reconcile them exactly.
     pub(in crate::pipeline::apply) mtime_fixes: Mutex<Vec<(bool, String, i64, i64)>>,
     pub(in crate::pipeline::apply) delta_saved: AtomicU64,
+    /// Only a successful reviewed rename can supply a source and its exact clock correction.
+    pub(in crate::pipeline::apply) renamed_copies: std::collections::HashMap<
+        (bool, &'a str),
+        std::sync::OnceLock<crate::store::mtimefix::MtimeCorrection>,
+    >,
     /// A paired Update may create a fresh name only after its Move actually succeeded.
     pub(in crate::pipeline::apply) recreations:
         std::collections::HashMap<(bool, &'a str), AtomicBool>,

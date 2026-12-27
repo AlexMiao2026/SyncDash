@@ -24,6 +24,27 @@ const output = [
   'ℹ skipped 0',
 ].join('\n');
 
+test('the SSH fixture previews a small bounded workload and requires an explicit stress budget', () => {
+  // No CLI path or Apply authority is supplied, even to the large plan preview.
+  const preview = (...args: string[]) => spawnSync(process.execPath,
+    ['Script/performance/ssh-files.mjs', '--plan', ...args],
+    { encoding: 'utf8', timeout: 3000 });
+  const standard = preview();
+  assert.equal(standard.status, 0, standard.stderr);
+  assert.deepEqual(JSON.parse(standard.stdout), {
+    mode: 'smoke', files_per_side: 8, copies: 16, updates: 0, interrupt_after: 0, budget_seconds: 90,
+  });
+  for (const args of [['--files-per-side', '33'], ['--budget-seconds', '91'], ['--stress', '--files-per-side', '50000']]) {
+    const denied = preview(...args);
+    assert.equal(denied.status, 1);
+    assert.match(denied.stderr, /stress/i);
+  }
+  const explicit = preview('--stress', '--files-per-side', '50000', '--budget-seconds', '7200');
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.equal(JSON.parse(explicit.stdout).updates, 0);
+  assert.ok(!JSON.stringify(suites).includes('ssh-files.mjs'));
+});
+
 test('the CLI only previews requested cases and denies unauthorized full execution', () => {
   function invoke(...args: string[]) {
     const result = spawnSync(process.execPath, [

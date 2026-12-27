@@ -61,6 +61,7 @@ export function useWorkspaceResultViewModel({
   const plan = selectedCompareWorkspace?.plan ?? null;
   const differenceWorkspace = selectedCompareWorkspace?.differences ?? null;
   const includedRows = differenceWorkspace?.rowIncluded ?? EMPTY_FLAGS;
+  const resolutions = differenceWorkspace?.resolutions;
   const reversedRows = differenceWorkspace?.rowReversed ?? EMPTY_FLAGS;
   const selectedResultTypes = differenceWorkspace?.selectedResultTypes ?? EMPTY_RESULT_TYPES;
   const searchDraft = differenceWorkspace?.searchDraft ?? '';
@@ -124,11 +125,11 @@ export function useWorkspaceResultViewModel({
     }) : []
   ), [plan, reversedRows, selectedResultTypes, searchQuery, folderScope, appliedAdvancedFilter, excludedByMask]);
   const executableIndices = useMemo(() => (
-    plan ? computeExecutableIndices(plan, reversedRows, inScopeIndices, includedRows) : []
-  ), [plan, reversedRows, inScopeIndices, includedRows]);
+    plan ? computeExecutableIndices(plan, reversedRows, inScopeIndices, includedRows, resolutions) : []
+  ), [plan, reversedRows, inScopeIndices, includedRows, resolutions]);
   const reviewSelection = useMemo(
-    () => ({ indices: executableIndices, reversedRows }),
-    [executableIndices, reversedRows],
+    () => ({ indices: executableIndices, reversedRows, resolutions }),
+    [executableIndices, reversedRows, resolutions],
   );
   // Scrolling updates the workspace object, but cannot change the execution epoch or selection.
   const verificationEpoch = workspaceExecutionAccess?.status === 'executable'
@@ -156,8 +157,8 @@ export function useWorkspaceResultViewModel({
   currentCompareReviewKeyRef.current = currentCompareReviewKey;
 
   const layout = useMemo(() => (
-    plan ? buildLayout({ plan, reversedRows, inScopeIndices, grouped, sort }) : EMPTY_LAYOUT
-  ), [plan, reversedRows, inScopeIndices, grouped, sort]);
+    plan ? buildLayout({ plan, reversedRows, resolutions, inScopeIndices, grouped, sort }) : EMPTY_LAYOUT
+  ), [plan, reversedRows, resolutions, inScopeIndices, grouped, sort]);
   const rowPlan = useMemo(() => flattenLayout(layout, collapsedFolderPaths), [layout, collapsedFolderPaths]);
   const folderPathsInLayout = useMemo(() => layoutFolderPaths(layout), [layout]);
   const anyCollapsed = useMemo(
@@ -165,8 +166,8 @@ export function useWorkspaceResultViewModel({
     [folderPathsInLayout, collapsedFolderPaths],
   );
   const stats = useMemo(
-    () => (plan ? summarizeApplyReview(plan, executableIndices, reversedRows, includedRows) : null),
-    [plan, executableIndices, reversedRows, includedRows],
+    () => (plan ? summarizeApplyReview(plan, executableIndices, reversedRows, includedRows, resolutions) : null),
+    [plan, executableIndices, reversedRows, includedRows, resolutions],
   );
   const applyAvailability = useMemo(() => deriveApplyAvailability({
     workspace: selectedCompareWorkspace,

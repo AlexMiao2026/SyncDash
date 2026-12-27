@@ -176,7 +176,10 @@ pub(super) fn execute(
     };
 
     if let Some(history) = history.as_deref_mut() {
-        if let Err(error) = history.before(lease_guard.generations()) {
+        if let Err(error) = history.before(lease_guard.generations(), &|| {
+            lease_guard.checkpoint(&pp)?;
+            lease_guard.check_before_mutation()
+        }) {
             crate::log_error!("apply", "Shared history refused Apply: {error}");
             pp.error("", "check-history", "", &error.to_string());
             let errors = 1 + lease_guard.finish(&pp);
@@ -230,8 +233,29 @@ pub(super) fn execute(
         ver_source: Mutex::new(None),
         ver_target: Mutex::new(None),
         mkdir_memo: Mutex::new(std::collections::HashSet::new()),
+        source_times: std::sync::OnceLock::new(),
+        target_times: std::sync::OnceLock::new(),
         mtime_fixes: Mutex::new(Vec::new()),
         delta_saved: AtomicU64::new(0),
+        renamed_copies: ops
+            .iter()
+            .filter(|op| {
+                op.action == Action::Move
+                    && matches!(
+                        op.prior.as_deref(),
+                        Some(crate::model::plan::PriorEntry::Peer { .. })
+                    )
+            })
+            .map(|op| {
+                (
+                    (
+                        op.side == crate::model::plan::Side::Source,
+                        op.path.as_str(),
+                    ),
+                    std::sync::OnceLock::new(),
+                )
+            })
+            .collect(),
         recreations: recreations
             .into_iter()
             .map(|key| (key, std::sync::atomic::AtomicBool::new(false)))

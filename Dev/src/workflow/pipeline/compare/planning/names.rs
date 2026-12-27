@@ -28,21 +28,47 @@ fn translated_parent(path: &str, parents: &HashMap<&str, &str>) -> Option<String
     None
 }
 
+pub(super) struct Parents<'a> {
+    to_source: HashMap<&'a str, &'a str>,
+    to_target: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> Parents<'a> {
+    pub(super) fn for_pair(index: &'a ComparisonIndex<'a>) -> Self {
+        let left = index.source.entries(ObservedEntryKind::Directory);
+        let right = index.target.entries(ObservedEntryKind::Directory);
+        let mut to_source = HashMap::new();
+        let mut to_target = HashMap::new();
+        for (source, target) in left.paired(&right) {
+            let Some(target) = target else { continue };
+            let (a, b) = (source.path().as_str(), target.path().as_str());
+            if a != b {
+                to_target.insert(a, b);
+                to_source.insert(b, a);
+            }
+        }
+        Self {
+            to_source,
+            to_target,
+        }
+    }
+
+    pub(super) fn on(&self, side: &Side, path: &str) -> String {
+        let map = match side {
+            Side::Source => &self.to_source,
+            Side::Target => &self.to_target,
+        };
+        translated_parent(path, map).unwrap_or_else(|| path.to_owned())
+    }
+}
+
 /// Bind each spelling and predecessor together after automatic conflict and
 /// retention decisions. Comparison keys never become filesystem paths.
 pub(super) fn bind_entries(index: &ComparisonIndex<'_>, ci: bool, ops: &mut [Op]) {
-    let left = index.source.entries(ObservedEntryKind::Directory);
-    let right = index.target.entries(ObservedEntryKind::Directory);
-    let mut to_source = HashMap::new();
-    let mut to_target = HashMap::new();
-    for (source, target) in left.paired(&right) {
-        let Some(target) = target else { continue };
-        let (a, b) = (source.path().as_str(), target.path().as_str());
-        if a != b {
-            to_target.insert(a, b);
-            to_source.insert(b, a);
-        }
-    }
+    let Parents {
+        to_source,
+        to_target,
+    } = Parents::for_pair(index);
     let mut key = String::new();
     for op in ops {
         let (exec, other, destinations, origins) = match op.side {

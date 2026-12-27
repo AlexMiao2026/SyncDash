@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::foundation::path::RootRelativePath;
 
+pub mod directory;
+
 pub const DELTA_MIN_SIZE: u64 = 4 * 1024 * 1024;
 
 /// A bounded index costs 8 KiB per GiB. Larger files still support streaming proofs.
@@ -15,6 +17,12 @@ pub const SSH_REQUEST_LIMIT: u64 = 64 * 1024;
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BlockRequest {
+    #[serde(rename = "scan_v1")]
+    Scan {
+        root: String,
+        listings: Vec<directory::Listing>,
+        pages: Vec<directory::Page>,
+    },
     Probe {
         root: String,
     },

@@ -2,7 +2,7 @@
 //! The server dispatches one exact command in process. It never starts a shell.
 
 use super::*;
-use crate::model::chunk::{BlockRequest, SSH_BLOCK_SIZE, SSH_REQUEST_LIMIT};
+use crate::model::chunk::{BlockRequest, SSH_BLOCK_SIZE};
 use crate::model::event::{ProgressEvent, TransferDirection, TransferState};
 use crate::model::plan::Action;
 use crate::obs::progress::{RunCtl, RunCtx};
@@ -18,13 +18,14 @@ pub(super) async fn answer(
     let mut input = Vec::new();
     channel
         .make_reader()
-        .take(SSH_REQUEST_LIMIT + 1)
+        .take(crate::model::chunk::directory::MAX_REQUEST + 1)
         .read_to_end(&mut input)
         .await
         .unwrap();
     let reply = tokio::task::spawn_blocking(move || {
-        let (BlockRequest::File { root: path, .. } | BlockRequest::Probe { root: path }) =
-            serde_json::from_slice(&input).unwrap();
+        let (BlockRequest::File { root: path, .. }
+        | BlockRequest::Scan { root: path, .. }
+        | BlockRequest::Probe { root: path }) = serde_json::from_slice(&input).unwrap();
         assert_eq!(Path::new(&path), root);
         let mut output = Vec::new();
         crate::pipeline::scan::ssh_blocks::serve(&input[..], &mut output).map(|_| output)

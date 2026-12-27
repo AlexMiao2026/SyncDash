@@ -73,10 +73,19 @@ function viewOnlyMessage(
 }
 
 export function CompareExecutionNotice(props: {
+  historyRepair: boolean;
   access: WorkspaceExecutionAccess;
   execution: CompareScopeExecutionStatusDto | null;
 }) {
-  if (props.access.status === 'executable') return null;
+  if (props.access.status === 'executable') {
+    if (!props.historyRepair) return null;
+    return (
+      <section className="compare-workspace-notice candidate" role="status">
+        <strong>Interrupted history update</strong>
+        <span>Apply repairs shared history first. For history only, open Log → Storage.</span>
+      </section>
+    );
+  }
   return (
     <section className="compare-workspace-notice view-only" role="status">
       <strong>View-Only Result</strong>

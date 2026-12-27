@@ -20,6 +20,7 @@ Use English and en-US spelling for code, comments, documentation, product text a
 
 ## Verification and collaboration
 
+- Run affected local checks first. Full regression never includes live transfers or stress runs. For an authorized SSH check, use the [small fixture](docs/local-development.md#live-ssh-check) once. Never scale up, repeat a workload, or add a full rewrite without a specific request. Stop at the time budget and report gaps.
 - Preview affected owners with `python3 -B tools/builder/test.py plan` and use `run` with the same inputs. Follow [Test selection](docs/testing-workflow.md) for risk flags, focused iteration and `npm run test:changed` at handoff. Update [the matrix](tools/builder/testing/matrix.json) with new boundaries. Resolve missing routes, zero matches and required host checks before claiming coverage.
 - Check the exact staged inputs with `npm run test:plan -- --stage publish` before an authorized commit. Reuse matching evidence. Pass `--allow-full` only for an authorized full run. A test command never authorizes publication.
 - Run focused local checks, tests, generation, development builds and debugging as needed. Both `ssh win` and `ssh mac` are local. Skip duplicate runs. Ask before full suites, installs, release work, cloud runs or external changes unless already authorized.

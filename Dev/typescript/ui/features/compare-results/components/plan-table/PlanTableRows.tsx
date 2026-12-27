@@ -1,3 +1,4 @@
+import type { ResolveConflict, Resolutions } from '#core/domain/compare/plan.ts';
 import { PlanTableFolderRow } from './PlanTableFolderRow.tsx';
 import { PlanTableOperationRow } from './PlanTableOperationRow.tsx';
 import type { RefObject } from 'react';
@@ -15,6 +16,7 @@ interface PlanTableRowsProps {
   gridLabelId: string;
   columnCount: number;
   plan: PlanDto;
+  resolutions: Resolutions;
   reversedRows: boolean[];
   includedRows: boolean[];
   displayOrder: number[];
@@ -27,6 +29,7 @@ interface PlanTableRowsProps {
   synchronizationSelectionCountPrefix: Uint32Array;
   onSetRowIncluded: (index: number, value: boolean) => void;
   onSetRowsIncluded: (indices: number[], value: boolean) => void;
+  onResolveConflict: ResolveConflict;
   onToggleRowDirection: (index: number) => void;
   onToggleFolderFold: (folderPath: string) => void;
   onContextRow: (index: number, x: number, y: number) => void;
@@ -43,6 +46,7 @@ export function PlanTableRows(props: PlanTableRowsProps) {
     gridLabelId,
     columnCount,
     plan,
+    resolutions,
     reversedRows,
     includedRows,
     displayOrder,
@@ -55,6 +59,7 @@ export function PlanTableRows(props: PlanTableRowsProps) {
     synchronizationSelectionCountPrefix,
     onSetRowIncluded,
     onSetRowsIncluded,
+    onResolveConflict,
     onToggleRowDirection,
     onToggleFolderFold,
     onContextRow,
@@ -79,6 +84,7 @@ export function PlanTableRows(props: PlanTableRowsProps) {
               synchronizationStatusId={synchronizationStatusId}
               columnCount={columnCount}
               plan={plan}
+              resolutions={resolutions}
               reversedRows={reversedRows}
               displayOrder={displayOrder}
               reviewEditable={reviewEditable}
@@ -101,6 +107,7 @@ export function PlanTableRows(props: PlanTableRowsProps) {
             synchronizationStatusId={synchronizationStatusId}
             hasAlternatingBackground={logicalRowIndex % 2 === 1}
             plan={plan}
+            resolutions={resolutions}
             reversedRows={reversedRows}
             includedRows={includedRows}
             pathMode={pathMode}
@@ -109,6 +116,7 @@ export function PlanTableRows(props: PlanTableRowsProps) {
             visibleColumnDefinitions={visibleColumnDefinitions}
             visibleColumnIds={visibleColumnIds}
             onSetRowIncluded={onSetRowIncluded}
+            onResolveConflict={onResolveConflict}
             onToggleRowDirection={onToggleRowDirection}
             onContextRow={onContextRow}
             onActivateRow={onActivateRow}

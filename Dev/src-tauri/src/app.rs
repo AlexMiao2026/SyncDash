@@ -105,6 +105,8 @@ pub(crate) fn run() {
             crate::ipc::commands::logs::query::connection_timeline,
             crate::ipc::commands::logs::query::probe_connections,
             crate::ipc::commands::logs::query::shared_history,
+            crate::ipc::commands::logs::query::inspect_storage,
+            crate::ipc::commands::jobs::mutation::maintain_history,
             crate::ipc::commands::logs::reveal::reveal_log_location,
             crate::ipc::commands::settings::query::get_settings, crate::ipc::commands::settings::selection::pick_log_directory, crate::ipc::commands::settings::save::save_settings,
             crate::ipc::commands::desktop::progress_window::open_progress_window, crate::ipc::commands::desktop::progress_window::cancel_progress_launch, crate::ipc::commands::desktop::progress_window::report_progress_window_mounted, crate::ipc::commands::desktop::progress_window::acknowledge_progress_launch, crate::ipc::commands::desktop::power::execute_post_run_power_action, crate::ipc::commands::desktop::progress_window::begin_progress_window_close, crate::ipc::commands::desktop::progress_window::destroy_progress_window,

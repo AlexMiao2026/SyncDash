@@ -35,12 +35,8 @@ export function ConfirmSheet(props: ConfirmSheetProps) {
   // findings, so each flagged side gets its own caption naming itself. It colors the row and names
   // the numbers; it never decides whether Apply may run.
   //
-  // The overwrite and move shares are a panel heuristic, not an engine rule: the engine has no
-  // update or move ratio at all, and these rows borrow `max_delete_ratio` purely as a threshold and
-  // measure against the target's entries. Nothing downstream reads them, and they carry no AutoScan
-  // consequence — only the deletion share is an engine finding. The Copy/Update row keys on updates
-  // alone: an update overwrites an entry the target already has, while a copy adds a name it does
-  // not, so only the update half can displace anything.
+  // These two visual hints use the displayed target total. The engine also
+  // checks combined updates and deletes against each side independently.
   const updateIsHigh = planShareIsHigh(totals.updateCount, totals.targetEntries, job.max_delete_ratio);
   const moveIsHigh = planShareIsHigh(totals.moveCount, totals.targetEntries, job.max_delete_ratio);
   const flaggedDeletions = flaggedDeletionSides(totals, job.max_delete_ratio);
@@ -107,6 +103,16 @@ export function ConfirmSheet(props: ConfirmSheetProps) {
           <span className="dim" key={side.side}>{formatDeletionShare(side)} deleted</span>
         ))}
       </div>
+      {totals.conflictPreviews.length > 0 && <details className="review-conflicts" open>
+        <summary>{totals.conflictPreviews.length} reviewed conflict decisions</summary>
+        {totals.conflictPreviews.map(({ path, steps }) => <div key={path}>
+          <strong>{path}</strong>
+          {steps.map((step, index) => <p key={index}>{step}</p>)}
+        </div>)}
+      </details>}
+      {totals.skippedConflicts > 0 && (
+        <div className="mrow warn"><span>Conflicts left unchanged</span><b>{totals.skippedConflicts}</b></div>
+      )}
       {totals.reversedCount > 0 && (
         <div className="mrow warn"><span>Of Those, Reversed</span><b>{totals.reversedCount}</b></div>
       )}

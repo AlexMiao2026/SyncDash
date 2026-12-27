@@ -3,6 +3,7 @@
 //! Both listings speak of a run's age and of an empty history in the same words, so that wording
 //! lives here rather than in whichever command happens to print it first.
 
+mod conflicts;
 mod logs;
 mod runs;
 
@@ -10,6 +11,32 @@ use super::super::args::Cmd;
 
 pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
     match command {
+        Cmd::Conflicts {
+            job,
+            target_index,
+            apply,
+        } => conflicts::execute(&job, target_index, apply.as_deref()),
+        Cmd::Storage {
+            job,
+            target_index,
+            keep,
+            apply,
+        } => {
+            let selected = syncdash::job::load(&job)?
+                .1
+                .select_target(target_index)
+                .map_err(std::io::Error::other)?;
+            if let Some(approval) = apply {
+                syncdash::run::storage::apply(&selected, keep, &approval)?;
+                println!(
+                    "History maintenance complete. Compare again before applying file changes."
+                );
+            } else {
+                let report = syncdash::run::storage::inspect(&selected, keep)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            Ok(0)
+        }
         Cmd::SharedHistory { job, offset, head } => {
             let selected = syncdash::job::load(&job)?
                 .1

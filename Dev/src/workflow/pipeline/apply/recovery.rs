@@ -113,6 +113,9 @@ pub enum RecoveryStatus {
 #[cfg_attr(feature = "export-types", ts(export))]
 #[ts(export_to = "../Dev/typescript/core/types/generated/")]
 pub struct RecoveryItem {
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) stage_missing: bool,
     pub receipt: String,
     pub status: RecoveryStatus,
     #[ts(type = "number")]
@@ -230,6 +233,7 @@ impl RecoveryItem {
                         }
                     }
                     Ok(None) => {
+                        self.stage_missing = true;
                         self.note = Some("Stage missing. A new transfer starts from zero.".into())
                     }
                     Err(_) => self.note = Some("Unable to verify the staging path.".into()),
@@ -240,27 +244,52 @@ impl RecoveryItem {
     }
 }
 
-pub(crate) fn inventory(offset: usize, probe: Option<&Probe<'_>>) -> io::Result<RecoveryPage> {
+fn open_store() -> io::Result<Option<LocalRoot>> {
     let folder = crate::foundation::dirs::data_dir().join("sftp-recovery");
-    let root = match LocalRoot::open(folder) {
-        Ok(root) => root,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Ok(RecoveryPage {
-                total: 0,
-                items: vec![],
-            })
-        }
-        Err(e) => return Err(e),
-    };
-    page(&root, offset, probe)
+    match LocalRoot::open(folder) {
+        Ok(root) => Ok(Some(root)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn inventory(offset: usize, probe: Option<&Probe<'_>>) -> io::Result<RecoveryPage> {
+    match open_store()? {
+        Some(root) => page(&root, offset, probe),
+        None => Ok(RecoveryPage {
+            total: 0,
+            items: vec![],
+        }),
+    }
+}
+
+/// Storage needs every receipt. Inspect one list once so changing page boundaries
+/// cannot hide a live checkpoint or count the same one twice.
+pub(crate) fn visit(probe: &Probe<'_>, inspect: impl FnMut(RecoveryItem)) -> io::Result<()> {
+    if let Some(root) = open_store()? {
+        visit_range(&root, 0, usize::MAX, Some(probe), inspect)?;
+    }
+    Ok(())
 }
 
 fn page(root: &LocalRoot, offset: usize, probe: Option<&Probe<'_>>) -> io::Result<RecoveryPage> {
+    let mut items = Vec::new();
+    let total = visit_range(root, offset, PAGE, probe, |row| items.push(row))?;
+    Ok(RecoveryPage { total, items })
+}
+
+fn visit_range(
+    root: &LocalRoot,
+    offset: usize,
+    limit: usize,
+    probe: Option<&Probe<'_>>,
+    mut inspect: impl FnMut(RecoveryItem),
+) -> io::Result<usize> {
     let mut names = root.read_directory_names(&RootRelativeDir::try_from("").expect("root"))?;
     names.retain(|n| n.as_str().starts_with("transfer-") || n.as_str().starts_with("rejected-"));
     names.sort_unstable_by(|a, b| b.as_str().cmp(a.as_str()));
     let total = names.len();
-    let items = names.into_iter().skip(offset).take(PAGE).map(|name| {
+    for name in names.into_iter().skip(offset).take(limit) {
         let mut row = RecoveryItem {
             receipt: name.as_str().to_owned(),
             ..Default::default()
@@ -271,9 +300,9 @@ fn page(root: &LocalRoot, offset: usize, probe: Option<&Probe<'_>>) -> io::Resul
                 "The receipt is unreadable or changed during inspection. Refresh before taking action.".into()
             );
         }
-        row
-    }).collect();
-    Ok(RecoveryPage { total, items })
+        inspect(row);
+    }
+    Ok(total)
 }
 
 #[cfg(test)]

@@ -97,6 +97,29 @@ impl LocalDirectory {
         capability_fs::stat(&self.handle, Path::new(name), FollowSymlinks::No)
     }
 
+    /// Membership proof only. Do not stat, follow or open any listed child,
+    /// including entries that the requesting client excluded.
+    pub(crate) fn proof_names(&self, expected: u64) -> std::io::Result<Vec<String>> {
+        let mut names = Vec::new();
+        for entry in capability_fs::read_base_dir(&self.handle)? {
+            let name = entry?.file_name().into_string().map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Directory contains a name that SSH cannot represent",
+                )
+            })?;
+            if names.len() as u64 >= expected {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Directory membership changed during Compare",
+                ));
+            }
+            names.push(name);
+        }
+        names.sort_unstable();
+        Ok(names)
+    }
+
     pub(super) fn read_entries(&self) -> std::io::Result<DirectoryListing> {
         let mut entries = Vec::new();
         let mut invalid_names = Vec::new();

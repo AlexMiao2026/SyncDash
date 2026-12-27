@@ -1,7 +1,8 @@
+import type { Resolutions } from '#core/domain/compare/plan.ts';
 import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
 import { humanSize, relativePathBaseName } from '#core/shared/format.ts';
 import { ROOT_FOLDER_PATH, ROOT_LEVEL_LABEL } from '#core/domain/compare/folders.ts';
-import { effectiveOperation, isExecutableOperation } from '#core/domain/compare/plan.ts';
+import { executableRow } from '#core/domain/compare/plan.ts';
 import { IndeterminateCheckbox, TreeDepthTableRow } from './PlanTablePrimitives.tsx';
 import type { RowSpec } from '#core/domain/compare/grouping.ts';
 import type { PlanDto } from '#core/domain/compare/plan.ts';
@@ -16,6 +17,7 @@ interface PlanTableFolderRowProps {
   synchronizationStatusId: string;
   columnCount: number;
   plan: PlanDto;
+  resolutions: Resolutions;
   reversedRows: boolean[];
   displayOrder: number[];
   reviewEditable: boolean;
@@ -35,6 +37,7 @@ export function PlanTableFolderRow(props: PlanTableFolderRowProps) {
     synchronizationStatusId,
     columnCount,
     plan,
+    resolutions,
     reversedRows,
     displayOrder,
     reviewEditable,
@@ -59,7 +62,7 @@ export function PlanTableFolderRow(props: PlanTableFolderRowProps) {
     const folderMemberIndices: number[] = [];
     for (let position = row.start; position < row.end; position++) {
       const index = displayOrder[position];
-      if (isExecutableOperation(effectiveOperation(plan, reversedRows, index))) {
+      if (executableRow(plan, reversedRows, index, resolutions)) {
         folderMemberIndices.push(index);
       }
     }

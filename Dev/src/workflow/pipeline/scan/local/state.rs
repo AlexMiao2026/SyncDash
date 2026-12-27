@@ -110,6 +110,12 @@ impl LocalScanState {
         metrics: &mut ScanMetrics,
     ) {
         if options.hash
+            && !crate::store::hashcache::already_indexed(
+                &self.cache,
+                entries,
+                coverage,
+                retain_absent,
+            )
             && crate::store::hashcache::save_local(&self.identity, entries, coverage, retain_absent)
                 == crate::store::StateWriteStatus::Failed
         {

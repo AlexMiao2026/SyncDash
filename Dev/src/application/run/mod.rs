@@ -22,6 +22,7 @@ pub mod local;
 pub mod peer;
 pub mod recovery;
 pub mod roots;
+pub mod storage;
 pub mod watch;
 
 use crate::job::{Job, SingleTargetJob};

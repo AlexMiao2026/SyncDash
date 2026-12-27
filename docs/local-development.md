@@ -131,6 +131,13 @@ edit a second file while deleting its counterpart and sync an unrelated addition
 Verify both conflicts survive. Resolve them, compare from each client and check the
 SHA-256 manifests and history pages.
 
+In temporary folders only, interrupt history publication between the two commits.
+Verify that Compare reports a recoverable split without writing and that changing
+either preparation record blocks recovery. Check automatic repair on the next Apply
+from the second client and history-only repair through `storage`. Preview cleanup
+with `--keep 2`, reject a changed retention count, and verify both indexes from the
+opposite device. Preserve at least one offline client pin across compaction.
+
 Run `diagnose JOB` on each client. Include an absent folder and verify it stays absent.
 For an interrupted transfer save `recovery` output before `recovery --check JOB`.
 Check that Compare leaves the partial intact and the next approved Apply verifies the
@@ -138,27 +145,42 @@ prefix before resuming. Use `logs connections RECORD_ID` to check the retry and 
 events. A separate edit to the staged part of the source should reject the old receipt
 without modifying the previous partial.
 
-For the [many-file test](../Script/performance/ssh-files.mjs), use a trusted `win`
-OpenSSH alias, Python 3 on both hosts and a Mac CLI that matches the checkout. The script
-creates fresh folders on the Mac and under `D:/Code/0_temporary/testing/SyncDash/`.
-It creates 2,048 random files per side, including empty files and Unicode names. After
-128 copies it stops only the SFTP child of this test. It requires automatic recovery,
-identical path and SHA-256 manifests, no private stages and a clean, read-only Compare.
-It checks folder ownership before cleanup. Keep the printed folder name in case the
-host becomes unreachable before cleanup.
+### Live SSH check
+
+Start with affected local checks. Use the [SSH fixture](../Script/performance/ssh-files.mjs)
+only for a requested live check with a trusted `win` alias, Python 3 on both hosts
+and a matching Mac CLI. Preview the work before allocating any files.
 
 ```sh
-node Script/performance/ssh-files.mjs --cli /path/to/syncdash --apply \
-  --files-per-side 2048 --interrupt-after 128
+node Script/performance/ssh-files.mjs --plan
+node Script/performance/ssh-files.mjs --cli /path/to/syncdash --apply
 ```
 
-Use `--interrupt-after 0` for a control run. Add `--updates` to change each author's
-original files and verify a second Apply with the same operation count. Both trash
-manifests must match the original files by name, size and SHA-256. A nonzero
-interrupt count applies to each phase. Use `--shared-history` to check the two folders'
-agreed versions, file counts and conflicts after the final Compare. Run performance
-comparisons alone with the same CLI profile and transfer settings. Use fresh folders
-for each run and report Copy, Update and no-change Compare separately.
+The default creates **8 files per side** in private `0_tmp/testing/SyncDash/`
+folders. It checks all 16 copies, both SHA-256 manifests, absence of unclaimed
+stages and a final read-only Compare. The work budget is **90 seconds** across
+all phases. A timeout, cancellation or failure ends the run. Cleanup checks
+ownership, with a separate 15-second allowance for remote cleanup. Both paths
+are printed in case the remote host becomes unreachable.
+
+- For overwrite protection, add `--updates` once. Both trash manifests must
+  match the originals. For history, add `--shared-history`.
+- For reconnect behavior, use `--files-per-side 16 --parallel 2 --interrupt-after 4`.
+  Only this job's SFTP child is stopped. The interruption applies to each selected
+  transfer phase. Normal checks make no forced interruptions.
+- For a shorter check, lower `--budget-seconds`. Stop at the first failure and
+  address it with the smallest reproducer. Report incomplete coverage.
+
+### Separate stress measurements
+
+Routine live checks allow 2–32 files per side and at most 90 seconds. Larger
+experiments require a separate request, `--stress`, an explicit `--files-per-side`
+and an explicit `--budget-seconds`. Keep rewrites off unless separately requested.
+Remote cleanup gets up to 180 seconds for a stress run. Report Copy, Update and
+unchanged Compare separately. Large measurements never gate routine regression.
+
+For directory proofs, record `directory_pages`, `matched_pages` and SSH channel
+bytes. A same-size edit with the old timestamp must invalidate its page.
 
 Add `--blocks` to test the
 [matching server CLI](../README.md#changed-block-updates). An isolated test binary
@@ -167,7 +189,7 @@ Use a trusted absolute path with forward slashes and single-word path components
 in `syncdash` or `syncdash.exe`. The job cannot supply a helper path.
 Run timing comparisons alone on the same route with the same settings.
 
-To reproduce the [large-file checks](sync-audit.md#ssh-block-updates-and-transfer-management)
+Only for an explicitly requested large-file benchmark, reproduce the [large-file checks](sync-audit.md#ssh-block-updates-and-transfer-management)
 in disposable folders, isolate the job, archive, trash, cache and recovery records. First
 check space on both hosts for the input, full stage and retained originals.
 `syncdash cred test` can report available space on OpenSSH servers with statvfs v2.

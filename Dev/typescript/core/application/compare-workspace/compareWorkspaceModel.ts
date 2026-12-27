@@ -46,6 +46,7 @@ export type IdenticalPageState =
 export interface DifferenceWorkspace {
   rowIncluded: boolean[];
   rowReversed: boolean[];
+  resolutions: import('#core/domain/compare/plan.ts').Resolutions;
   selectedResultTypes: Set<ResultType>;
   searchDraft: string;
   appliedSearch: string;
@@ -204,6 +205,7 @@ export function createCompareWorkspace(
     differences: {
       rowIncluded: plan.ops.map(isExecutableOperation),
       rowReversed: plan.ops.map(() => false),
+      resolutions: {},
       selectedResultTypes: new Set(),
       searchDraft: '',
       appliedSearch: '',

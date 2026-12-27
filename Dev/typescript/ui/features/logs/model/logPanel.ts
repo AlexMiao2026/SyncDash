@@ -9,6 +9,7 @@ export interface RecoveryAction {
 export interface LogPanelProps {
   target: InspectionTarget | null;
   sharedTarget: InspectionTarget | null;
+  storageTarget: { owner: InspectionTarget; label: string; shared: boolean } | null;
   recoveryAction: (item: RecoveryItem) => RecoveryAction | null;
   jobId: string | null;
   reloadKey: number;

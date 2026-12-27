@@ -90,17 +90,27 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
   platform and a conflict count. File payloads and local run logs stay separate.
 
   ```text
-  Compare -> verify both heads + client pin -> immutable plan
-  Apply   -> leases -> recheck head -> operations -> scan both -> reconcile
-          -> verify both stages -> publish each once -> advance client pin
-  History -> verify the requested page against both roots + pinned head
+  Compare -> verify paired heads or proven split + client pin -> immutable plan
+  Apply   -> leases -> recheck -> repair split -> operations -> scan both -> reconcile
+          -> verify stages -> paired intents -> publish both -> retire intents -> pin
+  Storage -> inspect -> exact approval -> leases -> repair or compact -> verify
   ```
 
-  A generation filename binds its order and the content digest. Its header binds
-  the physical pair, policy and previous filename. A split publication stops the
-  next Compare. Lease checks and no-replace publication cannot turn independent
-  filesystems into one atomic transaction. Never infer a deletion from an invalid
-  snapshot or silently discard a conflicting generation.
+  Each generation binds the physical pair, policy and parent. A missing last copy
+  requires two matching preparation records and a fully verified surviving snapshot.
+  Earlier gaps, incompatible settings and mismatched records block execution.
+  A read-only preview never repairs metadata. Cleanup checks the selected snapshots,
+  preserves a contiguous range of IDs in two verified indexes, and only then removes
+  older tables. At least two complete versions stay available. Local pins continue to
+  recognize compacted generations. Unrecognized stages are reported and left in place.
+- **Conflict review.** Compare generates alternatives only for supported, unambiguous
+  regular files. The plan digest covers these alternatives. The UI can select a choice
+  for an original row index. Rust expands it from authenticated evidence. A reviewed
+  rename checks its peer, both names, the held file and its published contents. Only
+  a successful move can supply its timestamp correction to the dependent copy.
+  A skipped possible restore retains its previous agreement across unrelated changes.
+  Two-way file deletions and reversed copies depend on fresh peer absence. Reversing
+  the deletion back to a copy drops that condition and uses exclusive publication.
 - **Mutation evidence.** The plan records each Update or Chmod predecessor. For the
   local execution lane, including SFTP, `run/local/protection.rs` promotes the bytes
   at risk to full hashes. Reversing an Update swaps the two proofs in Rust and the
@@ -111,6 +121,17 @@ Workspace -> main IPC -> operations -> Rust run <- CLI
   If verification contradicts a cache-enabled scan, discard that plan and repeat
   both scans once without reuse. A second disagreement stops Compare. A failed
   copy can evict a disproved cache entry, never populate it from a failed stream.
+- **Incremental SSH verification.** The filtered walk owns membership and spelling.
+  The per-root hash cache supplies candidate pages only. Below 4 MiB, the SSH helper
+  verifies each included file and returns either the matching page digest or a full
+  digest vector. A page binds ordered paths, sizes, raw seconds and content IDs.
+  Both hosts bound requests by wire bytes, file count and bytes to read. Incomplete
+  proof frames, a changed file or a failed child process invalidate the scan.
+  The helper checks a native name digest for each visited folder, including excluded
+  names without reading their contents. A complete indexed leaf fitting one page
+  can send ordered stamps and a name digest. A mismatch requires fresh file hashes.
+  A complete, identical per-root index needs no rewrite. Standard SFTP rejects
+  ambiguous Windows path lengths before a missing file can authorize a write.
 - **Small SSH files.** Known updates below the 4 MiB delta threshold use the
   bounded streaming pool. Larger or unknown-size delta candidates remain serial.
   `fs/lock/ledger.rs` groups waiting checks only when they precede the same fresh

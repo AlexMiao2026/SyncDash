@@ -2,24 +2,27 @@
 //! content IDs, never paths supplied by the other client. A lone publication
 //! is ambiguous and cannot supersede the last witnessed agreement.
 
-use crate::foundation::names::{APP_DIR, TEMP_PREFIX};
+use crate::foundation::names::APP_DIR;
 use crate::fs::vfs::{Vfs, VfsEntryKind, WriteHint, WriteStaged};
-use crate::model::digest::is_blake3_hex;
 use crate::model::table::TableArtifact;
 use std::io::{self, Read};
 
 use super::timeline::Origin;
-use super::{invalid, Pair};
+use super::{catalog, invalid, publication, Pair};
 
-const MAX_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_GENERATIONS: usize = 100_000;
+pub(super) const MAX_BYTES: u64 = 128 * 1024 * 1024;
+pub(super) const MAX_GENERATIONS: usize = 100_000;
 
 pub(super) struct Directory {
-    path: String,
+    pub path: String,
     pub names: Vec<String>,
+    pub policy: String,
+    pub slots: Vec<[catalog::Slot; 2]>,
+    pub compacted: usize,
+    pub pending: Option<publication::Pending>,
 }
 
-fn is_dir(root: &dyn Vfs, path: &str) -> io::Result<bool> {
+pub(super) fn is_dir(root: &dyn Vfs, path: &str) -> io::Result<bool> {
     match root.stat(path)? {
         None => Ok(false),
         Some(m) if m.kind == VfsEntryKind::Directory => Ok(true),
@@ -27,40 +30,46 @@ fn is_dir(root: &dyn Vfs, path: &str) -> io::Result<bool> {
     }
 }
 
-fn list(root: &dyn Vfs, dir: &str) -> io::Result<Vec<String>> {
-    if !is_dir(root, APP_DIR)? || !is_dir(root, dir)? {
-        return Ok(vec![]);
+pub(super) fn stage(
+    root: &dyn Vfs,
+    folder: &str,
+    name: &str,
+    bytes: &[u8],
+    verify: &dyn Fn() -> io::Result<()>,
+) -> io::Result<Box<dyn WriteStaged>> {
+    verify()?;
+    if !is_dir(root, APP_DIR)? {
+        root.mkdir_all(APP_DIR)?;
     }
-    let mut names = Vec::new();
-    for (name, kind) in root.read_dir_names(dir)? {
-        let name = name.as_str();
-        if kind != VfsEntryKind::File {
-            return Err(invalid(
-                "Unexpected directory or link inside shared history",
-            ));
-        }
-        if !name.starts_with(TEMP_PREFIX) {
-            names.push(name.to_owned());
-        }
+    if !is_dir(root, folder)? {
+        root.mkdir_all(folder)?;
     }
-    if names.len() >= MAX_GENERATIONS {
-        return Err(invalid("Shared history generation limit reached"));
+    if !is_dir(root, APP_DIR)? || !is_dir(root, folder)? {
+        return Err(invalid("Shared history folder is missing"));
     }
-    names.sort_unstable();
-    for (index, name) in names.iter().enumerate() {
-        let Some(digest) = name
-            .strip_prefix(&format!("{:016x}-", index + 1))
-            .and_then(|s| s.strip_suffix(".jsonl"))
-        else {
-            return Err(invalid(
-                "Missing, duplicate or invalid shared history generation",
-            ));
-        };
-        if !is_blake3_hex(digest) {
-            return Err(invalid("Invalid shared history content ID"));
-        }
+    if bytes.is_empty() {
+        return Err(invalid("Unexpected empty shared history record"));
     }
-    Ok(names)
+    let hint = WriteHint {
+        mode: root.caps().unix_mode.yes().then_some(0o600),
+        mtime_ms: None,
+    };
+    let mut stage = root.open_write(&format!("{folder}/{name}"), &hint)?;
+    for chunk in bytes.chunks(256 * 1024) {
+        stage.write(chunk)?;
+    }
+    stage.seal(true)?;
+    if stage.staged_len()? != bytes.len() as u64 {
+        return Err(invalid("Shared history stage size changed"));
+    }
+    let id = blake3::hash(bytes).to_hex();
+    read_verified(
+        stage.open_staged_read()?,
+        id.as_str(),
+        bytes.len() as u64,
+        io::sink(),
+    )?;
+    Ok(stage)
 }
 
 fn read_verified(
@@ -69,7 +78,7 @@ fn read_verified(
     size: u64,
     mut output: impl std::io::Write,
 ) -> io::Result<()> {
-    if size == 0 || size > MAX_BYTES {
+    if size > MAX_BYTES {
         return Err(invalid("Invalid size for a shared history file"));
     }
     // Verification alone must not allocate another full snapshot.
@@ -127,20 +136,32 @@ impl std::io::Write for Encoded {
 }
 
 impl Directory {
-    pub fn open(pair: &Pair<'_>, id: &str) -> io::Result<Self> {
-        let path = format!("{APP_DIR}/shared-v1-{id}");
-        let names = list(pair.source.as_ref(), &path)?;
-        if list(pair.target.as_ref(), &path)? != names {
-            return Err(invalid("Shared history differs between folders. Verify both folders and restore the matching history before syncing"));
-        }
-        Ok(Self { path, names })
-    }
-
     pub fn head(&self) -> Option<&String> {
         self.names.last()
     }
 
-    fn check_copies(
+    pub fn verify_file(&self, root: &dyn Vfs, index: usize, len: u64) -> io::Result<()> {
+        let name = self
+            .names
+            .get(index)
+            .ok_or_else(|| invalid("Invalid shared version"))?;
+        let path = format!("{}/{name}", self.path);
+        let digest = name
+            .split_once('-')
+            .and_then(|(_, name)| name.strip_suffix(".jsonl"))
+            .ok_or_else(|| invalid("Invalid version digest"))?;
+        if !is_dir(root, APP_DIR)?
+            || !is_dir(root, &self.path)?
+            || !root
+                .stat(&path)?
+                .is_some_and(|m| m.kind == VfsEntryKind::File && m.size == len)
+        {
+            return Err(invalid("History path changed during compaction"));
+        }
+        read_verified(root.open_read(&path)?, digest, len, io::sink())
+    }
+
+    pub fn check_copies(
         &self,
         pair: &Pair<'_>,
         index: usize,
@@ -162,6 +183,24 @@ impl Directory {
                 .map(|meta| meta.size)
                 .ok_or_else(|| invalid("Shared history file disappeared or changed type"))
         };
+        if let Some(repair) = self
+            .pending
+            .as_ref()
+            .filter(|_| index + 1 == self.names.len())
+        {
+            let (existing, missing) = match repair.missing {
+                crate::model::plan::Side::Source => (pair.target, pair.source),
+                crate::model::plan::Side::Target => (pair.source, pair.target),
+            };
+            if missing.stat(&path)?.is_some() || size(existing.as_ref())? != repair.length {
+                return Err(invalid("Shared history changed during repair inspection"));
+            }
+            if repair.length > budget {
+                return Ok(None);
+            }
+            read_verified(existing.open_read(&path)?, digest, repair.length, output)?;
+            return Ok(Some(repair.length));
+        }
         let (first, second) = pair.local_first();
         let len = size(first)?;
         if len == 0 || len > MAX_BYTES {
@@ -227,36 +266,30 @@ impl Directory {
         let bytes = encoded.0;
         let digest = blake3::hash(&bytes).to_hex();
         let name = format!("{:016x}-{digest}.jsonl", self.names.len() + 1);
-        let path = format!("{}/{name}", self.path);
-        let prepare = |root: &dyn Vfs| -> io::Result<Box<dyn WriteStaged>> {
-            verify()?;
-            root.mkdir_all(&self.path)?;
-            if !is_dir(root, APP_DIR)? || !is_dir(root, &self.path)? {
-                return Err(invalid("Shared history folder is missing"));
-            }
-            let hint = WriteHint {
-                mode: root.caps().unix_mode.yes().then_some(0o600),
-                mtime_ms: None,
-            };
-            let mut stage = root.open_write(&path, &hint)?;
-            for chunk in bytes.chunks(256 * 1024) {
-                stage.write(chunk)?;
-            }
-            stage.seal(true)?;
-            let size = stage.staged_len()?;
-            read_verified(stage.open_staged_read()?, digest.as_str(), size, io::sink())?;
-            Ok(stage)
-        };
         let (local, remote) = pair.local_first();
-        let first = prepare(remote)?;
-        let second = prepare(local)?;
+        let first = stage(remote, &self.path, &name, &bytes, verify)?;
+        let second = stage(local, &self.path, &name, &bytes, verify)?;
+        let intent = publication::prepare(pair, self, &name, bytes.len() as u64, verify)?;
+        self.recheck_head(pair)?;
         verify()?;
         first.check_publish_session()?;
         second.check_publish_session()?;
         first.commit_noreplace()?;
-        // No remote write is ever replayed on an ambiguous reply. A split
-        // generation blocks the next compare instead of authorizing deletion.
+        // A lost reply leaves the two preparation records intact. A subsequent
+        // Compare can distinguish this exact transaction from a rollback.
+        verify()?;
+        second.check_publish_session()?;
         second.commit_noreplace()?;
+        let current = pair.capture()?;
+        let directory = current
+            .directory
+            .as_ref()
+            .ok_or_else(|| invalid("Missing published history"))?;
+        if directory.pending.is_some() || directory.head() != Some(&name) {
+            return Err(invalid("Shared history changed during publication"));
+        }
+        directory.recheck_head(pair)?;
+        publication::retire(pair, self, &name, &intent, verify)?;
         Ok(name)
     }
 }

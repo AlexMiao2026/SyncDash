@@ -82,6 +82,14 @@ pub fn preflight_resolved(
     {
         verdict.warnings.push("This is the first shared sync. Verify both folders and missing files before establishing the baseline.".into());
     }
+    if plan
+        .header
+        .shared_history
+        .as_ref()
+        .is_some_and(|h| h.repair.is_some())
+    {
+        verdict.warnings.push("Apply will finish the verified history publication before any file changes. To repair history alone, open Storage.".into());
+    }
     if let Some(op) = ops.iter().find(|op| !super::protection::guarded(op)) {
         verdict.blockers.push(format!(
             "missing or incomplete replacement evidence for '{}'. Run Compare again",

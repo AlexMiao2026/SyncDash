@@ -734,3 +734,50 @@ fn a_coarse_backend_widens_the_window_the_equality_decision_applies() {
         vec!["drifted.bin"],
     );
 }
+
+#[test]
+fn a_long_windows_conflict_copy_never_hides_the_two_valid_winners() {
+    use crate::fs::vfs::{
+        sftp::SftpBackend,
+        spec::{parse, RootSpec},
+    };
+    let job = Job {
+        mode: "sync".into(),
+        rigor: "paranoid".into(),
+        ..Default::default()
+    };
+    let name = format!("{}.txt", "x".repeat(190));
+    let filled = |id: &str| {
+        let vfs = MemVfs::new(id);
+        vfs.seed_bytes(&name, id.as_bytes(), 12000);
+        Arc::new(vfs) as Arc<dyn Vfs>
+    };
+    let source = filled("alias-left");
+    let target = filled("alias-right");
+    let mut result = compare_resolved(&job, &source, &target, &RunCtx::null()).unwrap();
+    let original = &result.plan.header.conflict_choices.as_ref().unwrap()[0];
+    assert_eq!(original.keep_both.len(), 3);
+    let RootSpec::Endpoint(spec) =
+        parse("ssh://cloud/D:/Projects/Shared/Another/Folder/For/The/Whole/Team")
+    else {
+        panic!()
+    };
+    let windows = SftpBackend::new(spec);
+    windows.validate_absent_path(&name).unwrap();
+    let opts = super::super::effective_scan_opts(&job, &source, &target);
+    let stale = compare::offer_resolutions(
+        &mut result.plan,
+        &result.source,
+        &result.target,
+        &result.compare_options,
+        &opts.filter,
+        |_, file| Ok(file.identity.plan_hash()),
+        |op| super::protection::validate_absences(op, source.as_ref(), &windows).is_ok(),
+    )
+    .unwrap();
+    assert!(stale.is_none());
+    let offers = &result.plan.header.conflict_choices.as_ref().unwrap()[0];
+    assert!(offers.keep_both.is_empty());
+    assert_eq!(offers.keep_source.len(), 1);
+    assert_eq!(offers.keep_target.len(), 1);
+}

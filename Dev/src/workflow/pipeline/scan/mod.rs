@@ -134,6 +134,10 @@ pub(crate) struct ScanMetrics {
     pub state_failures: u64,
     pub files: u64,
     pub cache_hits: u64,
+    pub directory_pages: u64,
+    pub matched_pages: u64,
+    pub checked_directories: u64,
+    pub reused_directories: u64,
     pub read_bytes: u64,
     pub workers: usize,
 }
@@ -144,7 +148,7 @@ impl ScanMetrics {
             crate::model::event::LogLevel::Info,
             "scan",
             format!(
-                "scan metrics: side={side} lane={lane} files={} cache_hits={} read_bytes={} workers={} cache_load_ms={} mtime_load_ms={} walk_ms={} hash_ms={} finalize_ms={} state_write_ms={} state_failures={}",
+                "scan metrics: side={side} lane={lane} files={} cache_hits={} read_bytes={} workers={} cache_load_ms={} mtime_load_ms={} walk_ms={} hash_ms={} finalize_ms={} state_write_ms={} state_failures={} directory_pages={} matched_pages={} checked_directories={} reused_directories={}",
                 self.files,
                 self.cache_hits,
                 self.read_bytes,
@@ -156,6 +160,10 @@ impl ScanMetrics {
                 self.finalize_ms,
                 self.state_write_ms,
                 self.state_failures,
+                self.directory_pages,
+                self.matched_pages,
+                self.checked_directories,
+                self.reused_directories,
             ),
         );
     }

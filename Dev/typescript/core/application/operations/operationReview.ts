@@ -268,14 +268,15 @@ export function compareReviewKey(jobId: string, configRevision: string, targetIn
 }
 
 export interface ReviewSelection {
+  resolutions?: import('#core/domain/compare/plan.ts').Resolutions;
   indices: number[];
   reversedRows: boolean[];
 }
 
-// Each triple identifies an inclusive range of consecutive plan indices with one direction.
+// Each triple identifies an inclusive range of consecutive plan indices with one decision.
 // This is lossless even when adjacent rows alternate directions. The usual plan order needs
 // neither a sorted copy nor a wire object for every selected action.
-function reviewedRanges({ indices, reversedRows }: ReviewSelection): number[] {
+function reviewedRanges({ indices, reversedRows, resolutions }: ReviewSelection): number[] {
   let ordered = indices;
   for (let i = 1; i < indices.length; i++) {
     if (indices[i] < indices[i - 1]) {
@@ -290,7 +291,9 @@ function reviewedRanges({ indices, reversedRows }: ReviewSelection): number[] {
       throw new Error(`invalid reviewed row index ${index}`);
     }
     if (index === previous) throw new Error(`duplicate reviewed row index ${index}`);
-    const direction = reversedRows[index] ? 1 : 0;
+    const choice = resolutions?.[index];
+    if (choice && reversedRows[index]) throw new Error('A resolved conflict cannot be reversed.');
+    const direction = choice ? { keep_source: 2, keep_target: 3, keep_both: 4 }[choice] : reversedRows[index] ? 1 : 0;
     if (index === previous + 1 && ranges[ranges.length - 1] === direction) {
       ranges[ranges.length - 2] = index;
     } else {

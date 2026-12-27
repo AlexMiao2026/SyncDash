@@ -209,6 +209,7 @@ export function reduceCompareWorkspaces(
           }
           : scope
       ));
+    case 'conflict_reviewed':
     case 'row_inclusion_replaced':
     case 'row_reversal_replaced':
       return replaceExecutableActiveWorkspace(

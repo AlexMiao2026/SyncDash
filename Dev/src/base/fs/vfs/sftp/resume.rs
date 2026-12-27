@@ -11,8 +11,9 @@ use russh_sftp::client::{fs::File, SftpSession};
 use russh_sftp::protocol::{FileAttributes, OpenFlags};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
-use super::super::{block_with_timeout, OVERLAP};
+use super::super::OVERLAP;
 use super::connection::Connection;
+use super::Session;
 use super::{map_sftp_err, meta_of, ReadStream, VfsEntryKind, VfsError, VfsErrorKind, VfsResult};
 
 fn refused(reason: &str) -> VfsError {
@@ -54,7 +55,7 @@ fn fingerprint(attrs: &FileAttributes) -> VfsResult<(u64, i64)> {
     Ok((meta.size, meta.mtime_ms))
 }
 
-pub(super) type SessionPin = Arc<OnceLock<Arc<SftpSession>>>;
+pub(super) type SessionPin = Arc<OnceLock<Arc<Session>>>;
 
 pub(super) enum ReadPurpose {
     Transfer { parallel: bool },
@@ -65,7 +66,7 @@ pub(super) enum ReadPurpose {
 pub(super) struct SftpRead {
     purpose: ReadPurpose,
     connection: Arc<Connection>,
-    session: Arc<SftpSession>,
+    session: Arc<Session>,
     path: String,
     file: File,
     ranges: Option<Box<download::Window>>,
@@ -80,22 +81,15 @@ impl Drop for SftpRead {
         // russh-sftp 2.3 sends CLOSE on File::drop, but only an acknowledged
         // close returns its negotiated handle slot. Include short reads, such
         // as lock checks, and close all parallel handles in the same round trip.
-        let conn = &self.connection;
-        let _ = block_with_timeout(
-            conn.rt.handle(),
-            conn.timeout,
-            "close SFTP reader",
-            None,
-            async {
-                let ranges = async {
-                    if let Some(window) = &mut self.ranges {
-                        window.close().await;
-                    }
-                };
-                let (primary, ()) = tokio::join!(self.file.shutdown(), ranges);
-                primary.map_err(stream_error)
-            },
-        );
+        let _ = self.session.block("close SFTP reader", async {
+            let ranges = async {
+                if let Some(window) = &mut self.ranges {
+                    window.close().await;
+                }
+            };
+            let (primary, ()) = tokio::join!(self.file.shutdown(), ranges);
+            primary.map_err(stream_error)
+        });
     }
 }
 
@@ -107,37 +101,33 @@ impl SftpRead {
     ) -> VfsResult<Box<dyn ReadStream>> {
         let transfer = matches!(purpose, ReadPurpose::Transfer { .. });
         let (session, file, original) = connection.read(|session| {
-            let (file, original) = block_with_timeout(
-                connection.rt.handle(),
-                connection.timeout,
-                "open SFTP reader",
-                None,
-                async {
-                    if matches!(purpose, ReadPurpose::Verify(_)) {
-                        check_parents(session, &connection.root_abs, &path).await?;
-                        let attrs = session
-                            .symlink_metadata(&path)
-                            .await
-                            .map_err(|e| map_sftp_err("verify stage", e))?;
-                        fingerprint(&attrs)?;
-                    }
-                    let file = session
-                        .open(&path)
+            let (file, original) = session.block("open SFTP reader", async {
+                if matches!(purpose, ReadPurpose::Verify(_)) {
+                    check_parents(&session.api, &connection.root_abs, &path).await?;
+                    let attrs = session
+                        .api
+                        .symlink_metadata(&path)
                         .await
-                        .map_err(|e| map_sftp_err("open", e))?;
-                    let original = if transfer {
-                        Some(fingerprint(
-                            &file
-                                .metadata()
-                                .await
-                                .map_err(|e| map_sftp_err("fstat", e))?,
-                        )?)
-                    } else {
-                        None
-                    };
-                    Ok((file, original))
-                },
-            )?;
+                        .map_err(|e| map_sftp_err("verify stage", e))?;
+                    fingerprint(&attrs)?;
+                }
+                let file = session
+                    .api
+                    .open(&path)
+                    .await
+                    .map_err(|e| map_sftp_err("open", e))?;
+                let original = if transfer {
+                    Some(fingerprint(
+                        &file
+                            .metadata()
+                            .await
+                            .map_err(|e| map_sftp_err("fstat", e))?,
+                    )?)
+                } else {
+                    None
+                };
+                Ok((file, original))
+            })?;
             Ok((session.clone(), file, original))
         })?;
         Ok(Box::new(Self {
@@ -158,44 +148,39 @@ impl SftpRead {
         let conn = &self.connection;
         conn.recover(&self.session, error, reopens)?;
         let (session, file) = conn.read(|session| {
-            let mut file = block_with_timeout(
-                conn.rt.handle(),
-                conn.timeout,
-                "reopen SFTP reader",
-                None,
-                async {
-                    check_parents(session, &conn.root_abs, &self.path).await?;
-                    let attrs = session
-                        .symlink_metadata(&self.path)
+            let mut file = session.block("reopen SFTP reader", async {
+                check_parents(&session.api, &conn.root_abs, &self.path).await?;
+                let attrs = session
+                    .api
+                    .symlink_metadata(&self.path)
+                    .await
+                    .map_err(|e| map_sftp_err("resume stat", e))?;
+                let current = fingerprint(&attrs)?;
+                if current.0 < self.offset || self.original.is_some_and(|before| before != current)
+                {
+                    return Err(refused("source size or modification time changed"));
+                }
+                let mut file = session
+                    .api
+                    .open(&self.path)
+                    .await
+                    .map_err(|e| map_sftp_err("reopen", e))?;
+                if fingerprint(
+                    &file
+                        .metadata()
                         .await
-                        .map_err(|e| map_sftp_err("resume stat", e))?;
-                    let current = fingerprint(&attrs)?;
-                    if current.0 < self.offset
-                        || self.original.is_some_and(|before| before != current)
-                    {
-                        return Err(refused("source size or modification time changed"));
-                    }
-                    let mut file = session
-                        .open(&self.path)
+                        .map_err(|e| map_sftp_err("resume fstat", e))?,
+                )? != current
+                {
+                    return Err(refused("source changed while reopening"));
+                }
+                if self.original.is_some() {
+                    file.seek(SeekFrom::Start(self.offset))
                         .await
-                        .map_err(|e| map_sftp_err("reopen", e))?;
-                    if fingerprint(
-                        &file
-                            .metadata()
-                            .await
-                            .map_err(|e| map_sftp_err("resume fstat", e))?,
-                    )? != current
-                    {
-                        return Err(refused("source changed while reopening"));
-                    }
-                    if self.original.is_some() {
-                        file.seek(SeekFrom::Start(self.offset))
-                            .await
-                            .map_err(stream_error)?;
-                    }
-                    Ok(file)
-                },
-            )?;
+                        .map_err(stream_error)?;
+                }
+                Ok(file)
+            })?;
             // Scans, lease records and verification reads lack an independent
             // source digest. Never splice their prefix with a different version.
             if let Some(prefix) = &self.prefix {
@@ -204,13 +189,9 @@ impl SftpRead {
                 let mut buf = vec![0; left.min(256 * 1024) as usize];
                 while left != 0 {
                     let n = left.min(buf.len() as u64) as usize;
-                    block_with_timeout(
-                        conn.rt.handle(),
-                        conn.timeout,
-                        "check read prefix",
-                        None,
-                        async { file.read_exact(&mut buf[..n]).await.map_err(stream_error) },
-                    )?;
+                    session.block("check read prefix", async {
+                        file.read_exact(&mut buf[..n]).await.map_err(stream_error)
+                    })?;
                     checked.update(&buf[..n]);
                     left -= n as u64;
                 }
@@ -238,30 +219,28 @@ impl io::Read for SftpRead {
         }
         let mut reopens = 0;
         loop {
-            let conn = &self.connection;
-            let result =
-                block_with_timeout(conn.rt.handle(), conn.timeout, "SFTP read", None, async {
-                    if let (ReadPurpose::Transfer { parallel }, Some(original)) =
-                        (&mut self.purpose, self.original)
-                    {
-                        if *parallel && download::eligible(original.0, self.offset, buf.len()) {
-                            if self.ranges.is_none() {
-                                self.ranges = download::Window::open(
-                                    &self.session,
-                                    &conn.root_abs,
-                                    &self.path,
-                                    original,
-                                )
-                                .await?;
-                                *parallel = self.ranges.is_some();
-                            }
-                            if let Some(window) = &mut self.ranges {
-                                return window.read(&mut self.file, self.offset, buf).await;
-                            }
+            let result = self.session.block("SFTP read", async {
+                if let (ReadPurpose::Transfer { parallel }, Some(original)) =
+                    (&mut self.purpose, self.original)
+                {
+                    if *parallel && download::eligible(original.0, self.offset, buf.len()) {
+                        if self.ranges.is_none() {
+                            self.ranges = download::Window::open(
+                                &self.session.api,
+                                &self.connection.root_abs,
+                                &self.path,
+                                original,
+                            )
+                            .await?;
+                            *parallel = self.ranges.is_some();
+                        }
+                        if let Some(window) = &mut self.ranges {
+                            return window.read(&mut self.file, self.offset, buf).await;
                         }
                     }
-                    self.file.read(buf).await.map_err(stream_error)
-                });
+                }
+                self.file.read(buf).await.map_err(stream_error)
+            });
             match result {
                 Ok(n) => {
                     if n == 0 {
@@ -291,19 +270,12 @@ impl ReadStream for SftpRead {
         if self.offset != 0 || !self.original.is_some_and(|(size, _)| offset <= size) {
             return Err(refused("invalid source offset"));
         }
-        let conn = &self.connection;
-        block_with_timeout(
-            conn.rt.handle(),
-            conn.timeout,
-            "seek transfer source",
-            None,
-            async {
-                self.file
-                    .seek(SeekFrom::Start(offset))
-                    .await
-                    .map_err(stream_error)
-            },
-        )?;
+        self.session.block("seek transfer source", async {
+            self.file
+                .seek(SeekFrom::Start(offset))
+                .await
+                .map_err(stream_error)
+        })?;
         self.offset = offset;
         self.resumed_at = Some(offset);
         Ok(())
@@ -316,19 +288,12 @@ impl ReadStream for SftpRead {
         if self.offset != from || len == 0 || !self.original.is_some_and(|(size, _)| next <= size) {
             return Err(refused("invalid block range"));
         }
-        let conn = &self.connection;
-        block_with_timeout(
-            conn.rt.handle(),
-            conn.timeout,
-            "seek past matched block",
-            None,
-            async {
-                self.file
-                    .seek(SeekFrom::Start(next))
-                    .await
-                    .map_err(stream_error)
-            },
-        )?;
+        self.session.block("seek past matched block", async {
+            self.file
+                .seek(SeekFrom::Start(next))
+                .await
+                .map_err(stream_error)
+        })?;
         self.offset = next;
         Ok(())
     }
@@ -438,11 +403,11 @@ impl Upload {
         self.advance(0);
     }
 
-    pub fn write(&mut self, conn: &Connection, file: &mut File, buf: &[u8]) -> VfsResult<()> {
+    pub fn write(&mut self, session: &Session, file: &mut File, buf: &[u8]) -> VfsResult<()> {
         if self.enabled {
             self.pending.extend(buf);
         }
-        block_with_timeout(conn.rt.handle(), conn.timeout, "SFTP write", None, async {
+        session.block("SFTP write", async {
             for packet in buf.chunks(PACKET) {
                 file.write_all(packet).await.map_err(stream_error)?;
             }
@@ -454,15 +419,11 @@ impl Upload {
         Ok(())
     }
 
-    pub fn flush_before_copy(&mut self, conn: &Connection, file: &mut File) -> VfsResult<u64> {
+    pub fn flush_before_copy(&mut self, session: &Session, file: &mut File) -> VfsResult<u64> {
         if self.confirmed != self.start + self.pending.len() as u64 {
-            block_with_timeout(
-                conn.rt.handle(),
-                conn.timeout,
-                "flush before copy-data",
-                None,
-                async { file.flush().await.map_err(stream_error) },
-            )?;
+            session.block("flush before copy-data", async {
+                file.flush().await.map_err(stream_error)
+            })?;
             self.confirm();
         }
         Ok(self.confirmed)
@@ -482,11 +443,11 @@ impl Upload {
     pub fn reopen(
         &mut self,
         conn: &Connection,
-        failed: &Arc<SftpSession>,
+        failed: &Arc<Session>,
         path: &str,
         error: VfsError,
         reopens: usize,
-    ) -> VfsResult<(Arc<SftpSession>, File, u64)> {
+    ) -> VfsResult<(Arc<Session>, File, u64)> {
         if !self.enabled {
             return Err(error);
         }
@@ -499,7 +460,7 @@ impl Upload {
         path: &str,
         offset: u64,
         overlap: &[u8],
-    ) -> VfsResult<(Self, Arc<SftpSession>, File)> {
+    ) -> VfsResult<(Self, Arc<Session>, File)> {
         if overlap.len() as u64 != offset.min(OVERLAP as u64) {
             return Err(refused("invalid restart overlap"));
         }
@@ -514,11 +475,7 @@ impl Upload {
         Ok((upload, session, file))
     }
 
-    fn reconcile(
-        &mut self,
-        conn: &Connection,
-        path: &str,
-    ) -> VfsResult<(Arc<SftpSession>, File, u64)> {
+    fn reconcile(&mut self, conn: &Connection, path: &str) -> VfsResult<(Arc<Session>, File, u64)> {
         let (session, file, offset) = conn.read(|session| {
             // Windows OpenSSH accepts two write-only handles for copy-data,
             // but a read/write handle denies the other writer. Close the
@@ -531,12 +488,9 @@ impl Upload {
             } else {
                 OpenFlags::READ | OpenFlags::WRITE
             };
-            let (mut file, identity) = block_with_timeout(
-                conn.rt.handle(),
-                conn.timeout,
+            let (mut file, identity) = session.block(
                 "reopen staged upload",
-                None,
-                open_existing_stage(session, &conn.root_abs, path, flags, None, self.start),
+                open_existing_stage(&session.api, &conn.root_abs, path, flags, None, self.start),
             )?;
             let length = identity.0;
             let received = self.received(length)?;
@@ -546,54 +500,36 @@ impl Upload {
             let mut tail = vec![0; received.min(PACKET)];
             for expected in pending[..received].chunks(PACKET) {
                 let bytes = &mut tail[..expected.len()];
-                block_with_timeout(
-                    conn.rt.handle(),
-                    conn.timeout,
-                    "check staged bytes",
-                    None,
-                    async { file.read_exact(bytes).await.map_err(stream_error) },
-                )?;
+                session.block("check staged bytes", async {
+                    file.read_exact(bytes).await.map_err(stream_error)
+                })?;
                 if bytes != expected {
                     return Err(refused("staging bytes differ from the interrupted copy"));
                 }
             }
             if separate {
-                file = block_with_timeout(
-                    conn.rt.handle(),
-                    conn.timeout,
-                    "reopen SSH copy-data writer",
-                    None,
-                    async {
-                        file.shutdown().await.map_err(stream_error)?;
-                        let (writer, _) = open_existing_stage(
-                            session,
-                            &conn.root_abs,
-                            path,
-                            OpenFlags::WRITE,
-                            Some(identity),
-                            length,
-                        )
-                        .await?;
-                        Ok(writer)
-                    },
-                )?;
+                file = session.block("reopen SSH copy-data writer", async {
+                    file.shutdown().await.map_err(stream_error)?;
+                    let (writer, _) = open_existing_stage(
+                        &session.api,
+                        &conn.root_abs,
+                        path,
+                        OpenFlags::WRITE,
+                        Some(identity),
+                        length,
+                    )
+                    .await?;
+                    Ok(writer)
+                })?;
             }
             for missing in pending[received..].chunks(PACKET) {
-                block_with_timeout(
-                    conn.rt.handle(),
-                    conn.timeout,
-                    "continue upload",
-                    None,
-                    async { file.write_all(missing).await.map_err(stream_error) },
-                )?;
+                session.block("continue upload", async {
+                    file.write_all(missing).await.map_err(stream_error)
+                })?;
             }
-            block_with_timeout(
-                conn.rt.handle(),
-                conn.timeout,
-                "confirm resumed upload",
-                None,
-                async { file.flush().await.map_err(stream_error) },
-            )?;
+            session.block("confirm resumed upload", async {
+                file.flush().await.map_err(stream_error)
+            })?;
             Ok((session.clone(), file, length))
         })?;
         crate::log_info!(

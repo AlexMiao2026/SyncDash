@@ -7,6 +7,7 @@ use russh_sftp::client::{error::Error, Config, RawSftpSession};
 use russh_sftp::protocol::{OpenFlags, Packet, StatusCode, VERSION};
 
 use super::super::ReconnectGuard;
+use super::channel::Channel;
 use super::openssh::{self, Auxiliary};
 use super::{
     attrs_none, map_sftp_err, meta_of, Connection, VfsEntryKind, VfsError, VfsErrorKind, VfsResult,
@@ -14,6 +15,7 @@ use super::{
 
 pub(super) struct Copier {
     _process: tokio::process::Child,
+    channel: Channel,
     raw: RawSftpSession,
     source: String,
     stage: String,
@@ -122,6 +124,7 @@ impl Copier {
             None,
             async {
                 let Auxiliary { process, tx, rx } = openssh::auxiliary(conn, false).await?;
+                let (rx, channel) = Channel::observe(rx);
                 let raw = RawSftpSession::new_with_config(
                     tokio::io::join(rx, tx),
                     Config {
@@ -129,28 +132,34 @@ impl Copier {
                         ..Config::default()
                     },
                 );
-                let version = raw.init().await.map_err(map)?;
-                if version.version != VERSION
-                    || version.extensions.get("copy-data").map(String::as_str) != Some("1")
-                {
-                    return Err(VfsError::unsupported(
-                        "SSH copy-data support changed during Apply",
-                    ));
-                }
-                for (end, _) in suffix.match_indices('/') {
-                    let dir = &stage[..root.len() + end];
-                    if !raw.lstat(dir).await.map_err(map)?.attrs.is_dir() {
-                        return Err(invalid());
-                    }
-                }
-                verify_root(&raw, root, &guard).await?;
-                let (source, size) = open_file(&raw, source, OpenFlags::READ).await?;
-                let (stage, actual) = open_file(&raw, stage, OpenFlags::WRITE).await?;
-                if actual != offset || source == stage {
-                    return Err(invalid());
-                }
+                let (source, stage, size) = channel
+                    .watch(async {
+                        let version = raw.init().await.map_err(map)?;
+                        if version.version != VERSION
+                            || version.extensions.get("copy-data").map(String::as_str) != Some("1")
+                        {
+                            return Err(VfsError::unsupported(
+                                "SSH copy-data support changed during Apply",
+                            ));
+                        }
+                        for (end, _) in suffix.match_indices('/') {
+                            let dir = &stage[..root.len() + end];
+                            if !raw.lstat(dir).await.map_err(map)?.attrs.is_dir() {
+                                return Err(invalid());
+                            }
+                        }
+                        verify_root(&raw, root, &guard).await?;
+                        let (source, size) = open_file(&raw, source, OpenFlags::READ).await?;
+                        let (stage, actual) = open_file(&raw, stage, OpenFlags::WRITE).await?;
+                        if actual != offset || source == stage {
+                            return Err(invalid());
+                        }
+                        Ok((source, stage, size))
+                    })
+                    .await?;
                 Ok(Self {
                     _process: process,
+                    channel,
                     raw,
                     source,
                     stage,
@@ -171,7 +180,11 @@ impl Copier {
         packet.extend(length.to_be_bytes());
         put_handle(&mut packet, &self.stage);
         packet.extend(to.to_be_bytes());
-        match self.raw.extended("copy-data", packet).await.map_err(map)? {
+        let reply = self
+            .channel
+            .watch(async { self.raw.extended("copy-data", packet).await.map_err(map) })
+            .await?;
+        match reply {
             Packet::Status(status) if status.status_code == StatusCode::Ok => Ok(()),
             Packet::Status(status) => Err(map_sftp_err(
                 &format!("SSH copy-data at byte {to}"),
@@ -182,9 +195,13 @@ impl Copier {
     }
 
     pub async fn close(self) -> VfsResult<()> {
-        self.raw.close(&self.stage).await.map_err(map)?;
-        self.raw.close(&self.source).await.map_err(map)?;
-        self.raw.close_session().map_err(map)
+        self.channel
+            .watch(async {
+                self.raw.close(&self.stage).await.map_err(map)?;
+                self.raw.close(&self.source).await.map_err(map)?;
+                self.raw.close_session().map_err(map)
+            })
+            .await
     }
 }
 

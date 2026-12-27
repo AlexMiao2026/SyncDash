@@ -29,6 +29,8 @@ const APP_COMMANDS: &[&str] = &[
     "connection_timeline",
     "probe_connections",
     "shared_history",
+    "inspect_storage",
+    "maintain_history",
     "reveal_log_location",
     "get_settings",
     "pick_log_directory",
