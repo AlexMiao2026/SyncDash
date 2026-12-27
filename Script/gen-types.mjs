@@ -6,17 +6,22 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Run } from "./testing/run-history.mjs";
 import { scratch as createScratch, removeScratch } from "./testing/scratch.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const genDir = join(repoRoot, "Dev", "typescript", "core", "types", "generated");
-const checkOnly = process.argv.includes("--check");
-const scratch = checkOnly ? createScratch("SyncDash", "syncdash-types-") : null;
-const outputDir = scratch
-  ? join(scratch, "Dev", "typescript", "core", "types", "generated")
-  : genDir;
+const args = process.argv.slice(2);
+const checkOnly = args.includes("--check");
+const previews = ["--help", "-h", "--version", "-v", "-V", "--dry-run", "--preview", "--plan", "--list", "--no-run"];
+if (args.some(arg => previews.includes(arg))) {
+  console.log("Usage: node Script/gen-types.mjs [--check]");
+  console.log(checkOnly ? "Check generated bindings against Rust exports." : "Generate TypeScript bindings from Rust.");
+  process.exit(0);
+}
+if (args.some(arg => arg !== "--check")) throw new Error("Expected only the optional --check flag");
 
-function run(args) {
+function run(args, scratch) {
   execFileSync("cargo", args, {
     cwd: repoRoot,
     stdio: "inherit",
@@ -54,9 +59,12 @@ function typeFiles(directory) {
   return readdirSync(directory).filter((name) => name.endsWith(".ts")).sort();
 }
 
-try {
+function exportBindings(scratch) {
+  const outputDir = scratch
+    ? join(scratch, "Dev", "typescript", "core", "types", "generated")
+    : genDir;
   console.log("[1/2] exporting Rust wire types …");
-  run(["test", "--workspace", "--quiet", "--lib", "--bins", "--features", "export-types", "export_bindings"]);
+  run(["test", "--workspace", "--quiet", "--lib", "--bins", "--features", "export-types", "export_bindings"], scratch);
 
   console.log("[2/2] sanitizing generated output …");
   let touched = 0;
@@ -86,6 +94,23 @@ try {
   } else {
     console.log(`done: ${files.length} types, ${touched} needed sanitizing.`);
   }
-} finally {
-  if (scratch) removeScratch(scratch);
 }
+
+// Selected tests and full suites already own their history record.
+const parent = /^[A-Za-z0-9_-]{1,96}$/.test(process.env.RUN_HISTORY_PARENT_ID ?? "");
+const history = parent ? undefined : new Run(repoRoot, "syncdash", {
+  kind: checkOnly ? "test" : "build", stage: checkOnly ? "gen:types:check" : "gen:types",
+});
+if (history) console.log("Bindings run", history.runId);
+try {
+  const scratch = checkOnly ? createScratch("SyncDash", "syncdash-types-") : null;
+  try {
+    exportBindings(scratch);
+  } finally {
+    if (scratch) removeScratch(scratch);
+  }
+} catch (error) {
+  history?.finish("failed", { exitCode: 1 });
+  throw error;
+}
+history?.finish("passed", { exitCode: 0 });

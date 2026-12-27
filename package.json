@@ -23,8 +23,8 @@
     "test:frontend": "node --experimental-strip-types tools/builder/testing/npm-test.mjs",
     "test:frontend:audit": "node --experimental-strip-types tools/builder/testing/npm-test.mjs",
     "test:all": "node --experimental-strip-types tools/builder/testing/npm-test.mjs",
-    "gen:types": "node --experimental-strip-types tools/builder/testing/npm-test.mjs",
-    "gen:types:check": "node --experimental-strip-types tools/builder/testing/npm-test.mjs",
+    "gen:types": "node Script/gen-types.mjs",
+    "gen:types:check": "node Script/gen-types.mjs --check",
     "check:cross": "node --experimental-strip-types tools/builder/testing/npm-test.mjs"
   },
   "dependencies": {

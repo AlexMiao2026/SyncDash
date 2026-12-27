@@ -199,7 +199,10 @@ build under `tools/builder/running-history/`.
 Set `RUN_HISTORY_SOURCE=codex` or `claude` for agent runs. Wrap uncovered direct checks
 once with the shared `0_devControl/test_support/run_history.py` recorder.
 Standalone `npm run build` and `npm run dev` record frontend runs. Under Builder they
-inherit the adapter record. The manually dispatched Linux CLI workflow records
+inherit the adapter record. Vite version queries use the root command.
+Direct and npm calls to `Script/gen-types.mjs` record generation as a build and
+`--check` as a test. Both reuse an enclosing run. Help and plan requests skip Cargo.
+The manually dispatched Linux CLI workflow records
 build, smoke and packaging steps and prints their run IDs in the job log.
 
 History cannot authorize a checkpoint or replace a task receipt. A no-change or review-only

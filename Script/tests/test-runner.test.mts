@@ -202,7 +202,11 @@ test('npm verification scripts use one recorder and plan without running a comma
   const entry = 'tools/builder/testing/npm-test.mjs';
   const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
   for (const alias of Object.keys(suites)) {
-    assert.equal(scripts[alias], 'node --experimental-strip-types ' + entry);
+    if (alias === 'gen:types' || alias === 'gen:types:check') {
+      assert.equal(scripts[alias], ['node', ...suites[alias][0].slice(2)].join(' '));
+    } else {
+      assert.equal(scripts[alias], 'node --experimental-strip-types ' + entry);
+    }
   }
   for (const dir of ['tools/builder/testing', 'Script/testing', 'node_modules/typescript/bin']) {
     mkdirSync(join(root, dir), { recursive: true });
@@ -266,7 +270,14 @@ test('frontend builds and dev preserve Vite arguments and inherit Builder histor
     return spawnSync(process.execPath, [resolve(entry), stage, ...args], { cwd: root, encoding: 'utf8',
       env: { ...process.env, RUN_HISTORY_DIR: mirror, RUN_HISTORY_PARENT_ID: parent } });
   }
-  assert.equal(invoke('build', undefined, '--plan').status, 0);
+  for (const parent of [undefined, 'builder']) {
+    for (const flag of ['--version', '-v']) {
+      assert.equal(invoke('build', parent, '--mode', 'qa', flag).stdout.trim(), '["--version"]');
+      assert.equal(invoke('dev', parent, 'build', flag).stdout.trim(), '["--version"]');
+    }
+    assert.equal(invoke('build', parent, '--', '-h').stdout.trim(), '["build","--help"]');
+    assert.equal(invoke('build', parent, '--plan').stdout.trim(), 'Vite frontend build');
+  }
   assert.equal(invoke('dev', 'builder', '--port', '5173').stdout.trim(), '["--port","5173"]');
   assert.equal(invoke('build', 'builder', '--mode', 'qa').stdout.trim(), '["build","--mode","qa"]');
   assert.equal(existsSync(mirror), false);
@@ -281,4 +292,50 @@ test('frontend builds and dev preserve Vite arguments and inherit Builder histor
   });
   assert.deepEqual(records.map(r => [r.stage, r.kind, r.status]).sort(),
     [['build', 'build', 'passed'], ['dev', 'build', 'failed']]);
+});
+
+test('binding generation previews skip Cargo and standalone checks and builds record once', (t) => {
+  const root = scratch('SyncDash', 'bindings-history-');
+  t.after(() => removeScratch(root));
+  const mirror = join(root, 'mirror');
+  mkdirSync(join(root, 'Script/testing'), { recursive: true });
+  for (const file of ['Script/gen-types.mjs', 'Script/testing/run-history.mjs', 'Script/testing/scratch.mjs']) {
+    copyFileSync(file, join(root, file));
+  }
+  writeFileSync(join(root, 'cargo.mjs'), `
+    import child from 'node:child_process';
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    import { syncBuiltinESMExports } from 'node:module';
+    child.execFileSync = (program, args, options) => {
+      if (program !== 'cargo' || !args.includes('export_bindings')) throw new Error(program);
+      writeFileSync('invoked', 'yes');
+      const dir = join(options.env.TS_RS_EXPORT_DIR, '../Dev/typescript/core/types/generated');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'Demo.ts'), 'export type Demo = string;');
+    };
+    syncBuiltinESMExports();
+  `);
+  function invoke(parent: string | undefined, ...args: string[]) {
+    const result = spawnSync(process.execPath, ['--import', './cargo.mjs', 'Script/gen-types.mjs', ...args], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, RUN_HISTORY_DIR: mirror, RUN_HISTORY_PARENT_ID: parent },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  }
+  for (const flag of ['--help', '--plan', '--version', '--dry-run']) {
+    assert.match(invoke(undefined, flag), /Usage:/);
+    assert.match(invoke('parent', '--check', flag), /Usage:/);
+  }
+  assert.equal(existsSync(join(root, 'invoked')), false);
+  assert.equal(existsSync(mirror), false);
+  assert.match(invoke(undefined), /done: 1 types/);
+  assert.match(invoke(undefined, '--check'), /1 generated types are current/);
+  invoke('parent');
+  invoke('parent', '--check');
+  const files = readdirSync(mirror, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.json'));
+  assert.equal(files.length, 2);
+  const records = files.map(f => JSON.parse(readFileSync(join(mirror, f), 'utf8')));
+  assert.deepEqual(records.map(r => [r.stage, r.kind, r.status]).sort(),
+    [['gen:types', 'build', 'passed'], ['gen:types:check', 'test', 'passed']]);
 });
