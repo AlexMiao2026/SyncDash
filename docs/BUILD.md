@@ -27,6 +27,10 @@ The [webview audit](../Script/audits/frontend-dist.audit.mts) compares the compl
 against an in-memory Vite build. Mac desktop tiers can still embed these files without Node.
 The installer path runs the Tauri frontend hook. Keep release qualification separate from packaging.
 
+Local Mac packages use Tauri’s ad hoc signing identity. The signature seals the complete
+app bundle, including the property list and resources. Builder checks the signature
+before publication. This local signing mode does not provide Developer ID notarization.
+
 ## Project commands
 
 
