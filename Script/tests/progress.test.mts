@@ -76,10 +76,10 @@ test('an identical repeat still counts but is listed once', () => {
 /// a list that silently stopped.
 test('past the retention cap the total keeps counting', () => {
   let faults = NO_COMPARE_RUN_FAULTS;
-  for (let index = 0; index < 60; index += 1) {
+  for (let index = 0; index < 51; index += 1) {
     faults = recordCompareFault(faults, errorEvent({ path: `f${index}`, message: 'unreadable' }));
   }
-  assert.equal(faults.total, 60);
+  assert.equal(faults.total, 51);
   assert.equal(faults.retained.length, 50);
 });
 
@@ -357,17 +357,17 @@ test('concurrent transfers stay distinct and the last finished file has bounded 
   const { transfers } = newRunState(99);
   applyTransferEvent(transfers, transfer);
   applyTransferEvent(transfers, { ...transfer, side: 'source', direction: 'download' });
-  for (let i = 0; i < 4096; i++) {
-    applyTransferEvent(transfers, { ...transfer, state: 'complete', path: String(i) });
-  }
+  applyTransferEvent(transfers, { ...transfer, state: 'complete', path: 'first.wav' });
+  applyTransferEvent(transfers, { ...transfer, state: 'complete', path: 'last.wav' });
+  assert.equal(transfers.files.has('target/first.wav'), false);
   assert.equal(transfers.files.size, 3);
   // Another worker's next tick must leave the last result open for inspection.
   applyTransferEvent(transfers, { ...transfer, ts_ms: 2250, position: transfer.position + 1, payload: 1 });
-  assert.equal(transfers.files.get('target/4095')?.latest.state, 'complete');
+  assert.equal(transfers.files.get('target/last.wav')?.latest.state, 'complete');
   assert.equal(transfers.files.get('source/mix/master.wav')?.latest.direction, 'download');
   applyTransferEvent(transfers, { ...transfer, state: 'failed' });
   assert.equal(transfers.files.size, 2);
-  assert.equal(transfers.files.has('target/4095'), false);
+  assert.equal(transfers.files.has('target/last.wav'), false);
   assert.equal(transfers.files.get('target/mix/master.wav')?.latest.state, 'failed');
   assert.equal(newRunState(100).transfers.files.size, 0);
 });

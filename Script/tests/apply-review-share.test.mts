@@ -5,14 +5,16 @@ import {
   formatPlanShare,
   planShare,
   planShareIsHigh,
+  summarizeApplyReview,
 } from '#ui/features/apply-review/model/applyReviewTotals.ts';
+import type { PlanDto } from '#core/domain/compare/plan.ts';
 
 test('a share is only meaningful against entries the target actually holds', () => {
   assert.equal(planShare(60, 100), 0.6);
   // Nothing to measure, and nothing measured: neither may become a fabricated 0%.
   assert.equal(planShare(0, 100), null);
   assert.equal(planShare(60, 0), null);
-  assert.equal(formatPlanShare(0, 100), '');
+  assert.equal(formatPlanShare(60, 0), '');
   assert.equal(formatPlanShare(60, 100), '60% of target');
 });
 
@@ -25,16 +27,23 @@ test('the highlight fires at the configured share and the job can switch it off'
   assert.equal(planShareIsHigh(100, 100, 1), false);
 });
 
-/// A first mirror onto a near-empty disk is thousands of copies against a couple of entries. Only
-/// operations that displace something belong in a share, so the caller passes updates rather than
-/// copies — passing the write total reported "792350% of target" and colored a safe run red.
+// Counting copies as overwrites once reported 792350% for a first mirror.
 test('a first mirror onto a near-empty target reports no displacement', () => {
-  const copies = 15_847;
-  const updates = 0;
-  const targetEntries = 2;
-
-  assert.equal(planShareIsHigh(updates, targetEntries, 0.5), false);
-  assert.equal(formatPlanShare(updates, targetEntries), '');
-  // The arithmetic that produced the bad number is still arithmetic; it just is not what we ask.
-  assert.equal(Math.round((planShare(copies, targetEntries) ?? 0) * 100), 792_350);
+  const plan: PlanDto = {
+    owner: {} as PlanDto['owner'],
+    header: { source_entries: 2, target_entries: 1, conflict_count: 0 } as PlanDto['header'],
+    ops: [
+      { side: 'target', action: 'copy', path: 'a', reason: 'fixture' },
+      { side: 'target', action: 'copy', path: 'b', reason: 'fixture' },
+    ],
+    metas: [null, null],
+    identical_count: 0,
+    identical_bytes: 0,
+    mtime_window_ms: 2000,
+  };
+  const totals = summarizeApplyReview(plan, [0, 1], [false, false], [true, true]);
+  assert.equal(totals.copyCount, 2);
+  assert.equal(totals.updateCount, 0);
+  assert.equal(planShareIsHigh(totals.updateCount, totals.targetEntries, 0.5), false);
+  assert.equal(formatPlanShare(totals.updateCount, totals.targetEntries), '');
 });

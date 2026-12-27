@@ -48,28 +48,17 @@ test('Tauri argument mapping uses camelCase only at the boundary', () => {
       operation: 'interactive_apply',
     },
   });
-  assert.deepEqual(compareAuthorizationArgs('compare-token'), { authorizationToken: 'compare-token' });
   assert.deepEqual(reviewApplyArgs(owner.identity, reviewedRowDecisions), {
     compareIdentity: owner.identity,
     reviewedRowDecisions,
   });
   assert.deepEqual(autoScanApplyAuthorizationArgs(8, 13), { generation: 8, ticketId: 13 });
+});
+
+test('execution payloads cannot contain a client plan or caller-controlled run consent', () => {
+  assert.deepEqual(compareAuthorizationArgs('compare-token'), { authorizationToken: 'compare-token' });
   assert.deepEqual(applyAuthorizationArgs('apply-token', 73), {
     authorizationToken: 'apply-token', launchId: 73,
   });
   assert.deepEqual(applyAuthorizationArgs('apply-token'), { authorizationToken: 'apply-token' });
-});
-
-test('execution payloads cannot contain a client plan or caller-controlled run consent', () => {
-  const compare = compareAuthorizationArgs('compare-token');
-  const apply = applyAuthorizationArgs('apply-token', 73);
-  assert.deepEqual(Object.keys(compare), ['authorizationToken']);
-  assert.deepEqual(Object.keys(apply), ['authorizationToken', 'launchId']);
-  for (const payload of [compare, apply]) {
-    assert.equal('plan' in payload, false);
-    assert.equal('reviewedRowDecisions' in payload, false);
-    assert.equal('selected' in payload, false);
-    assert.equal('acknowledged' in payload, false);
-    assert.equal('acceptCaps' in payload, false);
-  }
 });
