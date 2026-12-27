@@ -75,10 +75,10 @@ def run(action, directory, nonce, count):
     base = Path(directory)
     windows = sys.platform == "win32"
     if not base.is_absolute() or (windows and base != Path(
-            "D:/Code/0_temporary/testing/SyncDash", "ssh-files-" + nonce)):
+            "D:/Code/0_tmp/testing/SyncDash", "ssh-files-" + nonce)):
         raise ValueError("Unexpected test directory")
     for parent in reversed(base.parents):
-        if windows and action == "prepare" and parent.name in {"0_temporary", "testing", "SyncDash"}:
+        if windows and action == "prepare" and parent.name in {"0_tmp", "testing", "SyncDash"}:
             parent.mkdir(exist_ok=True)
         checked(parent)
     if windows and action == "prepare":

@@ -26,6 +26,7 @@ function create(project, prefix, category) {
       || typeof prefix !== "string" || !/^[\w-]+$/.test(prefix)) {
     throw new Error("Invalid scratch name");
   }
+  const relative = join("0_tmp", category, project);
   const mac = process.platform === "darwin";
   if (!mac && process.platform !== "win32") return mkdtempSync(join(realpathSync(tmpdir()), prefix));
 
@@ -33,17 +34,18 @@ function create(project, prefix, category) {
     if (mac) {
       const volume = lstatSync("/Volumes/APFS");
       if (!volume.isDirectory() || volume.dev === statSync("/Volumes").dev) throw new Error("APFS is not mounted");
-      return allocate(join("/Volumes/APFS/AI testing", project), prefix);
+      return allocate(join("/Volumes/APFS", relative), prefix);
     }
-    return allocate(join("D:/Code/0_temporary", category, project), prefix);
+    return allocate(join("D:/Code", relative), prefix);
   } catch (error) {
     const local = process.env.LOCALAPPDATA;
     if (!mac && (!local || !/^[A-Za-z]:[\\/]/.test(local))) {
       throw new Error("Expected an absolute LOCALAPPDATA", { cause: error });
     }
-    const fallback = mac ? join(homedir(), "Code/0_temporary", category, project) : join(local, "AI testing", project);
-    console.error("Cannot allocate scratch (" + error.message + "). Trying " + fallback);
-    return allocate(fallback, prefix);
+    const fallback = mac ? join(homedir(), "Code") : local;
+    const parent = join(fallback, relative);
+    console.error("Cannot allocate scratch (" + error.message + "). Trying " + parent);
+    return allocate(parent, prefix);
   }
 }
 

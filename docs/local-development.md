@@ -140,7 +140,7 @@ without modifying the previous partial.
 
 For the [many-file test](../Script/performance/ssh-files.mjs), use a trusted `win`
 OpenSSH alias, Python 3 on both hosts and a Mac CLI that matches the checkout. The script
-creates fresh folders on the Mac and under `D:/Code/0_temporary/testing/SyncDash/`.
+creates fresh folders on the Mac and under `D:/Code/0_tmp/testing/SyncDash/`.
 It creates 2,048 random files per side, including empty files and Unicode names. After
 128 copies it stops only the SFTP child of this test. It requires automatic recovery,
 identical path and SHA-256 manifests, no private stages and a clean, read-only Compare.

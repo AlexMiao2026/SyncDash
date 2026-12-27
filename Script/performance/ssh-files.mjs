@@ -28,7 +28,7 @@ assert.ok(Number.isInteger(interrupt) && interrupt >= 0 && interrupt < count * 2
 
 const fixture = readFileSync(new URL('./ssh-files.py', import.meta.url), 'utf8');
 const nonce = randomUUID().replaceAll('-', '');
-const windows = 'D:/Code/0_temporary/testing/SyncDash/ssh-files-' + nonce;
+const windows = 'D:/Code/0_tmp/testing/SyncDash/ssh-files-' + nonce;
 const mac = scratch('SyncDash', 'ssh-files-');
 const job = join(mac, 'sync.toml');
 const history = join(mac, 'history.jsonl');
