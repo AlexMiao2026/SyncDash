@@ -5,6 +5,7 @@ import { parseMatrix, policyFile, replayExamples, select, type Matrix } from './
 export const help = [
   'npm run test:plan -- [options]     Preview selected checks and missing requirements',
   'npm run test:changed -- [options]  Run the selected local checks',
+  '  --path FILE (repeatable)   --node edit|commit|push|release',
   '  --stage classify|iterate|handoff|publish|milestone (default handoff)',
   '  --base REF (default HEAD)   --staged (implied by publish)',
   '  --module OWNER (repeatable, restricts only iteration)   --level 0|1|2|3',
@@ -17,6 +18,7 @@ export const help = [
 export function options(args: string[]) {
   const { values } = parseArgs({ args, options: {
     stage: { type: 'string', default: 'handoff' }, base: { type: 'string', default: 'HEAD' },
+    node: { type: 'string', default: 'edit' }, path: { type: 'string', multiple: true },
     staged: { type: 'boolean' }, level: { type: 'string', default: '0' },
     module: { type: 'string', multiple: true }, flag: { type: 'string', multiple: true },
     reviewed: { type: 'boolean' }, 'tooling-only': { type: 'string' }, 'allow-full': { type: 'boolean' },
@@ -24,6 +26,14 @@ export function options(args: string[]) {
     json: { type: 'boolean' }, task: { type: 'string' },
   } });
   if (!/^[0-3]$/.test(values.level)) throw new Error('Expected --level 0 through 3');
+  if (!['edit', 'commit', 'push', 'release'].includes(values.node)) throw new Error('Unknown checkpoint node');
+  if (values.node === 'release') {
+    if (!['handoff', 'milestone'].includes(values.stage)) throw new Error('Release requires a milestone');
+    values.stage = 'milestone';
+  }
+  if (values.path && (values.staged || values.stage === 'publish' || values.base !== 'HEAD')) {
+    throw new Error('Choose named paths or a Git scope');
+  }
   if (values.task !== undefined && !/^[\w.-]{1,64}$/.test(values.task)) throw new Error('Invalid task ID');
   return {
     ...values, stage: values.stage, staged: !!values.staged || values.stage === 'publish',

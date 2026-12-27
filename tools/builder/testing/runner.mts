@@ -1,3 +1,4 @@
+import { suites } from './suites.mts';
 import { spawnSync } from 'node:child_process';
 import { executeNode, resolveNode, type NodeGroup } from './node.mts';
 import { executeRust, parseRustSelector, resolveRust, rustTargets, type RustGroup } from './rust.mts';
@@ -53,11 +54,8 @@ export function discover(checks: string[], files: string[], matrix: Matrix, invo
 
 type Inventory = ReturnType<typeof discover>;
 
-function npm(script: 'test:all' | 'gen:types:check' | 'typecheck', invoke: Run) {
-  // npm.cmd is a batch file on Windows. Use the running npm CLI through Node on every host.
-  const cli = process.env.npm_execpath;
-  if (!cli) throw new Error('Use npm run test:changed to execute package checks');
-  return invoke(process.execPath, [cli, 'run', script]);
+function runSuite(script: 'test:all' | 'gen:types:check' | 'typecheck', invoke: Run) {
+  return suites[script].map(([, program, ...args]) => invoke(program, args)).join('\n');
 }
 
 export function bindingCount(output: string) {
@@ -111,9 +109,9 @@ export function execute(checks: string[], inventory: Inventory, invoke: Run = ru
       check(s, () => invoke('cargo', ['clippy', '--locked', '-p', crate, '--all-targets', '--no-deps', '--', '-D', 'warnings']));
     }
   }
-  if (checks.includes('typecheck')) check('typecheck', () => npm('typecheck', invoke));
-  if (checks.includes('full')) return check('full', () => verifyFull(npm('test:all', invoke), inventory));
-  const bindings = checks.includes('bindings') ? check('bindings', () => bindingCount(npm('gen:types:check', invoke))) : 0;
+  if (checks.includes('typecheck')) check('typecheck', () => runSuite('typecheck', invoke));
+  if (checks.includes('full')) return check('full', () => verifyFull(runSuite('test:all', invoke), inventory));
+  const bindings = checks.includes('bindings') ? check('bindings', () => bindingCount(runSuite('gen:types:check', invoke))) : 0;
   let passed = 0;
   if (inventory.rust.length) passed += check('Rust tests', () => executeRust(inventory.rust, invoke));
   if (inventory.node.length) passed += check('Node tests', () => executeNode(inventory.node, invoke));

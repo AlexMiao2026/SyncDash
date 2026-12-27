@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
-import { readChanges } from '../testing/changes.mts';
-import { unchanged } from '../testing/evidence.mts';
-import { discover, execute, verifyFull } from '../testing/runner.mts';
+import { readChanges } from '../../tools/builder/testing/changes.mts';
+import { unchanged } from '../../tools/builder/testing/evidence.mts';
+import { discover, execute, verifyFull } from '../../tools/builder/testing/runner.mts';
 import { removeScratch, scratch } from '../testing/scratch.mjs';
-import { readMatrix } from '../testing/selection.mts';
+import { suites } from '../../tools/builder/testing/suites.mts';
+import { readMatrix } from '../../tools/builder/testing/selection.mts';
 
 const inventory = {
   rust: [{ target: 'core', names: ['pipeline::one'] }],
@@ -26,7 +27,7 @@ const output = [
 test('the CLI only previews requested cases and denies unauthorized full execution', () => {
   function invoke(...args: string[]) {
     const result = spawnSync(process.execPath, [
-      '--experimental-strip-types', 'Script/testing/cli.mts', ...args, '--json',
+      '--experimental-strip-types', 'tools/builder/testing/cli.mts', ...args, '--json',
     ], { encoding: 'utf8' });
     return { code: result.status, data: JSON.parse(result.stdout) };
   }
@@ -53,20 +54,17 @@ test('full regression checks exact Rust and Node names and rejects missing evide
 
 test('a full run keeps typechecking and avoids executing selected groups twice', () => {
   const calls: string[] = [];
-  const original = process.env.npm_execpath;
-  try {
-    process.env.npm_execpath = 'npm-cli.js';
-    const result = execute(['full', 'typecheck'], inventory, (program, args) => {
-      assert.equal(program, process.execPath);
-      calls.push(args.at(-1)!);
+  const result = execute(['full', 'typecheck'], inventory, (program, args) => {
+    if (program === 'cargo') {
+      calls.push('cargo');
       return output;
-    });
-    assert.equal(result.passed, 2);
-    assert.deepEqual(calls, ['typecheck', 'test:all']);
-  } finally {
-    if (original === undefined) delete process.env.npm_execpath;
-    else process.env.npm_execpath = original;
-  }
+    }
+    assert.equal(program, process.execPath);
+    calls.push(args.at(-1)!);
+    return '';
+  });
+  assert.equal(result.passed, 2);
+  assert.deepEqual(calls, ['--noEmit', '--check', 'cargo', 'Script/tests/*.test.mts', 'Script/audits/*.audit.mts']);
 });
 
 test('log parsing discovery stays local and never starts Cargo', () => {
@@ -92,7 +90,7 @@ test('history follows the verification result independently of receipts and prev
   const mirror = join(root, 'mirror');
   const local = join(root, 'tools/testing/running-history');
   const input = join(root, 'Script/tests/example.test.mts');
-  for (const dir of ['docs', 'Script/tests', 'Script/audits']) mkdirSync(join(root, dir), { recursive: true });
+  for (const dir of ['tools/builder/testing', 'Script/tests', 'Script/audits']) mkdirSync(join(root, dir), { recursive: true });
   const matrix = {
     schema: 1, examples: [{}], additive_checks: [], requires_impact_review: [],
     rules: {
@@ -101,7 +99,7 @@ test('history follows the verification result independently of receipts and prev
     },
     flags: { platform: { floor: 1, separate: ['native-host'] } },
   };
-  writeFileSync(join(root, 'docs/testing-matrix.json'), JSON.stringify(matrix));
+  writeFileSync(join(root, 'tools/builder/testing/matrix.json'), JSON.stringify(matrix));
   // Expose just the synthetic input to discovery and keep task receipts in scratch.
   writeFileSync(join(root, 'git.mjs'), `
     import child from 'node:child_process';
@@ -122,7 +120,7 @@ test('history follows the verification result independently of receipts and prev
   const seen = new Set<string>();
   function invoke(mode: string, ...args: string[]) {
     const result = spawnSync(process.execPath, [
-      '--experimental-strip-types', '--import', './git.mjs', resolve('Script/testing/cli.mts'), mode, '--json', ...args,
+      '--experimental-strip-types', '--import', './git.mjs', resolve('tools/builder/testing/cli.mts'), mode, '--json', ...args,
     ], { cwd: root, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined,
       RUN_HISTORY_DIR: mirror, RUN_HISTORY_PARENT_ID: 'fixture' } });
     const report = JSON.parse(result.stdout);
@@ -162,6 +160,7 @@ test('history follows the verification result independently of receipts and prev
   assert.equal(first.report.status, 'PASS');
   assert.equal(first.record.status, 'passed');
   assert.equal(first.record.results.passed, 1);
+  assert.deepEqual(first.record.modules, ['ui:example']);
   const second = invoke('changed', '--task', 'private');
   assert.equal(second.report.reused, true);
   assert.equal(second.record.status, 'reused');
@@ -178,4 +177,108 @@ test('history follows the verification result independently of receipts and prev
   assert.equal(failure.report.status, 'FAIL');
   assert.equal(failure.record.status, 'failed');
   assert.equal(failure.record.steps.at(-1).status, 'failed');
+});
+
+test('named paths keep commit and push focused and defer Rust discovery even at release', () => {
+  for (const node of ['edit', 'commit', 'push', 'release']) {
+    const result = spawnSync(process.execPath, [
+      '--experimental-strip-types', 'tools/builder/testing/cli.mts', 'plan', '--node', node,
+      '--path', 'Dev/src/workflow/pipeline/compare/matching.rs', '--json',
+    ], { encoding: 'utf8' });
+    const plan = JSON.parse(result.stdout);
+    assert.equal(result.status, 0, plan.detail);
+    assert.equal(plan.rows.length, 1);
+    assert.equal(plan.inventory, undefined);
+    assert.equal(plan.level, node === 'release' ? 3 : 2);
+    assert.equal(plan.checks.includes('full'), node === 'release');
+  }
+});
+
+test('npm verification scripts use one recorder and plan without running a command', (t) => {
+  const root = scratch('SyncDash', 'npm-history-');
+  t.after(() => removeScratch(root));
+  const mirror = join(root, 'mirror');
+  const local = join(root, 'tools/testing/running-history');
+  const entry = 'tools/builder/testing/npm-test.mjs';
+  const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
+  for (const alias of Object.keys(suites)) {
+    assert.equal(scripts[alias], 'node --experimental-strip-types ' + entry);
+  }
+  for (const dir of ['tools/builder/testing', 'Script/testing', 'node_modules/typescript/bin']) {
+    mkdirSync(join(root, dir), { recursive: true });
+  }
+  for (const file of [entry, 'tools/builder/testing/suites.mts', 'Script/testing/test-alias.mjs',
+    'Script/testing/run-history.mjs']) copyFileSync(file, join(root, file));
+  const invoke = (alias: string, ...args: string[]) => spawnSync(process.execPath,
+    ['--experimental-strip-types', entry, ...args], { cwd: root, encoding: 'utf8', env: {
+      ...process.env, RUN_HISTORY_DIR: mirror, npm_execpath: 'fixture', npm_lifecycle_event: alias,
+    } });
+  const preview = invoke('test:all', '--plan');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.deepEqual(preview.stdout.trim().split(/\r?\n/), suites['test:all'].map(([name]) => name));
+  assert.equal(existsSync(mirror), false);
+  writeFileSync(join(root, 'node_modules/typescript/bin/tsc'), "process.exitCode = process.argv[2] === '--noEmit' ? 0 : 1;");
+  const result = invoke('typecheck');
+  assert.equal(result.status, 0, result.stderr);
+  const files = readdirSync(mirror, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.json'));
+  assert.equal(files.length, 1);
+  const text = readFileSync(join(mirror, files[0]), 'utf8');
+  assert.equal(text, readFileSync(join(local, files[0]), 'utf8'));
+  assert.equal(JSON.parse(text).status, 'passed');
+});
+
+test('Linux workflow records each shell step and propagates failure', (t) => {
+  if (process.platform === 'win32') return;
+  const root = scratch('SyncDash', 'ci-history-');
+  t.after(() => removeScratch(root));
+  const workflow = readFileSync('.github/workflows/builder.yml', 'utf8');
+  const mirror = join(root, 'mirror');
+  const script = join(root, 'fixture.sh');
+  for (const stage of ['build', 'smoke', 'package']) {
+    assert.ok(workflow.includes('shell: node tools/builder/ci.mjs ' + stage + ' {0}'));
+    const fails = stage === 'smoke';
+    writeFileSync(script, fails ? 'false | true\nexit 0\n' : 'exit 0\n');
+    const result = spawnSync(process.execPath, [resolve('tools/builder/ci.mjs'), stage, script], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, RUN_HISTORY_DIR: mirror, GITHUB_SHA: 'a'.repeat(40) },
+    });
+    assert.equal(result.status, fails ? 1 : 0, result.stderr);
+  }
+  const files = readdirSync(mirror, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.json'));
+  assert.equal(files.length, 3);
+  const records = files.map(f => JSON.parse(readFileSync(join(mirror, f), 'utf8')));
+  assert.deepEqual(records.map(r => [r.stage, r.kind, r.status]).sort(),
+    [['build', 'build', 'passed'], ['package', 'build', 'passed'], ['smoke', 'test', 'failed']]);
+});
+
+test('frontend builds and dev preserve Vite arguments and inherit Builder history', (t) => {
+  const root = scratch('SyncDash', 'frontend-history-');
+  t.after(() => removeScratch(root));
+  const mirror = join(root, 'mirror');
+  const entry = 'tools/builder/frontend.mjs';
+  const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
+  mkdirSync(join(root, 'node_modules/vite/bin'), { recursive: true });
+  writeFileSync(join(root, 'node_modules/vite/bin/vite.js'), `
+    console.log(JSON.stringify(process.argv.slice(2)));
+    if (process.argv.includes('fail')) process.exitCode = 7;
+  `);
+  function invoke(stage: string, parent: string | undefined, ...args: string[]) {
+    assert.equal(scripts[stage], 'node ' + entry + ' ' + stage);
+    return spawnSync(process.execPath, [resolve(entry), stage, ...args], { cwd: root, encoding: 'utf8',
+      env: { ...process.env, RUN_HISTORY_DIR: mirror, RUN_HISTORY_PARENT_ID: parent } });
+  }
+  assert.equal(invoke('build', undefined, '--plan').status, 0);
+  assert.equal(invoke('dev', 'builder', '--port', '5173').stdout.trim(), '["--port","5173"]');
+  assert.equal(invoke('build', 'builder', '--mode', 'qa').stdout.trim(), '["build","--mode","qa"]');
+  assert.equal(existsSync(mirror), false);
+  assert.equal(invoke('build', undefined).status, 0);
+  assert.equal(invoke('dev', undefined, 'fail').status, 7);
+  const files = readdirSync(mirror, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.json'));
+  assert.equal(files.length, 2);
+  const records = files.map(f => {
+    const text = readFileSync(join(mirror, f), 'utf8');
+    assert.equal(text, readFileSync(join(root, 'tools/builder/running-history', f), 'utf8'));
+    return JSON.parse(text);
+  });
+  assert.deepEqual(records.map(r => [r.stage, r.kind, r.status]).sort(),
+    [['build', 'build', 'passed'], ['dev', 'build', 'failed']]);
 });

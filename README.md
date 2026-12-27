@@ -329,8 +329,9 @@ The plan records intent; `items.jsonl` records actual per-operation outcomes. In
 
 ## Development, testing, and builds
 
-Start with `npm run test:plan` to preview affected modules, risk levels and cases. Use
-`npm run test:changed` to run the selected local checks. For a fast iteration try
+From the checkout root, use `python3 -B tools/builder/test.py plan` to preview modules,
+risk levels and selectors. Use `run` with the same inputs to discover and execute cases.
+The npm aliases `test:plan` and `test:changed` invoke the same selector. For a fast iteration try
 `npm run test:changed -- --stage iterate --module history`. See the
 [testing workflow](docs/testing-workflow.md) for handoff, approval and staged verification.
 

@@ -11,8 +11,8 @@
     {"paths": ["Dev/src/application/run/local/protection.rs", "Dev/src/application/run/archive/agreement.rs", "Dev/src/workflow/pipeline/apply/execute/destination.rs"], "floor": 3, "add": []},
     {"paths": ["Dev/src-tauri/src/ipc/", "Dev/typescript/core/infrastructure/tauri/", "Dev/src-tauri/permissions/", "Dev/src-tauri/capabilities/"], "floor": 2, "add": ["desktop:ipc::tests::", "audit:ipc-capabilities", "typecheck"]},
     {"paths": ["Dev/src/base/model/event.rs", "Dev/src/base/model/plan.rs", "Dev/src/application/run/archive/shared/timeline.rs", "Dev/src/application/run/diagnostics.rs", "Dev/src/application/run/history/connections.rs", "Dev/src/workflow/pipeline/apply/recovery.rs", "Dev/src/application/run/history/model.rs", "Dev/src/application/run/history/relocation.rs", "Dev/src/application/job/model.rs", "Dev/src/application/job/persistence/types.rs", "Dev/src/services/store/settings.rs", "Dev/src/workflow/pipeline/compare/evidence.rs", "Dev/src-tauri/src/contracts/", "Dev/src-tauri/src/features/autoscan/model.rs", "Dev/src-tauri/src/features/operations/lifecycle/model.rs", "Dev/typescript/core/types/generated/"], "floor": 2, "add": ["bindings", "typecheck"]},
-    {"paths": ["Dev/typescript/", "tsconfig.json"], "floor": 1, "add": ["typecheck"]},
-    {"paths": ["Dev/typescript/styles/", "Dev/typescript/styles.css", "index.html", "progress.html"], "floor": 1, "add": ["audit:frontend-contracts"], "separate": ["visual"]},
+    {"paths": ["tsconfig.json"], "floor": 1, "add": ["typecheck"]},
+    {"paths": ["index.html", "progress.html"], "floor": 1, "add": ["audit:frontend-contracts"], "separate": ["visual"]},
     {"paths": ["Dev/src/application/run/history/migration.rs", "Dev/src/application/run/history/codec.rs", "Dev/src/application/job/persistence/migration.rs", "Dev/src/workflow/pipeline/scan/vfs/"], "floor": 2, "add": []},
     {"paths": ["Dev/src/shell/"], "floor": 1, "add": ["cli"]},
     {"paths": ["Dev/src/workflow/pipeline/apply/execute/file_transaction.rs", "Dev/src/application/run/archive/binding.rs", "Dev/src/services/store/version/restore/transaction.rs", "Dev/src-tauri/src/features/operations/authorization/store/issuance.rs"], "floor": 3, "add": []}
@@ -27,6 +27,10 @@
     "milestone": {"floor": 3}
   },
   "examples": [
+    {"files": ["tools/builder/src/main.rs"], "stage": "handoff", "level": 0, "require": ["review"], "exclude": ["format", "lint:core", "full"], "separate": ["delivery"]},
+    {"files": ["Dev/typescript/styles/results.css"], "stage": "handoff", "level": 0, "require": ["review"], "exclude": ["typecheck", "audit:frontend-contracts", "ui:log-parsing"], "separate": ["visual"]},
+    {"files": ["Dev/typescript/ui/features/settings/controllers/SettingsSheetController.tsx"], "stage": "handoff", "level": 1, "require": ["ui:settings-authority", "typecheck", "audit:frontend-contracts"], "exclude": ["core:store::settings::", "desktop:features::settings::"]},
+    {"files": ["tools/builder/test.py"], "stage": "handoff", "level": 2, "require": ["ui:test-selection", "audit:testing-policy"], "exclude": ["full", "bindings"]},
     {"files": ["Dev/src/application/run/archive/shared/mod.rs"], "stage": "handoff", "level": 3, "require": ["full", "lint:core"], "separate": ["live-sftp"]},
     {"files": ["Dev/src/application/run/diagnostics.rs"], "stage": "handoff", "level": 2, "require": ["core:run::diagnostics::", "core:run::history::connections::", "core:pipeline::apply::recovery::", "ui:log-parsing"], "separate": ["live-sftp"]},
     {"files": ["Dev/src-tauri/src/features/inspection.rs"], "stage": "handoff", "level": 2, "require": ["desktop:ipc::tests::", "audit:ipc-capabilities", "core:run::archive::shared::"], "separate": ["native-window", "live-sftp"]},
@@ -48,7 +52,7 @@
   ],
   "rules": {
     "testing": {
-      "paths": ["Script/testing/", "docs/testing-matrix.json"],
+      "paths": ["Script/testing/", "tools/builder/testing/", "tools/builder/test.py"],
       "floor": 2, "own": ["ui:test-selection", "ui:test-changes", "ui:test-rust", "ui:test-node", "ui:test-runner"],
       "also": ["audit:testing-policy", "typecheck"]
     },
@@ -90,8 +94,13 @@
       "floor": 1, "own": ["ui:job-fields", "ui:config-pills", "ui:job-registry", "ui:root-editor"],
       "also": ["desktop:features::jobs::", "core:job::policy::", "ui:compare-workspace"]
     },
+    "settings-ui": {
+      "paths": ["Dev/typescript/ui/features/settings/"],
+      "floor": 1, "own": ["ui:settings-authority"],
+      "also": ["desktop:features::settings::", "core:store::settings::"]
+    },
     "settings": {
-      "paths": ["Dev/src/services/store/settings.rs", "Dev/src-tauri/src/features/settings/", "Dev/src-tauri/src/ipc/commands/settings/", "Dev/typescript/ui/features/settings/"],
+      "paths": ["Dev/src/services/store/settings.rs", "Dev/src-tauri/src/features/settings/", "Dev/src-tauri/src/ipc/commands/settings/"],
       "floor": 1, "own": ["core:store::settings::", "desktop:features::settings::", "ui:settings-authority"],
       "also": ["ui:job-registry", "ui:autoscan", "ui:progress-preferences"]
     },
@@ -233,11 +242,11 @@
       "also": ["ui:log-parsing", "core:run::history::connections::", "core:fs::vfs::sftp::"], "separate": ["live-sftp"]
     },
     "logs-ui": {
-      "paths": ["Dev/typescript/ui/features/logs/", "Dev/typescript/core/domain/runs/logs.ts", "Dev/typescript/core/domain/runs/connections.ts", "Dev/typescript/styles/inspection.css"],
+      "paths": ["Dev/typescript/ui/features/logs/", "Dev/typescript/core/domain/runs/logs.ts", "Dev/typescript/core/domain/runs/connections.ts"],
       "floor": 1, "own": ["ui:log-parsing"], "also": ["core:run::history::", "core:obs::logging::", "ui:request-fence"]
     },
     "progress": {
-      "paths": ["Dev/typescript/ui/pages/progress/", "Dev/typescript/ui/windows/progress/", "Dev/typescript/core/application/progress/", "Dev/typescript/core/domain/runs/runEvents.ts", "Dev/typescript/core/domain/compare/compareProgress.ts", "Dev/typescript/core/infrastructure/preferences/progressPreferences.ts", "Dev/typescript/styles/progress.css", "progress.html"],
+      "paths": ["Dev/typescript/ui/pages/progress/", "Dev/typescript/ui/windows/progress/", "Dev/typescript/core/application/progress/", "Dev/typescript/core/domain/runs/runEvents.ts", "Dev/typescript/core/domain/compare/compareProgress.ts", "Dev/typescript/core/infrastructure/preferences/progressPreferences.ts", "progress.html"],
       "floor": 1, "own": ["ui:progress", "ui:progress-preferences", "ui:post-run-power-action"],
       "also": ["ui:operation-protocol", "desktop:features::operations::events::", "core:obs::progress::"]
     },
@@ -279,8 +288,12 @@
       "paths": ["Dev/typescript/core/application/coordination/"],
       "floor": 1, "own": ["ui:request-fence", "ui:serial-request-queue"], "also": ["ui:job-registry", "ui:compare-workspace", "ui:log-parsing"]
     },
+    "styles": {
+      "paths": ["Dev/typescript/styles/", "Dev/typescript/styles.css"],
+      "floor": 0, "own": ["review"], "also": [], "separate": ["visual"]
+    },
     "presentation": {
-      "paths": ["Dev/typescript/core/shared/", "Dev/typescript/ui/shared/", "Dev/typescript/ui/pages/workspace/", "Dev/typescript/ui/windows/main/", "Dev/typescript/styles/", "Dev/typescript/styles.css", "index.html"],
+      "paths": ["Dev/typescript/core/shared/", "Dev/typescript/ui/shared/", "Dev/typescript/ui/pages/workspace/", "Dev/typescript/ui/windows/main/", "index.html"],
       "floor": 1, "own": ["ui:accessibility", "ui:interaction-layers", "ui:status-authority", "ui:byte-size-format", "ui:display-path"],
       "also": ["ui:virtual-geometry", "ui:zoom-preference", "ui:compare-workspace", "ui:progress"]
     },

@@ -4,6 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { suites } from './suites.mts';
 import { policyFile } from './selection.mts';
 
 const scope = ['--', '.', ':(top,exclude,icase).docs'];
@@ -12,7 +14,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 type Git = (args: string[], input?: string) => Buffer;
 type Entry = { id: string; mode: string };
-type Options = { base?: string; staged?: boolean; cwd?: string };
+type Options = { base?: string; staged?: boolean; cwd?: string; path?: string[] };
 
 function records(data: Buffer): string[] {
   const fields = utf8.decode(data).split('\0');
@@ -124,14 +126,39 @@ function readInput(cwd: string, path: string) {
 }
 
 function previousPolicy(git: Git, base: string): unknown {
-  const [entry] = records(git(['ls-tree', '-z', base, '--', policyFile]));
+  // Keep replaying the approved examples when the base predates the policy move.
+  const entries = records(git(['ls-tree', '-z', base, '--', policyFile, 'docs/testing-matrix.json']));
+  const entry = entries.find(row => row.endsWith('\t' + policyFile)) ?? entries[0];
   if (!entry) return null;
   const match = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(entry);
   if (!match) throw new Error('Unsafe previous testing matrix');
   return JSON.parse(utf8.decode(git(['cat-file', 'blob', match[1]])));
 }
 
-export function readChanges({ base = 'HEAD', staged = false, cwd = process.cwd() }: Options = {}) {
+// A dependency, unknown script or missing base manifest keeps the shared impact checks.
+function scriptOwners(git: Git, base: string, current: Buffer): string[] {
+  if (!git(['ls-tree', '-z', base, '--', 'package.json']).length) return [];
+  const before = JSON.parse(utf8.decode(git(['cat-file', 'blob', base + ':package.json'])));
+  const after = JSON.parse(utf8.decode(current));
+  if (!before?.scripts || !after?.scripts) return [];
+  const groups = {
+    testing: [...Object.keys(suites), 'test:plan', 'test:changed'],
+    'frontend-delivery': ['build', 'dev'],
+  };
+  const owners: string[] = [];
+  for (const [owner, keys] of Object.entries(groups)) {
+    if (keys.some(key => before.scripts[key] !== after.scripts[key])) owners.push(owner);
+    for (const key of keys) {
+      delete before.scripts[key];
+      delete after.scripts[key];
+    }
+  }
+  return isDeepStrictEqual(before, after) ? owners : [];
+}
+
+export function readChanges({ base = 'HEAD', staged = false, cwd = process.cwd(), path: requested }: Options = {}) {
+  const scopePaths = requested?.map(name => name.replaceAll('\\', '/').replace(/^\.\//, ''));
+  scopePaths?.forEach(checkPath);
   const git: Git = (args, input) => {
     try {
       return execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
@@ -152,7 +179,7 @@ export function readChanges({ base = 'HEAD', staged = false, cwd = process.cwd()
   const start = base === 'HEAD' ? head : git(['merge-base', '--all', head, resolve(base)]).toString().trim();
   if (start.length !== head.length) throw new Error('Ambiguous merge base');
   const { index, untracked } = inventory(git);
-  const paths = new Set<string>();
+  const paths = new Set<string>(scopePaths);
   const blobs = new Map<string, Set<string>>();
   if (start !== head) collectDiff(git, [start, head], paths, blobs);
   collectDiff(git, ['--cached', head], paths, blobs);
@@ -164,6 +191,7 @@ export function readChanges({ base = 'HEAD', staged = false, cwd = process.cwd()
   const algorithm = head.length === 64 ? 'sha256' : 'sha1';
   const blobId = (bytes: Buffer) => createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
   let dirty = false;
+  let packageOwners: string[] = [];
   for (const path of [...new Set([...index.keys(), ...untracked])].sort()) {
     const entry = index.get(path);
     const file = readInput(cwd, path);
@@ -187,6 +215,9 @@ export function readChanges({ base = 'HEAD', staged = false, cwd = process.cwd()
     }
     dirty ||= mismatch;
     if (mismatch && !staged) paths.add(path);
+    if (file && path === 'package.json' && paths.has(path) && (!scopePaths || scopePaths.includes(path))) {
+      packageOwners = scriptOwners(git, start, file.bytes);
+    }
     if (path.endsWith('.rs')) {
       if (entry && paths.has(path)) remember(blobs, entry.id, path);
       if (file && wireExport.test(utf8.decode(file.bytes))) {
@@ -196,10 +227,10 @@ export function readChanges({ base = 'HEAD', staged = false, cwd = process.cwd()
     }
   }
   historicalExports(git, blobs, exported);
-  const changed = [...paths].sort();
+  const changed = [...new Set(scopePaths ?? paths)].sort();
   return {
     head, base: start, paths: changed, files: [...files], tracked: [...index.keys()].sort(), exportSources,
     deleted: changed.filter((path) => !files.has(path)), exports: [...exported].sort(),
-    digest: digest.digest('hex'), dirty, previousMatrix: previousPolicy(git, start),
+    digest: digest.digest('hex'), dirty, packageOwners, previousMatrix: previousPolicy(git, start),
   };
 }

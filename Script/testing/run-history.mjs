@@ -1,7 +1,7 @@
 // Standalone Node 22+ recorder. Source: 0_devControl/test_support/run-history.mjs.
 import { randomUUID } from "node:crypto";
 import {
-  closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, unlinkSync, writeFileSync,
+  closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, sep } from "node:path";
@@ -88,7 +88,20 @@ function discard(path, created, size) {
   try {
     ensureDirectory(dirname(path), false);
     const current = lstatSync(path, { bigint: true });
-    if (current.isFile() && sameFile(current, created) && (size === undefined || current.size === size)) unlinkSync(path);
+    if (!current.isFile() || current.ino === 0n || current.ino !== created.ino) return;
+    if (!sameFile(current, created)) {
+      // Node on Windows can omit the volume ID in lstat. Compare both open handles instead.
+      if (current.dev !== 0n) return;
+      const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        if (!sameFile(fstatSync(fd, { bigint: true }), created)) return;
+      } finally {
+        closeSync(fd);
+      }
+      const checked = lstatSync(path, { bigint: true });
+      if (!checked.isFile() || !sameFile(checked, current) || checked.size !== current.size) return;
+    }
+    if (size === undefined || current.size === size) unlinkSync(path);
   } catch (error) {
     if (error.code !== "ENOENT") console.error("Run history cleanup failed: " + error.message);
   }

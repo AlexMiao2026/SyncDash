@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { checkpoint, options, type Changes } from '../testing/checkpoint.mts';
-import { parseMatrix, policyFile, readMatrix, replayExamples, select } from '../testing/selection.mts';
+import { checkpoint, options, type Changes } from '../../tools/builder/testing/checkpoint.mts';
+import { parseMatrix, policyFile, readMatrix, replayExamples, select } from '../../tools/builder/testing/selection.mts';
 
 const matrix = readMatrix();
 const logs = 'Dev/typescript/core/domain/runs/logs.ts';
@@ -10,7 +10,7 @@ const scope = 'Dev/typescript/core/domain/compare/runScope.ts';
 const binding = 'Dev/src/application/run/archive/binding.rs';
 const changes: Changes = {
   base: 'base', head: 'head', digest: 'digest', paths: [], files: [], tracked: [], exportSources: [],
-  dirty: false, exports: [], deleted: [], previousMatrix: null,
+  dirty: false, packageOwners: [], exports: [], deleted: [], previousMatrix: null,
 };
 
 test('a mixed change preserves each independent floor and deduplicates checks', () => {
@@ -93,4 +93,17 @@ test('changing the matrix cannot silently remove an approved acceptance example'
   replayExamples(next);
   assert.throws(() => checkpoint(next, { ...changes, paths: [policyFile], previousMatrix: matrix },
     options(['--reviewed'])), /Selection contract changed/);
+});
+
+test('verification scripts use testing policy while other package changes retain bindings', () => {
+  const input = { paths: ['package.json'], stage: 'handoff', packageOwners: ['testing'] };
+  const plan = select(matrix, input);
+  assert.ok(plan.checks.includes('audit:testing-policy'));
+  assert.ok(!plan.checks.includes('bindings'));
+  assert.ok(select(matrix, { ...input, packageOwners: [] }).checks.includes('bindings'));
+  const combined = select(matrix, { ...input, packageOwners: ['testing', 'frontend-delivery'] });
+  assert.deepEqual(combined.separate, ['delivery']);
+  assert.ok(combined.checks.includes('audit:testing-policy'));
+  assert.ok(!combined.checks.includes('bindings'));
+  assert.ok(select(matrix, { ...input, flags: ['wire'] }).checks.includes('bindings'));
 });

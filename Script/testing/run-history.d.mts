@@ -6,6 +6,7 @@ export interface Step {
 }
 
 export class Run {
+  readonly runId: string;
   constructor(root: string, project: string, fields: {
     stage: string;
     tier: string;

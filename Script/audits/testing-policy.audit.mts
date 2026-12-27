@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { readChanges } from '../testing/changes.mts';
-import { directSelector, owner, readMatrix, replayExamples, select } from '../testing/selection.mts';
+import { readChanges } from '../../tools/builder/testing/changes.mts';
+import { directSelector, owner, readMatrix, replayExamples, select } from '../../tools/builder/testing/selection.mts';
 import { repositoryRoot } from './tree.mts';
 
 const matrix = readMatrix();

@@ -1,9 +1,9 @@
 import { readChanges } from './changes.mts';
 import { checkpoint, help, options } from './checkpoint.mts';
 import { digest, environment, receipt, unchanged } from './evidence.mts';
-import { Run, type Step } from './run-history.mjs';
+import { Run, type Step } from '../../../Script/testing/run-history.mjs';
 import { discover, execute } from './runner.mts';
-import { levels, readMatrix } from './selection.mts';
+import { directSelector, levels, readMatrix } from './selection.mts';
 
 const costs = [
   'Diff review only', 'Seconds warm, compilation may dominate',
@@ -24,16 +24,22 @@ function finish(status: string, code = 0, detail?: string) {
 
 function main() {
   if (args.includes('--help')) return console.log(help);
-  if (!['plan', 'changed'].includes(mode)) throw new Error(help);
+  if (!['plan', 'list', 'run', 'changed'].includes(mode)) throw new Error(help);
   const opts = options(args);
+  const matrix = readMatrix();
+  if (mode === 'list') {
+    const modules = Object.keys(matrix.rules).sort();
+    if (json) console.log(JSON.stringify(modules));
+    else console.log(modules.join('\n'));
+    return;
+  }
   const preview = mode === 'plan' || opts.stage === 'classify';
   const changes = readChanges(opts);
-  const matrix = readMatrix();
   const plan = checkpoint(matrix, changes, opts);
   const { head, base, digest: inputs } = changes;
   const policy = digest(matrix);
   const { checks, level, pending, rows, blocked, required, unverified, lanes } = plan;
-  Object.assign(report, { head, base, inputs, policy, stage: opts.stage, staged: opts.staged,
+  Object.assign(report, { head, base, inputs, policy, node: opts.node, stage: opts.stage, staged: opts.staged,
     flags: opts.flags, ...plan, cost: costs[level] });
   log(opts.stage + ' · L' + level + ' ' + levels[level] + ' · ' + costs[level]);
   log('Revision ' + head.slice(0, 10) + ' · inputs ' + inputs.slice(0, 12));
@@ -45,22 +51,28 @@ function main() {
   for (const reason of [...blocked, ...required]) log('  ' + reason);
   if (checks.length) log('Checks · ' + checks.join(', '));
   if (blocked.length || (!preview && required.length)) return finish('BLOCKED', 2);
-  const startHistory = () => new Run(process.cwd(), 'syncdash', {
-    stage: opts.stage, tier: 'L' + level,
-    modules: [...new Set(rows.map(row => row.owner).filter(key => Object.hasOwn(matrix.rules, key)))],
-    revision: { commit: head, inputFingerprint: inputs, dirty: changes.dirty },
-  });
+  const startHistory = () => {
+    const run = new Run(process.cwd(), 'syncdash', {
+      stage: opts.stage, tier: 'L' + level,
+      modules: [...new Set(rows.filter(row => Object.hasOwn(matrix.rules, row.owner) || directSelector(row.path))
+        .map(row => row.owner))],
+      revision: { commit: head, inputFingerprint: inputs, dirty: changes.dirty },
+    });
+    report.runId = run.runId;
+    log('Run ' + run.runId);
+    return run;
+  };
   if (!rows.length) {
     if (!preview) startHistory().finish('skipped', { steps: [], exitCode: 0 });
     return finish('NO CHANGES', 0, 'No tests requested');
   }
   if (!checks.length && !lanes.length) return finish('BLOCKED', 2, 'Specify a changed path or --module');
 
-  const history = preview ? undefined : startHistory();
+  if (preview) return finish('PLAN', 0, 'Case discovery and toolchain checks deferred to execution');
+  const history = startHistory();
   let preparing = true;
   const steps: Step[] = [];
   function check<T>(name: string, action: () => T) {
-    if (!history) return action();
     const step: Step = { name, status: 'running' };
     steps.push(step);
     history.update({ steps });
@@ -87,7 +99,6 @@ function main() {
     Object.assign(report, { inventory, host });
     log(inventory.count + ' cases · ' + inventory.rust.length + ' Rust targets · ' +
       inventory.node.length + ' Node files · ' + host.host);
-    if (!history) return finish('PLAN', 0, 'No test bodies executed');
 
     const cache = opts.task && inventory.count ? receipt(opts.task,
       { head, base, inputs, policy, inventory, checks, host, paths: changes.paths, flags: opts.flags }) : undefined;
@@ -121,7 +132,7 @@ function main() {
     return finish('PASS');
   } catch (error) {
     const code = preparing ? 2 : 1;
-    history?.finish(preparing ? 'blocked' : 'failed', { steps, exitCode: code });
+    history.finish(preparing ? 'blocked' : 'failed', { steps, exitCode: code });
     finish(preparing ? 'BLOCKED' : 'FAIL', code, error instanceof Error ? error.message : String(error));
   }
 }

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { parseRustSelector } from './rust.mts';
 
-export const policyFile = 'docs/testing-matrix.json';
+export const policyFile = 'tools/builder/testing/matrix.json';
 export const stages = ['classify', 'iterate', 'handoff', 'publish', 'milestone'];
 export const levels = ['review', 'module', 'integration', 'regression'];
 export const sideChecks = ['bindings', 'typecheck', 'review', 'format', 'lint:core', 'lint:desktop', 'full'];
@@ -116,6 +116,7 @@ export function readMatrix() {
 export interface Selection {
   paths: string[];
   deleted?: string[];
+  packageOwners?: string[];
   exports?: string[];
   stage: string;
   flags?: string[];
@@ -153,10 +154,11 @@ export function select(matrix: Matrix, input: Selection) {
     if (selected >= 2) for (const s of rule.also) local.add(s);
     if (!preliminary || selected >= 2) {
       for (const v of overlays) for (const s of v.add ?? []) local.add(s);
-      if (path.endsWith('.rs')) {
+      if (path.endsWith('.rs') && !path.startsWith('tools/builder/')) {
         local.add('format');
         local.add(path.startsWith('Dev/src-tauri/') ? 'lint:desktop' : 'lint:core');
       }
+      if (/^Dev\/typescript\/.*\.tsx?$/.test(path)) local.add('typecheck');
       if (path.endsWith('.tsx')) local.add('audit:frontend-contracts');
       if (matrix.requires_impact_review.includes(key)) impact.add(key);
       for (const v of [rule, ...overlays]) for (const lane of v.separate ?? []) separate.add(lane);
@@ -170,6 +172,12 @@ export function select(matrix: Matrix, input: Selection) {
     add('', key, matrix.rules[key]);
   }
   for (const path of paths) {
+    if (path === 'package.json' && input.packageOwners?.length) {
+      for (const key of input.packageOwners) {
+        if (!preliminary || !modules.length || modules.includes(key)) add(path, key, matrix.rules[key]);
+      }
+      continue;
+    }
     const key = owner(matrix, path);
     if (preliminary && modules.length && !modules.includes(key)) continue;
     const self = directSelector(path);

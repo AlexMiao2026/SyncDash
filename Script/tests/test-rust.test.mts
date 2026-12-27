@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { executeRust, resolveRust } from '../testing/rust.mts';
+import { executeRust, resolveRust } from '../../tools/builder/testing/rust.mts';
 
 function list(names: string[]): string {
   return [...names.map((name) => `${name}: test`), '', `${names.length} tests, 0 benchmarks`, ''].join('\r\n');

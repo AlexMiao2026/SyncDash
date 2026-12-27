@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
+      RUN_HISTORY_SOURCE: ci
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_TERM_COLOR: never
@@ -34,9 +35,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Build the Linux CLI with locked dependencies
+        shell: node tools/builder/ci.mjs build {0}
         run: cargo build --locked --package syncdash --bin syncdash
 
       - name: Check help, version and invalid arguments
+        shell: node tools/builder/ci.mjs smoke {0}
         run: |
           cli=target/debug/syncdash
           "$cli" --version
@@ -49,6 +52,7 @@ jobs:
           echo 'Invalid option rejected with exit code 2 as expected.'
 
       - name: Package the CLI and record its checksum
+        shell: node tools/builder/ci.mjs package {0}
         run: |
           mkdir -p "$RUNNER_TEMP/bundle"
           install -m 755 target/debug/syncdash "$RUNNER_TEMP/bundle/syncdash"

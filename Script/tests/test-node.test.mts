@@ -4,7 +4,7 @@ import test from 'node:test';
 import type { TestEvent } from 'node:test/reporters';
 import ts from 'typescript';
 
-import report, { executeNode, resolveNode } from '../testing/node.mts';
+import report, { executeNode, resolveNode } from '../../tools/builder/testing/node.mts';
 
 const ui = 'Script/tests/test-node.test.mts';
 const audit = 'Script/audits/source-tree.audit.mts';

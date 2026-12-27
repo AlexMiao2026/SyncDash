@@ -1,10 +1,28 @@
 # SyncDash test selection
 
-Use the [matrix](testing-matrix.json) to match a change to business behavior. The
-[planner and runner](../Script/testing/) use the same rules. Run from the Git checkout
+Use the [matrix](../tools/builder/testing/matrix.json) to match a change to business behavior. The
+[planner and runner](../tools/builder/testing/) use the same rules. Run from the Git checkout
 root with the dependencies in [package.json](../package.json) and the local Rust toolchain.
-The commands use local dependencies and set Cargo offline. Rust discovery can compile
-selected test targets. It never runs the selected test bodies during a preview.
+Plans and lists never compile or run tests. Execution uses local dependencies and
+discovers exact cases after authorization, with Cargo offline. The registered build
+recipe lives in [tools/builder/src](../tools/builder/src/main.rs). Use Builder App for product builds.
+
+```sh
+python3 -B tools/builder/test.py list --json
+python3 -B tools/builder/test.py plan --paths Dev/typescript/styles/results.css --node commit --json
+python3 -B tools/builder/test.py run --paths Script/tests/test-selection.test.mts --json
+```
+
+Omit `--paths` to select current changes. In shared checkouts, name the task's paths,
+including both sides of moves. The runner still fingerprints the whole worktree.
+Use `--stage publish` without explicit paths for staged verification. The nodes
+`edit`, `commit` and `push` use the same risk rules. `release` requires a milestone
+and explicit full-suite authorization. CSS changes require diff and visual review.
+TypeScript changes retain typechecking. Changes confined to known npm verification
+commands use the testing rules. Frontend scripts use delivery checks. Dependencies
+and other package changes keep the shared checks. Builder recipes require delivery
+review and skip product Clippy. Settings UI changes reach Rust with
+`--flag boundary` or a contract change. On Windows use `py -3` in place of `python3`.
 
 ## Quick start
 
@@ -34,7 +52,7 @@ They never stage, commit, push, dispatch CI, install dependencies or start a liv
 | `--verified LANE=REFERENCE` | Record existing separate evidence for a listed lane. Use a non-sensitive reference. |
 | `--omit LANE=REASON` | Exclude an inapplicable lane with a reason. Lanes required by explicit flags must be verified. |
 | `--task ID` | Opt into local evidence reuse for a single task. Use the same unique ID for handoff and publication. |
-| `--json` | Include per-path selectors, named cases, inputs and results. Use `npm run --silent test:plan -- --json` for machine output. |
+| `--json` | Include selectors and inputs. Runs also include exact cases, the run ID and results. Use `npm run --silent test:plan -- --json` for machine output. |
 
 For example, after a contract change preview `npm run test:plan -- --flag wire` and
 run `npm run test:changed -- --flag wire`. For an authorized full release checkpoint,
@@ -121,9 +139,9 @@ Keep synthetic failure cases, isolated filesystem tests and [recorded runs](reco
 
 ### Execution details
 
-[Git discovery](../Script/testing/changes.mts) feeds [pure selection](../Script/testing/selection.mts).
-[Checkpoint rules](../Script/testing/checkpoint.mts) collect review and host evidence.
-[Execution](../Script/testing/runner.mts) accepts typed selectors and fixed command templates.
+[Git discovery](../tools/builder/testing/changes.mts) feeds [pure selection](../tools/builder/testing/selection.mts).
+[Checkpoint rules](../tools/builder/testing/checkpoint.mts) collect review and host evidence.
+[Execution](../tools/builder/testing/runner.mts) accepts typed selectors and fixed command templates.
 The L3 path calls the package's `test:all` once and checks the reported Rust and Node names
 against the discovered inventory. The package script remains available directly.
 The matrix cannot supply arbitrary commands.
@@ -135,14 +153,14 @@ The matrix cannot supply arbitrary commands.
 | `ui:` and `audit:` | Resolve file stems in [Script/tests](../Script/tests/) and [Script/audits](../Script/audits/). Run selected files in batches and verify each file contributed cases. |
 | `bindings`, `typecheck`, `review` | Run `npm run gen:types:check`, `npm run typecheck` or attach a review result respectively. Track them outside the case count. |
 
-Discover Rust cases only for the selected target and host with libtest `--list`, subtract its ignored list, then send exact names with `--exact` in bounded batches. Verify every requested prefix individually before merging names. Keep the target in the identity. Some modules have only consumer tests, including routing and package assembly. A successful command with zero matches cannot validate them. For Rust edits add format checks at handoff and target-specific lint for affected crates. For TSX and IPC include the relevant frontend and window audits. Refresh generated files deliberately after a contract change, then recheck for drift.
+Discover Rust cases only for the selected target and host with libtest `--list`, subtract its ignored list, then send exact names with `--exact` in bounded batches. Verify every requested prefix individually before merging names. Keep the target in the identity. Some modules have only consumer tests, including routing and package assembly. A successful command with zero matches cannot validate them. For Rust product edits add format checks at handoff and target-specific lint for affected crates. For TSX and IPC include the relevant frontend and window audits. Refresh generated files deliberately after a contract change, then recheck for drift.
 
 Exit code 0 covers a successful plan, an explicit no-change result or a successful run.
 Only an execution result marked PASS clears its selected checkpoint. Iteration is
 preliminary. Exit code 1 means verification failed. Exit code 2 indicates a blocked
 or unverified checkpoint. Resolve the reason before relying on the result.
 
-[Task evidence](../Script/testing/evidence.mts) is opt-in. The runner fingerprints the
+[Task evidence](../tools/builder/testing/evidence.mts) is opt-in. The runner fingerprints the
 revision, base, all in-scope worktree files, selection, toolchain, host, relevant environment
 and dependency lock data. A matching receipt can replace a repeated run for up to eight
 hours. Receipts under the Git directory contain a digest, timestamp and totals only.
@@ -170,18 +188,25 @@ Both initial writes must succeed before discovery. Plans and classify previews w
 neither copy.
 
 `npm test` and the `test:rust`, `test:recorded`, `test:integration`, `test:frontend`,
-`test:frontend:audit` and `test:all` scripts also record executions. Nested scripts link
-to their caller. Arguments after npm's `--` reach the last command. Use `--plan` to show
-the steps without executing them, or `npm run test:rust -- -- --list` for Rust discovery.
+`test:frontend:audit`, `test:all`, `typecheck`, `gen:types`, `gen:types:check` and
+`check:cross` scripts also record executions. Each invocation runs the shared
+[commands](../tools/builder/testing/suites.mts) with a single record. For cross-checks
+inspect any UNVERIFIED targets even on exit zero. Arguments after npm's `--` reach
+the last command. Use `--plan` to show steps without executing them. Explicit Rust
+case discovery with `npm run test:rust -- -- --list` invokes Cargo and can compile.
 With `test:rust` or `test:integration`, Cargo's `--no-run` compiles tests and records a
 build under `tools/builder/running-history/`.
-Direct Cargo and Node checks outside these runners need separate recording.
+Set `RUN_HISTORY_SOURCE=codex` or `claude` for agent runs. Wrap uncovered direct checks
+once with the shared `0_devControl/test_support/run_history.py` recorder.
+Standalone `npm run build` and `npm run dev` record frontend runs. Under Builder they
+inherit the adapter record. The manually dispatched Linux CLI workflow records
+build, smoke and packaging steps and prints their run IDs in the job log.
 
 History cannot authorize a checkpoint or replace a task receipt. A no-change or review-only
 request is `skipped`. Reused receipts report `reusedCases` separately from fresh passes.
 A higher pending floor or unverified lane makes coverage `partial`. Changed inputs make
 it `stale`. The CLI still owns the exit code, diagnostic details and JSON report.
-Run `node --experimental-strip-types --test Script/tests/test-runner.test.mts` to check
+Run `python3 -B tools/builder/test.py run --paths Script/tests/test-runner.test.mts` to check
 the lifecycle against isolated inputs and a disposable host directory.
 
 ## Separate checks
@@ -203,7 +228,7 @@ even under a restrictive creation mask.
 1. Edit the smallest owning rule and add direct consumers to `also`. Pair a new
    boundary with an acceptance example. Update the affected caller tests in the same change.
 2. Give Node files a simple stem and use top-level `test('literal title', ...)` calls.
-   Register new Cargo targets in [Rust discovery](../Script/testing/rust.mts) and the full inventory.
+   Register new Cargo targets in [Rust discovery](../tools/builder/testing/rust.mts) and the full inventory.
 3. Run `npm run test:changed -- --stage iterate --module testing`. The
    [policy audit](../Script/audits/testing-policy.audit.mts) also runs at handoff for
    testing changes and in the default full suite. It checks file ownership, stale

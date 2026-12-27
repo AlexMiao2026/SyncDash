@@ -4,11 +4,11 @@ import { mkdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'n
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { readChanges, sameFileId } from '../testing/changes.mts';
+import { readChanges, sameFileId } from '../../tools/builder/testing/changes.mts';
 import { scratch, removeScratch } from '../testing/scratch.mjs';
 
 const exported = '#[cfg_attr(feature = "export-types", ts(export))]\n';
-const matrix = 'docs/testing-matrix.json';
+const matrix = 'tools/builder/testing/matrix.json';
 
 test('a missing Windows volume ID still requires the exact nonzero file ID', () => {
   const ino = 2n ** 54n;
@@ -69,12 +69,12 @@ test('branch changes use the merge base and include both rename names plus all l
   assert.equal(state.head, head);
   assert.equal(state.base, fork);
   assert.deepEqual(state.previousMatrix, { schema: 1 });
-  assert.deepEqual(state.paths, [matrix, 'new name.rs', 'old.rs', 'src/lib.rs', 'staged.rs', '新增 file.rs']);
+  assert.deepEqual(state.paths, ['new name.rs', 'old.rs', 'src/lib.rs', 'staged.rs', matrix, '新增 file.rs']);
   assert.deepEqual(state.deleted, ['old.rs', 'src/lib.rs']);
   assert.deepEqual(state.exports, ['new name.rs', 'old.rs', 'staged.rs', '新增 file.rs']);
   assert.deepEqual(state.exportSources, ['新增 file.rs']);
-  assert.deepEqual(state.tracked, ['.gitignore', matrix, 'new name.rs', 'src/lib.rs', 'staged.rs']);
-  assert.deepEqual(state.files, ['.gitignore', matrix, 'new name.rs', 'staged.rs', '新增 file.rs']);
+  assert.deepEqual(state.tracked, ['.gitignore', 'new name.rs', 'src/lib.rs', 'staged.rs', matrix]);
+  assert.deepEqual(state.files, ['.gitignore', 'new name.rs', 'staged.rs', matrix, '新增 file.rs']);
   assert.equal(state.dirty, true);
 });
 
@@ -160,4 +160,22 @@ test('a symlink replacing a tracked parent is never followed', (t) => {
   renameSync(join(cwd, 'src'), join(cwd, 'saved'));
   symlinkSync(join(cwd, 'build/foreign'), join(cwd, 'src'), 'junction');
   assert.throws(() => readChanges({ cwd }), /symlink/);
+});
+
+test('known script edits use their owners and dependencies retain shared package checks', (t) => {
+  const { cwd, put, commit } = repository(t);
+  const manifest = { scripts: { 'test:rust': 'old', build: 'vite build' }, dependencies: { react: '1' } };
+  const save = () => put('package.json', JSON.stringify(manifest));
+  save();
+  commit();
+  manifest.scripts['test:rust'] = 'new';
+  save();
+  assert.deepEqual(readChanges({ cwd }).packageOwners, ['testing']);
+  manifest.scripts.build = 'other';
+  save();
+  assert.deepEqual(readChanges({ cwd }).packageOwners, ['testing', 'frontend-delivery']);
+  manifest.scripts.build = 'vite build';
+  manifest.dependencies.react = '2';
+  save();
+  assert.deepEqual(readChanges({ cwd }).packageOwners, []);
 });

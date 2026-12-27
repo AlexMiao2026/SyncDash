@@ -50,8 +50,8 @@ sync files or execute power actions. Keep this separate from the default Node te
 
 Use [test selection](testing-workflow.md) for the executable workflow. From the repository
 root run `npm run test:plan` and inspect the owners, missing evidence and cost. Run
-`npm run test:changed` at handoff with the same change-intent flags. A plan runs no test
-bodies. Rust inventory can still compile the selected targets. Add `--stage iterate` for a
+`npm run test:changed` at handoff with the same change-intent flags. Plans never compile or run tests.
+Execution discovers cases and can compile the selected targets. Add `--stage iterate` for a
 preliminary module check. Keep visual, performance, live and native evidence separate.
 
 Select by risk. Time and resource estimates below assume available dependencies and warm caches.
