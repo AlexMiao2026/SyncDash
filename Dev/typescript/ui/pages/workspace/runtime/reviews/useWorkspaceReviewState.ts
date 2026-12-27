@@ -36,7 +36,6 @@ export function useWorkspaceReviewState({
   const compareReviewRequestId = useRef(0);
   const compareReviewRequest = useRef<ReviewRequestFence | null>(null);
   const compareReviewFetchRequest = useRef<ReviewRequestFence | null>(null);
-  const compareApprovalRequest = useRef<ReviewRequestFence | null>(null);
 
   useOperationReviewExpiry(applyReview, dispatchApplyReview);
   useOperationReviewExpiry(compareReview, dispatchCompareReview);
@@ -52,7 +51,6 @@ export function useWorkspaceReviewState({
   const resetCompareReview = useCallback(() => {
     compareReviewRequest.current = null;
     compareReviewFetchRequest.current = null;
-    compareApprovalRequest.current = null;
     dispatchCompareReview({ type: 'reset' });
   }, []);
 
@@ -81,7 +79,6 @@ export function useWorkspaceReviewState({
     applyReview,
     applyReviewRequest,
     applyReviewRequestId,
-    compareApprovalRequest,
     compareReview,
     compareReviewFetchRequest,
     compareReviewRequest,

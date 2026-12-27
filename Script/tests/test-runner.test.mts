@@ -365,3 +365,20 @@ test('binding generation previews skip Cargo and standalone checks and builds re
   assert.deepEqual(records.map(r => [r.stage, r.kind, r.status]).sort(),
     [['gen:types', 'build', 'passed'], ['gen:types:check', 'test', 'passed']]);
 });
+
+test('native adapter verification rejects empty or zero-case runs', () => {
+  const empty = { rust: [], node: [], count: 0 };
+  for (const output of ['', 'test result: ok. 0 passed; 0 failed; 0 ignored;', 'test result: ok. 4 passed; 1 failed; 0 ignored;']) {
+    assert.throws(() => execute(['adapter'], empty, () => output), /no passing adapter tests/);
+  }
+  let verified = false;
+  const result = execute(['adapter'], empty, (program, args) => {
+    assert.equal(program, process.platform === 'win32' ? 'cmd.exe' : './builder.command');
+    assert.equal(args.at(-1), 'verify');
+    verified = true;
+    return 'test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;';
+  });
+  assert.ok(verified);
+  assert.equal(result.adapterPassed, 11);
+  assert.equal(result.passed, 0);
+});

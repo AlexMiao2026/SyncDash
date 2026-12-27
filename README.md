@@ -8,7 +8,7 @@ scan roots -> compare snapshot tables -> review a plan -> apply selected operati
 
 Snapshots, plans, progress events, and run records are inspectable JSONL artifacts. The same Rust library powers the CLI and the Tauri v2 desktop app, so both shells use the same comparison, safety, transport, and apply logic.
 
-SyncDash supports local folders, mounted shares, [cloud folders over OpenSSH](#cloud-folders-over-openssh), direct SFTP, FTP/FTPS, native SMB, and SSH peers. It detects content-identical moves, maintains sync archives, verifies transfers, and preserves replaced data. See the [sync audit](docs/sync-audit.md) for tested paths and remaining limitations.
+SyncDash supports local folders, mounted shares, [cloud folders over OpenSSH](#cloud-folders-over-openssh), direct SFTP, FTP/FTPS, native SMB, and SSH peers. It detects content-identical moves, maintains sync archives, verifies transfers, and preserves replaced data. See [recovery limits](docs/RECOVERY.md) and the [dated test reports](dev_note/README.md).
 
 ## What it provides
 
@@ -43,12 +43,16 @@ SyncDash/
 │       ├── ui/windows/         thin independent window composition roots
 │       ├── styles.css          webview stylesheet entry
 │       └── styles/             shared tokens, controls and window styles
+├── docs/                       architecture, protocol, recovery and delivery
+├── dev_note/                   dated plans and verification
 ├── design/                     interactive HTML previews with synthetic data
 ├── Script/                     generators, tests, visual checks, performance fixtures and audits
 ├── tests/                      Rust integration tests
 ├── tools/builder/              cross-platform project Builder adapter
 └── dist/                       committed frontend output embedded by Tauri
 ```
+
+[Architecture](docs/ARCHITECTURE.md) · [Sync protocol](docs/SYNC_PROTOCOL.md) · [Build](docs/BUILD.md) · [Tests](docs/TESTING.md)
 
 The full placement and dependency rules are in [`Dev/ARCHITECTURE.md`](Dev/ARCHITECTURE.md).
 Rust dependencies point downward through the layers; `Dev/src/lib.rs` is the authoritative Rust
@@ -314,7 +318,7 @@ outside the current filters.
 Large comparisons render the visible section of the folder tree and table. Scrolling leaves
 the review and its selected rows unchanged. SyncDash keeps the full comparison on disk and
 uses a compact in-memory view for browsing Identical files. See the
-[performance audit](docs/performance.md) for measured costs and limitations.
+[performance audit](dev_note/2026-12-25-compare-performance/report.md) for measured costs and limitations.
 
 The result workspace separates three concerns:
 
@@ -360,7 +364,7 @@ From the checkout root, use `python3 -B tools/builder/test.py plan` to preview m
 risk levels and selectors. Use `run` with the same inputs to discover and execute cases.
 The npm aliases `test:plan` and `test:changed` invoke the same selector. For a fast iteration try
 `npm run test:changed -- --stage iterate --module history`. See the
-[testing workflow](docs/testing-workflow.md) for handoff, approval and staged verification.
+[testing workflow](docs/TESTING.md) for handoff, approval and staged verification.
 
 `npm run typecheck` covers TypeScript. `npm test` covers Rust library and binary tests plus Node behavior tests. Use `npm run test:integration` for filesystem transactions and `npm run test:frontend:audit` for source, IPC and test policy checks. Reserve `npm run test:all` for explicit full-suite verification.
 

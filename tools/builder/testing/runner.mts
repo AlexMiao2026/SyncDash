@@ -102,7 +102,19 @@ type Check = <T>(name: string, action: () => T) => T;
 
 export function execute(checks: string[], inventory: Inventory, invoke: Run = run,
   check: Check = (_, action) => action()) {
+  let adapterPassed = 0;
   for (const s of checks) {
+    if (s === 'adapter') adapterPassed = check(s, () => {
+      const output = process.platform === 'win32'
+        ? invoke('cmd.exe', ['/d', '/c', 'builder.bat', 'verify'])
+        : invoke('./builder.command', ['verify']);
+      const totals = [...output.matchAll(/^test result: ok\. (\d+) passed; 0 failed;/gm)];
+      const count = totals.reduce((n, item) => n + Number(item[1]), 0);
+      if (!Number.isSafeInteger(count) || count < 1) {
+        throw new Error('Builder verification reported no passing adapter tests');
+      }
+      return count;
+    });
     if (s === 'format') check(s, () => invoke('cargo', ['fmt', '--all', '--', '--check']));
     if (s === 'lint:core' || s === 'lint:desktop') {
       const crate = s === 'lint:core' ? 'syncdash' : 'syncdash-desktop';
@@ -110,10 +122,12 @@ export function execute(checks: string[], inventory: Inventory, invoke: Run = ru
     }
   }
   if (checks.includes('typecheck')) check('typecheck', () => runSuite('typecheck', invoke));
-  if (checks.includes('full')) return check('full', () => verifyFull(runSuite('test:all', invoke), inventory));
+  if (checks.includes('full')) {
+    return { ...check('full', () => verifyFull(runSuite('test:all', invoke), inventory)), adapterPassed };
+  }
   const bindings = checks.includes('bindings') ? check('bindings', () => bindingCount(runSuite('gen:types:check', invoke))) : 0;
   let passed = 0;
   if (inventory.rust.length) passed += check('Rust tests', () => executeRust(inventory.rust, invoke));
   if (inventory.node.length) passed += check('Node tests', () => executeNode(inventory.node, invoke));
-  return { passed, bindings, ignored: 0 };
+  return { passed, bindings, ignored: 0, adapterPassed };
 }

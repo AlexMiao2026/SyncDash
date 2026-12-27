@@ -155,6 +155,16 @@ Keep synthetic failure cases, isolated filesystem tests and [recorded runs](reco
 5. Take the maximum applicable floor per path. A higher requested level may raise it. Iteration can preview only `own` and must display the pending floor. At handoff or publication union each path's selectors and additions. Deduplicate by target and exact test identity. Do not follow `also` recursively. Collapse the covered checks to one full command when L3 applies. Carry `separate` candidates forward for an explicit applicability decision.
 6. Compare the plan with actual execution. An empty filter or unexpected skip fails a required selection even if the command exits zero. A missing host is unverified. Require a reviewed alternative for any untested invariant. Replan after fixes and reuse only identical successful checks.
 
+### Native delivery checks
+
+Changes to the adapter, its manifest or the project launchers select native Builder verification
+at L1 and above. The runner requires a positive Rust test count and a successful exit.
+This check is separate from the application test count. Release review still needs host and
+packaging evidence. Frontend output changes select the in-memory dist audit. Publication also checks frontend
+sources and entry points when a developer forgot to regenerate the bundle.
+Earlier matrix examples retain their checks, exclusions and host requirements. A higher
+floor must be declared explicitly in the new example for the same inputs.
+
 ### Execution details
 
 [Git discovery](../tools/builder/testing/changes.mts) feeds [pure selection](../tools/builder/testing/selection.mts).
@@ -237,7 +247,7 @@ the lifecycle against isolated inputs and a disposable host directory.
 | Changed UI behavior or layout | Follow [visual checks](local-development.md#design-and-visual-checks). Check the affected page at both sizes and themes. Use existing Playwright against refreshed assets where available. | About 10 s for the existing 24 browser cases, minutes for manual states |
 | Host-specific filesystem, watcher, window or permission changes | Use the affected native host and disposable roots. Verify revision and local edits. Inspect each [cross-check](../Script/check-cross.mjs) result, including UNVERIFIED, even on exit zero. | Minutes per affected host, compiler and app resources |
 | Backend-specific live behavior | Select an individual authorized loopback, credential, volume or share case. Never use a blanket ignored-test run. Keep default sync dry-run. | Endpoint dependent, may touch local or remote state |
-| Resource-sensitive changes | Run the [relevant benchmark](performance.md) alone on a stable host before and after. Hold fixture, profile and observation window constant. | Reserve exclusive time, record actual CPU, memory and elapsed time |
+| Resource-sensitive changes | Run the [relevant benchmark](PERFORMANCE_GUIDE.md) alone on a stable host before and after. Hold fixture, profile and observation window constant. | Reserve exclusive time, record actual CPU, memory and elapsed time |
 | Shipped assets or packaging | Check both frontend entry points and their generated diff. For registered builds check Builder catalog and use the selected Builder workflow. Track release work independently. | Seconds for assets, potentially minutes for builds and packaging |
 
 The [read-only Apply fixture](../tests/apply_ops.rs) sets the intended Unix mode

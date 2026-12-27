@@ -120,16 +120,13 @@ fn read_page(
     pool.install(|| {
         page.files
             .par_iter()
-            .map_init(
-                || Vec::new(),
-                |buf, member| {
-                    let size = (member.size as usize).clamp(1, 64 * 1024);
-                    if buf.len() < size {
-                        buf.resize(size, 0);
-                    }
-                    read_member(root, member, buf)
-                },
-            )
+            .map_init(Vec::new, |buf, member| {
+                let size = (member.size as usize).clamp(1, 64 * 1024);
+                if buf.len() < size {
+                    buf.resize(size, 0);
+                }
+                read_member(root, member, buf)
+            })
             .collect::<io::Result<_>>()
     })
 }

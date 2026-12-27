@@ -117,7 +117,7 @@ function main() {
     const { inventory, host } = check('Inventory and toolchain', () => {
       const inventory = discover(checks, changes.files, matrix);
       const host = environment(!!inventory.rust.length || checks.some(c =>
-        c === 'bindings' || c === 'format' || c.startsWith('lint:')));
+        c === 'adapter' || c === 'bindings' || c === 'format' || c.startsWith('lint:')));
       return { inventory, host };
     });
     Object.assign(report, { inventory, host });
@@ -132,6 +132,7 @@ function main() {
     const prepared = steps.length;
     if (prior) steps.push({ name: 'Task receipt', status: 'reused' });
     const result = prior ?? execute(checks, inventory, undefined, check);
+    if (checks.includes('adapter') !== (result.adapterPassed > 0)) throw new Error('Missing or unexpected adapter evidence');
     if (result.passed !== inventory.count) throw new Error('Incomplete verification');
     if (!unchanged(changes, readChanges(opts), opts.staged)) {
       history.finish('stale', { steps, exitCode: 2 });
@@ -139,7 +140,8 @@ function main() {
       return finish('BLOCKED', 2, 'Inputs changed during verification. Replan before handoff.');
     }
     Object.assign(report, { ...result, reused: !!prior });
-    log(result.passed + ' passed · ' + result.bindings + ' generated types checked' +
+    if (result.adapterPassed) log(result.adapterPassed + ' Builder adapter tests passed');
+    if (result.passed || !result.adapterPassed) log(result.passed + ' passed · ' + result.bindings + ' generated types checked' +
       (checks.includes('full') ? ' · ' + result.ignored + ' opt-in cases ignored' : ''));
     if (!prior) cache?.store(result);
     const partial = unverified.length > 0 || pending > level;
@@ -149,9 +151,10 @@ function main() {
       steps.push({ name, status: lane.status === 'PASS' ? 'reused'
         : lane.status === 'UNVERIFIED' ? 'pending' : 'skipped' });
     }
-    const { passed, bindings, ignored } = result;
+    const { passed, bindings, ignored, adapterPassed } = result;
     history.finish(outcome, { steps, exitCode: unverified.length ? 2 : 0,
-      results: prior ? { reusedCases: passed } : { passed, bindings, ignored } });
+      results: prior ? { reusedCases: passed + adapterPassed }
+        : { passed, bindings, ignored, ...(adapterPassed ? { adapterPassed } : {}) } });
     publish(outcome);
     if (unverified.length) return finish('UNVERIFIED', 2, unverified.join(', '));
     if (opts.stage === 'iterate') return finish('PASS', 0, 'Preliminary only, handoff floor L' + pending);

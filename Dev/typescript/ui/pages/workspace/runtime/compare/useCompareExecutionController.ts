@@ -1,4 +1,4 @@
-import { exactWorkspaceLookupProblem, scopeWorkspaceLookupProblem } from '#core/application/compare-workspace/repository/lookup.ts';
+import { useCompareResultRestore, type RestoreOptions } from './useCompareResultRestore.ts';
 import { useCallback } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import * as compareIpc from '#core/infrastructure/tauri/commands/compare.ts';
@@ -6,12 +6,9 @@ import * as operationsIpc from '#core/infrastructure/tauri/commands/operations.t
 import { monitorOwnsAutoScanTicket } from '#core/application/autoscan/autoscan.ts';
 import type { AutoScanTicket } from '#core/application/autoscan/autoscan.ts';
 import {
-  activeWorkspace,
   compareScopeForJob,
   compareScopeKey,
 } from '#core/application/compare-workspace/compareWorkspaceModel.ts';
-import type { CompareWorkspacePreferences } from '#core/application/compare-workspace/compareWorkspaceModel.ts';
-import type { CompareWorkspaceAction } from '#core/application/compare-workspace/compareWorkspaceRepository.ts';
 import {
   compareReviewKey,
   directAuthorization,
@@ -28,7 +25,6 @@ import type { ExecutionInteractionState } from '#core/application/safety/executi
 import type { CompareStage } from '#core/domain/compare/compareProgress.ts';
 import type { AutoScanStatusDto } from '#core/types/generated/AutoScanStatusDto.ts';
 import type { JobDto } from '#core/types/generated/JobDto.ts';
-import type { StatusApi } from '#ui/shared/status/useStatus.ts';
 import {
   snapshotJobIdentity,
 } from '../../model/workspacePageModel.ts';
@@ -38,7 +34,7 @@ import type {
   JobIdentitySnapshot,
 } from '../../model/workspacePageModel.ts';
 
-interface CompareExecutionControllerOptions {
+interface CompareExecutionControllerOptions extends RestoreOptions {
   selectedJob: JobDto | null;
   busy: boolean;
   editor: { name: string | null; focusGroup?: string } | null;
@@ -46,10 +42,7 @@ interface CompareExecutionControllerOptions {
   applyReview: OperationReviewState;
   confirmOpen: boolean;
   selectedTargetIndex: number;
-  workspacePreferences: CompareWorkspacePreferences;
   compareActivityRequestId: MutableRefObject<number>;
-  restoreRequestId: MutableRefObject<number>;
-  selectionRef: MutableRefObject<{ job: JobDto | null; targetIndex: number }>;
   liveInteractionState: MutableRefObject<ExecutionInteractionState>;
   compareInFlight: MutableRefObject<boolean>;
   autoApplyInFlight: MutableRefObject<boolean>;
@@ -61,7 +54,6 @@ interface CompareExecutionControllerOptions {
   compareReviewFetchRequest: MutableRefObject<ReviewRequestFence | null>;
   compareReviewRequestId: MutableRefObject<number>;
   currentCompareReviewKeyRef: MutableRefObject<string | null>;
-  compareApprovalRequest: MutableRefObject<ReviewRequestFence | null>;
   compareRateByPhase: MutableRefObject<Map<string, {
     timestampMs: number;
     bytesDone: number;
@@ -70,17 +62,13 @@ interface CompareExecutionControllerOptions {
   compareRunId: MutableRefObject<number>;
   compareRunFloor: MutableRefObject<number>;
   compareRunReady: MutableRefObject<boolean>;
-  dispatchCompareWorkspace: Dispatch<CompareWorkspaceAction>;
   dispatchCompareReview: Dispatch<OperationReviewAction>;
   setSelectedTargetIndex: Dispatch<SetStateAction<number>>;
   setBusy: Dispatch<SetStateAction<boolean>>;
   setCompareStages: Dispatch<SetStateAction<CompareStage[]>>;
   setCompareCancelling: Dispatch<SetStateAction<boolean>>;
   setCompareActive: Dispatch<SetStateAction<boolean>>;
-  refreshJobs: () => Promise<JobDto[]>;
-  reconcileWorkspaceJob: (previous: JobIdentitySnapshot, refreshedJob: JobDto | null) => void;
   resetSafetyUi: () => void;
-  setStatus: StatusApi['setMessage'];
 }
 
 export function useCompareExecutionController(options: CompareExecutionControllerOptions) {
@@ -94,7 +82,6 @@ export function useCompareExecutionController(options: CompareExecutionControlle
     selectedTargetIndex,
     workspacePreferences,
     compareActivityRequestId,
-    restoreRequestId,
     selectionRef,
     liveInteractionState,
     compareInFlight,
@@ -107,7 +94,6 @@ export function useCompareExecutionController(options: CompareExecutionControlle
     compareReviewFetchRequest,
     compareReviewRequestId,
     currentCompareReviewKeyRef,
-    compareApprovalRequest,
     compareRateByPhase,
     compareRunId,
     compareRunFloor,
@@ -150,89 +136,7 @@ export function useCompareExecutionController(options: CompareExecutionControlle
     });
   }, []);
 
-  const requestResultRestore = useCallback((
-    job: JobDto,
-    targetIndex: number,
-    retained: ReturnType<typeof activeWorkspace>,
-    announce = true,
-  ) => {
-    const requestId = restoreRequestId.current + 1;
-    restoreRequestId.current = requestId;
-    const scope = compareScopeForJob(job, targetIndex);
-    const scopeKey = compareScopeKey(scope);
-    const selectionStillOwnsScope = () => {
-      const selected = selectionRef.current;
-      return !!selected.job
-        && compareScopeKey(compareScopeForJob(selected.job, selected.targetIndex)) === scopeKey;
-    };
-    if (!retained) {
-      dispatchCompareWorkspace({ type: 'scope_restore_started', scope, requestId });
-      void compareIpc.restoreCompare(job.job_id, targetIndex, job.config_revision).then((lookup) => {
-        dispatchCompareWorkspace({
-          type: 'scope_restore_completed',
-          scopeKey,
-          requestId,
-          lookup,
-          preferences: workspacePreferences,
-        });
-        const lookupProblem = scopeWorkspaceLookupProblem(scope, lookup);
-        if (announce && selectionStillOwnsScope() && lookupProblem) {
-          setStatus(`Could not restore '${job.name}': ${lookupProblem}`, 'err');
-        } else if (announce && selectionStillOwnsScope()) {
-          setStatus(lookup.status === 'found'
-            ? `${job.name} · restored ${lookup.workspace.plan.ops.length} compare items`
-            : `${job.name} · no retained result — Compare to create one`);
-        }
-      }).catch(async (error) => {
-        dispatchCompareWorkspace({ type: 'scope_restore_failed', scopeKey, requestId, error: String(error) });
-        const requestOwnedSelection = selectionStillOwnsScope();
-        let refreshFailure: unknown = null;
-        try {
-          const list = await refreshJobs();
-          const refreshed = list.find((candidate) => candidate.job_id === job.job_id) ?? null;
-          reconcileWorkspaceJob(snapshotJobIdentity(job), refreshed);
-        } catch (refreshError) {
-          refreshFailure = refreshError;
-        }
-        if (announce && requestOwnedSelection) {
-          setStatus(
-            `Could not restore '${job.name}' result: ${error}`
-              + (refreshFailure ? ` · job-list refresh failed: ${refreshFailure}` : ' · refreshed the job registry'),
-            'err',
-          );
-        }
-      });
-      return;
-    }
-    dispatchCompareWorkspace({ type: 'scope_touched', scope });
-    dispatchCompareWorkspace({ type: 'workspace_lookup_started', workspace: retained, requestId });
-    void compareIpc.reconcileCompareWorkspace(retained.identity).then((lookup) => {
-      dispatchCompareWorkspace({
-        type: 'workspace_lookup_completed',
-        resultKey: retained.key,
-        requestId,
-        lookup,
-      });
-      if (announce && selectionStillOwnsScope()) {
-        const lookupProblem = exactWorkspaceLookupProblem(scope, retained.key, lookup);
-        if (lookupProblem) {
-          setStatus(`Could not confirm '${job.name}': ${lookupProblem}`, 'err');
-        } else if (lookup.status === 'missing') {
-          setStatus(`${job.name} · retained result missing — Compare again`, 'err');
-        }
-      }
-    }).catch((error) => {
-      dispatchCompareWorkspace({
-        type: 'workspace_lookup_failed',
-        resultKey: retained.key,
-        requestId,
-        error: String(error),
-      });
-      if (announce && selectionStillOwnsScope()) {
-        setStatus(`Could not confirm '${job.name}' result: ${error}`, 'err');
-      }
-    });
-  }, [reconcileWorkspaceJob, refreshJobs, setStatus, workspacePreferences]);
+  const requestResultRestore = useCompareResultRestore(options);
 
   const runAuthorizedCompare = useCallback(async (
     authorizationToken: string,
@@ -514,9 +418,5 @@ export function useCompareExecutionController(options: CompareExecutionControlle
     }
   }, [selectedJob, busy, editor, compareReview, applyReview, confirmOpen, selectedTargetIndex, beginCompareActivity, failCompareActivity, runAuthorizedCompare, setStatus]);
 
-  // Compare only reads, so it is always authorized directly and never raises an approval
-  // challenge. The sheet still opens to report a blocked Compare, where nothing is approvable.
-  const approveCompareReview = useCallback(async () => {}, []);
-
-  return { requestResultRestore, doCompare, approveCompareReview };
+  return { requestResultRestore, doCompare };
 }

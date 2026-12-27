@@ -61,10 +61,8 @@ pub(in crate::fs::vfs::sftp) fn fetch(
                 let mut bytes = vec![0u8; page.files.len() * 32];
                 read_frame(conn, &mut child, &mut rx, &mut bytes)?;
                 let hashes: Vec<_> = bytes
-                    .chunks_exact(32)
-                    .map(|b| {
-                        Blake3Digest::from_hash(blake3::Hash::from_bytes(b.try_into().unwrap()))
-                    })
+                    .as_chunks::<32>().0.iter()
+                    .map(|&bytes| Blake3Digest::from_hash(blake3::Hash::from_bytes(bytes)))
                     .collect();
                 if page.digest(&hashes) != id {
                     return Err(invalid());

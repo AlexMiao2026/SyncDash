@@ -116,7 +116,7 @@ async fn batch<R: AsyncRead + AsyncSeek + Unpin>(
     let mut ranges = others
         .iter_mut()
         .chain(std::iter::once(primary))
-        .zip(buf[..BATCH].chunks_exact_mut(CHUNK))
+        .zip(buf[..BATCH].as_chunks_mut::<CHUNK>().0)
         .enumerate();
     let mut read = || {
         let (i, (file, part)) = ranges.next().expect("one read per window slot");

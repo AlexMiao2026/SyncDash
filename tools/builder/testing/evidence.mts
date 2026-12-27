@@ -44,9 +44,9 @@ export function receipt(task: string, inputs: unknown) {
       const record = JSON.parse(readFileSync(path, 'utf8'));
       const age = Date.now() - record.at;
       if (record.key !== key || !(age >= 0 && age < 8 * 3600_000) || record.result?.passed !== count) return;
-      const { passed, bindings, ignored } = record.result;
-      if ([passed, bindings, ignored].every(v => Number.isSafeInteger(v) && v >= 0)) {
-        return { passed, bindings, ignored };
+      const { passed, bindings, ignored, adapterPassed } = record.result;
+      if ([passed, bindings, ignored, adapterPassed].every(v => Number.isSafeInteger(v) && v >= 0)) {
+        return { passed, bindings, ignored, adapterPassed };
       }
     },
     store(result: ReturnType<typeof execute>) {

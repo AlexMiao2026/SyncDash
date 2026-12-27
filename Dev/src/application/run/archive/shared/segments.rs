@@ -112,8 +112,8 @@ pub(super) fn expand(
         {
             return Err(corrupt());
         }
-        for bytes in data.chunks_exact(ENTRY_BYTES as usize) {
-            let hash = blake3::Hash::from_bytes(bytes.try_into().map_err(|_| corrupt())?);
+        for &bytes in data.as_chunks::<{ ENTRY_BYTES as usize }>().0 {
+            let hash = blake3::Hash::from_bytes(bytes);
             start += 1;
             let snapshot = format!("{start:016x}-{hash}.jsonl");
             claims.entry(snapshot.clone()).or_default().index = Some(segment);

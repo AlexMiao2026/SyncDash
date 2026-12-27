@@ -48,7 +48,7 @@ sync files or execute power actions. Keep this separate from the default Node te
 
 ## Verification levels
 
-Use [test selection](testing-workflow.md) for the executable workflow. From the repository
+Use [test selection](TESTING.md) for the executable workflow. From the repository
 root run `npm run test:plan` and inspect the owners, missing evidence and cost. Run
 `npm run test:changed` at handoff with the same change-intent flags. Plans never compile or run tests.
 Execution discovers cases and can compile the selected targets. Add `--stage iterate` for a
@@ -120,7 +120,7 @@ an SFTP-only account. The live tests use randomly named subfolders under the sup
 root and preserve connection options. Check that the folder is empty again afterward.
 Use the same client for Compare and Apply. Repeat in both directions with a temporary
 job, isolated recovery data and independent SHA-256 manifests. See the
-[Windows and Linux checks](sync-audit.md#windows-clients-and-linux-ssh-servers).
+[Windows and Linux checks](../dev_note/2026-12-26-windows-linux-ssh/report.md).
 
 To check [shared history](../README.md#start-a-two-way-sync-from-either-device),
 use the same two folders and a new archive on each client. Enable `shared_history` in
@@ -189,7 +189,7 @@ Use a trusted absolute path with forward slashes and single-word path components
 in `syncdash` or `syncdash.exe`. The job cannot supply a helper path.
 Run timing comparisons alone on the same route with the same settings.
 
-Only for an explicitly requested large-file benchmark, reproduce the [large-file checks](sync-audit.md#ssh-block-updates-and-transfer-management)
+Only for an explicitly requested large-file benchmark, reproduce the [large-file checks](../dev_note/2026-12-26-ssh-blocks/report.md)
 in disposable folders, isolate the job, archive, trash, cache and recovery records. First
 check space on both hosts for the input, full stage and retained originals.
 `syncdash cred test` can report available space on OpenSSH servers with statvfs v2.
@@ -211,7 +211,7 @@ Check any account quota separately.
 
 ### Performance checks
 
-Use the [performance workloads](performance.md) for the Compare engine, desktop repository,
+Use the [performance workloads](PERFORMANCE_GUIDE.md) for the Compare engine, desktop repository,
 retained results and large workspaces. The large Rust cases are ignored in ordinary test runs.
 
 For resource changes, trace the affected code path first. Measure a baseline and repeat on a
@@ -223,17 +223,4 @@ and builds.
 
 ## Builder
 
-Use the repository Builder for project builds, development launches, optimized artifacts, installers, and running built artifacts. Before any Builder or maintenance action, read `../../Rust_Tauri/builder_app/engine/skills/builder-workflow/SKILL.md` on macOS or Windows.
-
-```bash
-./builder.command info
-./builder.command dev
-./builder.command build dist
-./builder.command build 123
-./builder.command build cli
-./builder.command run dist
-```
-
-On Windows, use the corresponding `builder.bat` commands. `cargo check`/`test`, type generation, and the documented `npm run build` dist refresh remain direct commands. Optimized Dist, Max, Release, and compact numbered tiers build only the desktop artifact; on Windows it stays inside the checkout under `tools/builder/out/tiers/<tier>/`, outside every build and deep cleanup target, so cleanup and `-c` leave it in place and running and only purge removes it; macOS publishes it to the durable Builder artifact store. `build cli` is the sole standalone-CLI Builder path, uses Dist policy, and writes `target/release/syncdash[.exe]`, then keeps a copy in `tools/builder/out/cli/` on Windows or the durable store on macOS; optimized desktop tiers never build it implicitly.
-
-A desktop process may be closed by Builder when replacing its binary. A running `syncdash` CLI may be applying changes and holding root leases, so report it and obtain explicit approval before terminating it. Interactive GUI acceptance remains the user's step unless they ask for a launch.
+See [build and delivery](BUILD.md) for the catalog, project commands, output paths and process rules.

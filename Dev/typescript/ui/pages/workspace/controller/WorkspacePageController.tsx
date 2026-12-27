@@ -21,8 +21,7 @@ import { useAutoScanControls } from '../runtime/autoscan/useAutoScanControls.ts'
 import { useAutoScanTicketLifecycle } from '../runtime/autoscan/useAutoScanTicketLifecycle.ts';
 import { useRootMutations } from '../runtime/roots/useRootMutations.ts';
 import { useRootDraftActions } from '../runtime/roots/useRootDraftActions.ts';
-import { useApplyExecutionController } from '../runtime/apply/useApplyExecutionController.ts';
-import { useCompareExecutionController } from '../runtime/compare/useCompareExecutionController.ts';
+import { useWorkspaceExecution } from './composition/useWorkspaceExecution.ts';
 import {
   WorkspacePagePresentation,
   type WorkspacePagePresentationProps,
@@ -43,6 +42,7 @@ import { createWorkspaceMainPresentation } from './composition/createWorkspaceMa
 import { createWorkspaceOverlayPresentation } from './composition/createWorkspaceOverlayPresentation.ts';
 
 export function WorkspacePageController() {
+  const shell = useWorkspaceShell();
   const {
     compareWorkspaceRepository,
     dispatchCompareWorkspace,
@@ -54,7 +54,7 @@ export function WorkspacePageController() {
     panels,
     statusApi,
     compareRun,
-  } = useWorkspaceShell();
+  } = shell;
   const {
     selectedJob,
     refreshJobs,
@@ -90,15 +90,11 @@ export function WorkspacePageController() {
   } = panels;
   const { setMessage: setStatus, offerAction: setStatusAction } = statusApi;
   const {
-    activityRequestId: compareActivityRequestId,
     inFlight: compareInFlight,
     rateByPhase: compareRateByPhase,
-    restoreRequestId,
     runFloor: compareRunFloor,
     runId: compareRunId,
     runReady: compareRunReady,
-    setActive: setCompareActive,
-    setCancelling: setCompareCancelling,
     setFaults: setCompareFaults,
     setStages: setCompareStages,
   } = compareRun;
@@ -157,15 +153,11 @@ export function WorkspacePageController() {
     scopeCalculationPending,
     scopeCalculationFailed,
     inScopeIndices,
-    reviewSelection,
     reviewKey,
-    currentReviewKeyRef,
     currentCompareReviewKey,
-    currentCompareReviewKeyRef,
     layout,
     folderPathsInLayout,
     anyCollapsed,
-    applyAvailability,
     selectedScopeWorkspace,
   } = result;
 
@@ -180,21 +172,11 @@ export function WorkspacePageController() {
     applyExecutionRequest,
     applyReview,
     applyReviewRequest,
-    applyReviewRequestId,
-    compareApprovalRequest,
     compareReview,
-    compareReviewFetchRequest,
     compareReviewRequest,
-    compareReviewRequestId,
     confirmOpen,
-    confirmReviewKey,
-    confirmReviewKeyRef,
-    dispatchApplyReview,
-    dispatchCompareReview,
     resetCompareReview,
     resetConfirmation,
-    setConfirmOpen,
-    setConfirmReviewKey,
   } = reviews;
   const reviewBusy = operationReviewPending(compareReview) || operationReviewPending(applyReview);
   const liveInteractionState = useWorkspaceInteractionSnapshot({
@@ -281,84 +263,11 @@ export function WorkspacePageController() {
     setStatus(`'${selectedJob.name}' no longer has target ${selectedTargetIndex + 1}; selected target 1`);
   }, [selectedJob, selectedTargetIndex, resetSafetyUi, setStatus]);
 
-  const compare = useCompareExecutionController({
-    selectedJob,
-    busy,
-    editor,
-    compareReview,
-    applyReview,
-    confirmOpen,
-    selectedTargetIndex,
-    workspacePreferences,
-    compareActivityRequestId,
-    restoreRequestId,
-    selectionRef,
-    liveInteractionState,
-    compareInFlight,
-    autoApplyInFlight,
-    autoScanStatusRef,
-    autoScanTicket,
-    applyExecutionRequest,
-    applyReviewRequest,
-    compareReviewRequest,
-    compareReviewFetchRequest,
-    compareReviewRequestId,
-    currentCompareReviewKeyRef,
-    compareApprovalRequest,
-    compareRateByPhase,
-    compareRunId,
-    compareRunFloor,
-    compareRunReady,
-    dispatchCompareWorkspace,
-    dispatchCompareReview,
-    setSelectedTargetIndex,
-    setBusy,
-    setCompareStages,
-    setCompareCancelling,
-    setCompareActive,
-    refreshJobs,
-    reconcileWorkspaceJob,
-    resetSafetyUi,
-    setStatus,
+  const { compare, apply } = useWorkspaceExecution({
+    shell, autoScan, jobState, reviews, result, liveInteractionState, workspacePreferences, resetSafetyUi,
   });
   const { requestResultRestore, doCompare } = compare;
-
-
-  const apply = useApplyExecutionController({
-    selectedJob,
-    selectedCompareWorkspace,
-    plan,
-    reviewKey,
-    confirmOpen,
-    confirmReviewKey,
-    applyAvailability,
-    applyReview,
-    compareReview,
-    busy,
-    reviewSelection,
-    selectedTargetIndex,
-    applyReviewRequestIdRef: applyReviewRequestId,
-    applyReviewRequestRef: applyReviewRequest,
-    applyExecutionRequestRef: applyExecutionRequest,
-    currentReviewKeyRef,
-    confirmReviewKeyRef,
-    compareInFlightRef: compareInFlight,
-    autoApplyInFlightRef: autoApplyInFlight,
-    compareReviewFetchRequestRef: compareReviewFetchRequest,
-    dispatchApplyReview,
-    setConfirmReviewKey,
-    setConfirmOpen,
-    setBusy,
-    setLogReload,
-    resetConfirmation,
-    resetSafetyUi,
-    doCompare,
-    refreshLatestRunSummaries,
-    requestResultRestore,
-    setStatus,
-  });
   const { openConfirm } = apply;
-
 
   const selection = useWorkspaceSelectionActions({
     busy,
@@ -409,7 +318,6 @@ export function WorkspacePageController() {
     setStatus,
     setStatusAction,
   });
-
 
   const addExcludes = useJobExcludeMutation({
     selectedJob,
@@ -480,7 +388,6 @@ export function WorkspacePageController() {
     refreshLatestRunSummaries,
     setWorkspaceStatus: setStatus,
   });
-
 
   useCompareExecutionStatusSubscription({
     dispatch: dispatchCompareWorkspace,

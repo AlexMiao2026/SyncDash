@@ -4,7 +4,7 @@ import { parseRustSelector } from './rust.mts';
 export const policyFile = 'tools/builder/testing/matrix.json';
 export const stages = ['classify', 'iterate', 'handoff', 'publish', 'milestone'];
 export const levels = ['review', 'module', 'integration', 'regression'];
-export const sideChecks = ['bindings', 'typecheck', 'review', 'format', 'lint:core', 'lint:desktop', 'full'];
+export const sideChecks = ['adapter', 'bindings', 'typecheck', 'review', 'format', 'lint:core', 'lint:desktop', 'full'];
 
 interface Requirement {
   floor: number;
@@ -102,7 +102,7 @@ export function parseMatrix(raw: unknown): Matrix {
     const checks = 'own' in rule ? [...rule.own, ...rule.also] : rule.add ?? [];
     strings(checks, 'checks');
     for (const s of checks) {
-      if (['typecheck', 'review', 'bindings'].includes(s) || /^(ui|audit):[\w-]+$/.test(s)) continue;
+      if (['typecheck', 'review', 'bindings', 'adapter'].includes(s) || /^(ui|audit):[\w-]+$/.test(s)) continue;
       parseRustSelector(s);
     }
   }
@@ -160,6 +160,11 @@ export function select(matrix: Matrix, input: Selection) {
       }
       if (/^Dev\/typescript\/.*\.tsx?$/.test(path)) local.add('typecheck');
       if (path.endsWith('.tsx')) local.add('audit:frontend-contracts');
+      // A forgotten dist refresh has no dist diff of its own.
+      if (stage === 'publish' && (path.startsWith('Dev/typescript/') ||
+          ['index.html', 'progress.html', 'package.json', 'package-lock.json'].includes(path))) {
+        local.add('audit:frontend-dist');
+      }
       if (matrix.requires_impact_review.includes(key)) impact.add(key);
       for (const v of [rule, ...overlays]) for (const lane of v.separate ?? []) separate.add(lane);
     }
@@ -205,7 +210,13 @@ export function select(matrix: Matrix, input: Selection) {
 export function replayExamples(matrix: Matrix, examples = matrix.examples) {
   for (const e of examples) {
     const r = select(matrix, { paths: e.files, stage: e.stage, flags: e.flags });
-    if ((e.level !== undefined && e.level !== r.level) ||
+    // A previous checkpoint can gain an explicitly documented higher floor.
+    // Its required checks, exclusions and additional evidence still apply.
+    const raised = examples !== matrix.examples && e.level !== undefined && r.level > e.level
+      && matrix.examples.some(current => current.stage === e.stage && current.level === r.level
+        && JSON.stringify(current.files) === JSON.stringify(e.files)
+        && JSON.stringify(current.flags) === JSON.stringify(e.flags));
+    if ((e.level !== undefined && e.level !== r.level && !raised) ||
         (e.pending !== undefined && e.pending !== r.pending) ||
         (e.blocked ? !r.blocked.some(b => b.startsWith(e.blocked + ' ')) : r.blocked.length) ||
         e.require?.some(s => !r.checks.includes(s)) || e.exclude?.some(s => r.checks.includes(s)) ||

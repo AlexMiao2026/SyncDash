@@ -107,3 +107,22 @@ test('verification scripts use testing policy while other package changes retain
   assert.ok(!combined.checks.includes('bindings'));
   assert.ok(select(matrix, { ...input, flags: ['wire'] }).checks.includes('bindings'));
 });
+
+test('native build recipes keep adapter verification even during full regression', () => {
+  for (const path of ['tools/builder/src/windows.rs', 'tools/builder/cleanup.toml', 'builder.command', 'builder.bat']) {
+    for (const level of [1, 3]) {
+      const result = select(matrix, { stage: 'handoff', paths: [path], level });
+      assert.equal(result.level, level);
+      assert.ok(result.checks.includes('adapter'), path);
+      assert.ok(result.separate.includes('delivery'), path);
+    }
+  }
+});
+
+test('frontend publication checks the generated webviews even when dist was forgotten', () => {
+  for (const path of [logs, 'index.html', 'progress.html', 'package-lock.json']) {
+    const delivery = select(matrix, { stage: 'publish', paths: [path] });
+    assert.ok(delivery.checks.includes('audit:frontend-dist'), path);
+  }
+  assert.ok(!select(matrix, { stage: 'iterate', paths: [logs] }).checks.includes('audit:frontend-dist'));
+});

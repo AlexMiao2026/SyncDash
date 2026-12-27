@@ -43,7 +43,7 @@ impl Connector {
             self.spec.timeout(),
             "SSH and SFTP setup",
             Some(&self.spec.display()),
-            super::connect_and_open(self),
+            super::connect::connect_and_open(self),
         )
     }
 }
@@ -282,7 +282,7 @@ impl Connection {
     }
 
     async fn checked_connection(&self, guard: Option<&ReconnectGuard>) -> VfsResult<Conn> {
-        let next = super::connect_and_open(&self.connector).await?;
+        let next = super::connect::connect_and_open(&self.connector).await?;
         if next.resolved_host != self.resolved_host
             || next.root_abs != self.root_abs
             || next.extensions != self.extensions
