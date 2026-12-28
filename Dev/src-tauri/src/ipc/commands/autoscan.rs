@@ -3,8 +3,6 @@
 
 use std::sync::Arc;
 
-use syncdash::fs::vfs::spec::{parse, RootSpec};
-
 use crate::features::autoscan::controller::AutoScanController;
 use crate::features::autoscan::model::{AutoScanBinding, AutoScanStatusDto};
 use crate::features::autoscan::worker::configuration::configured_interval;
@@ -39,10 +37,6 @@ pub fn start_autoscan(
         ));
     }
     let selected_target = full_job.select_target(target_index)?;
-    let local_roots = match (parse(&full_job.source), parse(selected_target.target())) {
-        (RootSpec::Local(source), RootSpec::Local(target)) => Some((source, target)),
-        _ => None,
-    };
     controller.start(
         app,
         AutoScanBinding {
@@ -54,7 +48,7 @@ pub fn start_autoscan(
             auto_apply: full_job.autoscan_auto_apply,
             rigor: full_job.rigor.clone(),
         },
-        local_roots,
+        selected_target,
     )
 }
 

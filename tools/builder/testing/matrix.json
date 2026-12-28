@@ -9,6 +9,9 @@
     {"paths": ["Dev/src-tauri/src/features/inspection.rs", "Dev/src-tauri/src/ipc/commands/logs/query.rs"], "floor": 2, "add": ["desktop:ipc::tests::", "audit:ipc-capabilities", "core:run::diagnostics::", "core:pipeline::apply::recovery::", "core:run::archive::shared::", "ui:log-parsing"], "separate": ["native-window", "live-sftp"]},
     {"paths": ["Dev/src/application/run/storage.rs", "Dev/src/shell/cli/commands/history/conflicts.rs", "Dev/src/workflow/pipeline/compare/planning/resolutions.rs"], "floor": 3, "add": ["core:run::archive::shared::", "core:run::storage::", "desktop:features::operations::decisions::", "cli"], "separate": ["live-sftp"]},
     {"paths": ["Dev/src/application/run/archive/shared/"], "floor": 3, "add": ["core:run::archive::shared::"], "separate": ["live-sftp"]},
+    {"paths": ["Dev/src/application/run/undo/", "Dev/src/base/model/undo.rs", "Dev/src/workflow/pipeline/apply/execute/recording.rs"], "floor": 3, "add": ["core:run::undo::", "core:pipeline::apply::", "integration:version_restore"], "separate": ["live-sftp"]},
+    {"paths": ["Dev/src/application/run/undo/mod.rs", "Dev/src/application/run/archive/shared/pairing/"], "floor": 2, "add": ["bindings", "typecheck"]},
+    {"paths": ["Dev/src/base/fs/watch/windows.rs", "Dev/src/base/fs/watch/linux.rs", "Dev/src/base/fs/watch/macos.rs"], "floor": 2, "add": ["core:run::watch::"], "separate": ["native-host", "native-watcher"]},
     {"paths": ["Dev/src/application/run/local/protection.rs", "Dev/src/application/run/archive/agreement.rs", "Dev/src/workflow/pipeline/apply/execute/destination.rs"], "floor": 3, "add": []},
     {"paths": ["Dev/src-tauri/src/ipc/", "Dev/typescript/core/infrastructure/tauri/", "Dev/src-tauri/permissions/", "Dev/src-tauri/capabilities/"], "floor": 2, "add": ["desktop:ipc::tests::", "audit:ipc-capabilities", "typecheck"]},
     {"paths": ["Dev/src/base/model/event.rs", "Dev/src/base/model/plan.rs", "Dev/src/application/run/storage.rs", "Dev/src/application/run/archive/shared/retention.rs", "Dev/src/application/run/archive/shared/timeline.rs", "Dev/src/application/run/diagnostics.rs", "Dev/src/application/run/history/connections.rs", "Dev/src/workflow/pipeline/apply/recovery.rs", "Dev/src/application/run/history/model.rs", "Dev/src/application/run/history/relocation.rs", "Dev/src/application/job/model.rs", "Dev/src/application/job/persistence/types.rs", "Dev/src/services/store/settings.rs", "Dev/src/workflow/pipeline/compare/evidence.rs", "Dev/src-tauri/src/contracts/", "Dev/src-tauri/src/features/autoscan/model.rs", "Dev/src-tauri/src/features/operations/lifecycle/model.rs", "Dev/typescript/core/types/generated/"], "floor": 2, "add": ["bindings", "typecheck"]},
@@ -229,7 +232,7 @@
       "also": ["ui:compare-forget", "ui:execution-safety", "ui:compare-workspace", "desktop:features::operations::lifecycle::", "core:run::watch::"]
     },
     "watch": {
-      "paths": ["Dev/src/base/fs/watch/", "Dev/src/application/run/watch/", "Dev/src/services/store/watch.rs"],
+      "paths": ["Dev/src/base/fs/watch/", "Dev/src/application/run/watch/", "Dev/src/services/store/watch.rs", "Dev/src/base/fs/vfs/sftp/blocks/journal.rs", "Dev/src/workflow/pipeline/scan/vfs/incremental.rs"],
       "floor": 1, "own": ["core:fs::watch::", "core:run::watch::", "core:store::watch::"],
       "also": ["desktop:features::autoscan::", "ui:autoscan"], "separate": ["native-watcher"]
     },
@@ -237,6 +240,11 @@
       "paths": ["Dev/src/application/run/history/", "Dev/src/services/obs/logging.rs", "Dev/src/shell/cli/commands/history/", "Dev/src-tauri/src/ipc/commands/logs/", "Dev/src-tauri/src/features/inspection.rs"],
       "floor": 1, "own": ["core:run::history::", "core:obs::logging::"],
       "also": ["ui:log-parsing", "integration:apply_ops#ledger_", "desktop:features::operations::events::"]
+    },
+    "maintenance": {
+      "paths": ["Dev/src/application/run/undo/", "Dev/src/base/model/undo.rs", "Dev/src/application/run/archive/shared/pairing/", "Dev/src/shell/cli/commands/history/maintenance.rs", "Dev/src-tauri/src/features/maintenance.rs", "Dev/src-tauri/src/ipc/commands/jobs/maintenance.rs", "Dev/typescript/core/infrastructure/tauri/commands/maintenance.ts", "Dev/typescript/ui/features/logs/controllers/UndoPanelController.tsx", "Dev/typescript/ui/features/logs/controllers/PairingPanelController.tsx"],
+      "floor": 2, "own": ["core:run::undo::", "core:run::archive::shared::", "cli"],
+      "also": ["desktop:ipc::tests::", "desktop:features::operations::lifecycle::", "ui:execution-safety", "ui:request-fence", "audit:ipc-capabilities", "typecheck"], "separate": ["native-window", "live-sftp"]
     },
     "ssh-inspection": {
       "paths": ["Dev/src/application/run/diagnostics.rs", "Dev/src/application/run/storage.rs", "Dev/src/application/run/recovery.rs", "Dev/src/workflow/pipeline/apply/recovery.rs", "Dev/src/workflow/pipeline/apply/recovery/"],

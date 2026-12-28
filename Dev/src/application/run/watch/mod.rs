@@ -1,15 +1,15 @@
-//! Pure orchestration for an optional filesystem-watcher trigger.
+//! AutoScan change subscriptions and in-memory snapshot lifetime.
 //!
-//! This module does not open an OS watcher and does not run a compare.  An adapter first subscribes
+//! The trigger remains a pure state machine. An adapter first subscribes
 //! every root, calls [`WatchTrigger::arm`] with the resulting position, and only then asks for the
 //! bootstrap ticket.  That ordering closes the otherwise unavoidable gap between "initial scan"
 //! and "watch started".
 //!
-//! Changed paths are hints about *when* another compare is needed.  [`WorkCoverage::IncrementalEligible`]
-//! does not make the current scanner incremental; an integration must promote it to a full scan
-//! until it has a separately verified partial-snapshot implementation.  Standard and Paranoid are
-//! never eligible: their evidence contract requires a fresh full-tree verification on every run.
+//! Changed paths authorize a scoped read only. Fresh-evidence policies,
+//! discontinuities and periodic deadlines always require a whole-tree scan.
 
+pub mod roots;
+pub mod snapshots;
 mod trigger;
 mod validation;
 
@@ -61,9 +61,7 @@ pub enum FullScanReason {
 
 /// The strongest coverage the watcher state permits.
 ///
-/// The current SyncDash scanner accepts only whole-root scans, so callers must presently promote
-/// `IncrementalEligible` to `FullTree`.  The distinction is retained here to make later partial
-/// scan work prove its own safety without weakening Standard or Paranoid.
+/// The snapshot owner may always upgrade a ticket to full coverage.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkCoverage {
     FullTree { reason: FullScanReason },

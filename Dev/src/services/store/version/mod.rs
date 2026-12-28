@@ -24,6 +24,7 @@ mod writer;
 mod tests;
 
 pub use model::{PreservedEntry, VersionIndexEntry, VersionManifest, VersionPayloadKind};
+pub(crate) use restore::replay_delta;
 pub use restore::restore;
 pub use retention::{list, prune};
 pub use writer::VersionWriter;

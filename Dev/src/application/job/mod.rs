@@ -17,6 +17,7 @@ mod policy;
 mod revision;
 
 pub use model::{Job, SingleTargetJob, SCHEMA};
+pub(crate) use persistence::check_new_job_name;
 pub use persistence::{
     delete_job, file_schema, file_schema_named, load, load_all, load_by_id, load_named,
     resolve_path, save_job, swap_job_roots, update_job_root, DeletedJob, JobMutationEffect,

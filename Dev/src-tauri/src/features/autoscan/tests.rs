@@ -152,6 +152,8 @@ fn controller_waiting_for(
         commands,
         shared: Arc::new(Mutex::new(AutoScanShared {
             status,
+            coverage: None,
+            snapshots: Default::default(),
             ticket: AutoScanTicketLifecycle::AwaitingCompare {
                 trigger: pending_trigger,
                 verification,

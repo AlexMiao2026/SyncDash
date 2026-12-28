@@ -1,5 +1,5 @@
-//! Local-only log and receipt views. Explicit network checks are limited to
-//! a saved job at the revision and target the user was looking at.
+//! Read-only queries. Network checks require a saved job at the selected
+//! revision and target. Pairing preview only reads the local registry.
 
 use crate::contracts::jobs::InspectionTarget;
 use syncdash::pipeline::apply::recovery::RecoveryPage;
@@ -7,7 +7,7 @@ use syncdash::run::diagnostics::ConnectionCheck;
 use syncdash::run::history::connections::ConnectionPage;
 use syncdash::{job, run};
 
-fn selected_job(request: &InspectionTarget) -> Result<job::SingleTargetJob, String> {
+pub(super) fn selected_job(request: &InspectionTarget) -> Result<job::SingleTargetJob, String> {
     let (_, saved) = job::load_by_id(&request.job_id).map_err(|e| e.to_string())?;
     if job::config_revision(&saved)? != request.config_revision {
         return Err("The job changed. Refresh it before checking these folders.".into());
@@ -96,4 +96,55 @@ pub(crate) async fn history(
             .map_err(|e| e.to_string())
     })
     .await
+}
+
+async fn saved<T: Send + 'static>(
+    target: InspectionTarget,
+    action: impl FnOnce(&job::SingleTargetJob) -> std::io::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    inspect(Some(target), move |job| {
+        action(job.ok_or("Select a saved job.")?).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+pub(crate) async fn undo_runs(
+    target: InspectionTarget,
+    offset: usize,
+) -> Result<Vec<run::undo::UndoRun>, String> {
+    saved(target, move |job| run::undo::list(job, offset)).await
+}
+
+pub(crate) async fn undo_preview(
+    target: InspectionTarget,
+    id: String,
+    path: Option<String>,
+    offset: usize,
+) -> Result<run::undo::UndoPreview, String> {
+    saved(target, move |job| {
+        run::undo::preview(job, &id, path.as_deref(), offset)
+    })
+    .await
+}
+
+pub(crate) async fn baseline(
+    target: InspectionTarget,
+) -> Result<run::pairing::baseline::BaselinePreview, String> {
+    saved(target, run::pairing::baseline::preview).await
+}
+
+pub(crate) async fn pairing_code(target: InspectionTarget) -> Result<String, String> {
+    saved(target, run::pairing::export).await
+}
+
+pub(crate) async fn pairing_preview(
+    code: String,
+    name: String,
+    host: String,
+) -> Result<run::pairing::PairPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        run::pairing::preview(&code, &name, &host).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

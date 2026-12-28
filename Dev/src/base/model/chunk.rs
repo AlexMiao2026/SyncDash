@@ -11,6 +11,9 @@ pub const DELTA_MIN_SIZE: u64 = 4 * 1024 * 1024;
 /// A bounded index costs 8 KiB per GiB. Larger files still support streaming proofs.
 pub const SSH_BLOCK_SIZE: u64 = 4 * 1024 * 1024;
 pub const SSH_INDEX_LIMIT: u64 = (1 << 20) * SSH_BLOCK_SIZE;
+/// Feature agreement for paired clients. Changing a required wire contract
+/// needs a new descriptor even when old SFTP-only servers still work.
+pub const SSH_HELPER_FEATURES: &[u8] = b"syncdash:blocks1,scan1,watch1";
 pub const SSH_PROOF_MAGIC: &[u8; 8] = b"SDBLK001";
 pub const SSH_REQUEST_LIMIT: u64 = 64 * 1024;
 
@@ -22,6 +25,14 @@ pub enum BlockRequest {
         root: String,
         listings: Vec<directory::Listing>,
         pages: Vec<directory::Page>,
+    },
+    #[serde(rename = "watch_v1")]
+    Watch {
+        root: String,
+    },
+    #[serde(rename = "capabilities_v1")]
+    Capabilities {
+        root: String,
     },
     Probe {
         root: String,

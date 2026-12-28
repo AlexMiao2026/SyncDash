@@ -120,6 +120,11 @@ impl EndpointSpec {
                 }
                 ("sftp" | "peer" | "ssh", "key") if !value.is_empty() => {}
                 ("ssh", "blocks") if value.is_empty() => {}
+                ("ssh" | "sftp", "limit_kib") => {
+                    if !matches!(value.parse::<u64>(), Ok(1..=1_048_576)) {
+                        return Err("limit_kib must be 1 to 1048576 KiB/s".into());
+                    }
+                }
                 ("peer", "exe") if !value.is_empty() => {}
                 ("peer", "mount") | ("smb", "domain") => {}
                 ("ftp" | "ftps", "active") if value.is_empty() => {}
@@ -433,6 +438,26 @@ mod tests {
             "ssh://studio/srv/Mix A|blocks|blocks",
         ] {
             assert!(endpoint(invalid).validate().is_err());
+        }
+    }
+
+    #[test]
+    fn ssh_limits_are_per_transfer_and_keep_endpoint_identity() {
+        let plain = endpoint("ssh://studio/srv/Mix");
+        let limited = endpoint("ssh://studio/srv/Mix|blocks|limit_kib=2048");
+        limited.validate().unwrap();
+        assert_eq!(limited.identity(), plain.identity());
+        assert_eq!(limited.opt("limit_kib"), Some("2048"));
+        endpoint("sftp://artist@studio/srv/Mix|limit_kib=1")
+            .validate()
+            .unwrap();
+        for raw in [
+            "ssh://studio/srv/Mix|limit_kib=0",
+            "ssh://studio/srv/Mix|limit_kib=1048577",
+            "ssh://studio/srv/Mix|limit_kib=8|limit_kib=9",
+            "ssh://studio/srv/Mix|limit_kib=2MiB",
+        ] {
+            assert!(endpoint(raw).validate().is_err());
         }
     }
 

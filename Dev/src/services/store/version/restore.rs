@@ -121,3 +121,21 @@ pub fn restore(
     }
     Ok((restored, skipped, errors))
 }
+
+/// Reuse the exact manifest, base and recipe validation when recovering a
+/// version through an already leased, job-scoped undo.
+pub(crate) fn replay_delta(
+    root: &LocalRoot,
+    id: &EntryName,
+    path: &crate::foundation::path::RootRelativePath,
+    consume: impl FnMut(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let mut entries = load_restore_entries(root, id, &[path.as_str().to_owned()])?;
+    let validated = entries
+        .pop()
+        .ok_or_else(|| invalid_data("Missing reverse-delta entry"))?;
+    let RestorePayload::ReverseDelta { blob } = validated.payload else {
+        return Err(invalid_data("Expected a reverse-delta version"));
+    };
+    manifest::verify_reverse_delta(root, &validated.entry, path, &blob, || Ok(()), consume)
+}

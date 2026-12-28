@@ -47,18 +47,18 @@ def manifest(root, *, retained=False):
     return {key: [n, size, digest.hexdigest()] for key, (n, size, digest) in groups.items()}
 
 
-def retained_manifest(base, windows):
-    # The Mac test profile shares a volume with its folder. The Windows SSH
-    # destination retains overwritten originals inside its own root.
+def retained_manifest(base, in_root):
+    # SSH and shared jobs keep originals in the folder where they changed.
+    # Private same-volume Mac jobs use the isolated profile's central trash.
     trash = base
-    for part in (("files", ".syncdash", "trash") if windows else ("syncdash", "trash")):
+    for part in (("files", ".syncdash", "trash") if in_root else ("syncdash", "trash")):
         trash = trash / part
         checked(trash)
     batches = []
     for batch in trash.iterdir():
         if not batch.name.isdecimal() or not stat.S_ISDIR(checked(batch).st_mode):
             raise ValueError(f"Unexpected trash batch: {batch}")
-        root = batch if windows else batch / "source"
+        root = batch if in_root else batch / "source"
         try:
             checked(root)
         except FileNotFoundError:
@@ -96,8 +96,8 @@ def run(action, directory, nonce, count):
             pass
         shutil.rmtree(base)
         return
-    if action == "retained":
-        print(json.dumps(retained_manifest(base, windows)))
+    if action in {"retained", "retained-shared"}:
+        print(json.dumps(retained_manifest(base, windows or action == "retained-shared")))
         return
     root = base / "files"
     if action == "prepare":

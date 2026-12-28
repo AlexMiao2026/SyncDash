@@ -349,6 +349,11 @@ export function createWorkspaceMainPresentation({
     job_id: selectedJob.job_id, config_revision: selectedJob.config_revision, target_index: selectedTargetIndex,
   } : null;
   const logPanel: LogPanelProps | null = panels.logOpen ? {
+    busy: busy || reviewBusy || autoScanVerificationPending || roots.rootDraftOpen,
+    onPaired: async name => {
+      const refresh = await jobState.refreshJobsForAnnouncement();
+      statusApi.setMessage(`Created “${name}”${refresh.suffix}`, refresh.failed ? 'err' : 'ok');
+    },
     target: selectedJob?.ssh_checks[selectedTargetIndex] ? inspection : null,
     sharedTarget: selectedJob?.shared_history ? inspection : null,
     storageTarget: selectedJob && !selectedJob.is_peer_job && inspection ? {

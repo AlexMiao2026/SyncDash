@@ -33,12 +33,12 @@ export const JOB_FORM_FIELDS: FormFieldSpec[] = [
   { key: 'mode', label: 'Mode', kind: 'select', opts: ['mirror', 'sync', 'enrich'], desc: 'mirror = source wins · sync = two-way · enrich = add only, never delete' },
   {
     key: 'source', label: 'Source root', kind: 'dir',
-    help: 'Choose a local folder or type an SSH path such as ssh://studio/srv/Audio. SyncDash uses OpenSSH and requires SFTP on the server. Keep passwords out of the path.',
+    help: 'Choose a local folder or type an SSH path such as ssh://studio/srv/Audio. SyncDash uses OpenSSH and requires SFTP on the server. Append |limit_kib=2048 to an SSH root to limit file transfer to 2 MiB/s across workers. Keep passwords out of the path.',
   },
   {
     key: 'targets', label: 'Target roots', kind: 'lines',
     desc: 'One root per line. At least one is required.',
-    help: 'For SSH, enter an OpenSSH alias like ssh://studio/srv/Audio or a server address like ssh://user@host:2222/srv/Audio. Mirror and enrich handle separate targets in turn. Use one target per sync job.',
+    help: 'Enter an OpenSSH alias like ssh://studio/srv/Audio or a server address like ssh://user@host:2222/srv/Audio. Append |limit_kib=2048 for a shared 2 MiB/s file transfer limit. Mirror and enrich handle separate targets in turn. Use one target per sync job.',
   },
   { key: 'archive', label: 'Archive file', kind: 'file', desc: 'Sync mode only. Choose a local file or leave blank.', help: 'Keep the archive on a local or mounted drive even when syncing over SSH. Use a separate .jsonl file per job. syncdash gen-jobs fills this in for you.' },
   {
@@ -92,7 +92,7 @@ export const JOB_FORM_FIELDS: FormFieldSpec[] = [
 
   {
     key: 'autoscan_interval_secs', label: 'Maximum verification interval', kind: 'num', group: 'AutoScan',
-    desc: 'Seconds. Local macOS roots also react to FSEvents; VFS and unsupported roots poll at this interval while SyncDash is open.',
+    desc: 'Seconds. Local and helper-enabled SSH folders also react to changes. Other folders poll at this interval while SyncDash is open.',
   },
   {
     key: 'autoscan_auto_apply', label: 'Run automatically when differences are found', kind: 'bool',

@@ -7,6 +7,7 @@ Historical dates below use the first repository record for each topic.
 
 | Start | Plan or report | Evidence |
 |---|---|---|
+| 2026-12-28 | [SSH batches, change journals, undo and pairing](2026-12-28-sync-workflow/plan.md) | [Focused checks and CLI recovery](2026-12-28-sync-workflow/plan.md#verification) |
 | 2026-12-27 | [Repository cleanup](2026-12-27-repository-cleanup/plan.md) | [Checks](2026-12-27-repository-cleanup/verification.md) |
 | 2026-12-27 | [Shared recovery, conflict review, directory checks and storage](2026-12-27-shared-history-recovery/report.md) | `a480a54` |
 | 2026-12-26 | [Cross-device history, recovery and diagnostics](2026-12-26-shared-history/report.md) | `c492418` |

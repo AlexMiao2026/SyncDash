@@ -18,6 +18,10 @@ use crate::obs::progress::{PhaseProgress, RunCtx};
 
 /// Execution environment shared by the worker threads. All counters are atomic and writers sit behind locks — a worker only borrows &Shared.
 pub(in crate::pipeline::apply) struct Shared<'a> {
+    pub(in crate::pipeline::apply) recording: bool,
+    pub(in crate::pipeline::apply) retention_ms: u64,
+    pub(in crate::pipeline::apply) changes: Mutex<Vec<crate::model::undo::Change>>,
+    pub(in crate::pipeline::apply) budget: super::pacing::Budget,
     pub(in crate::pipeline::apply) published: Option<&'a Mutex<super::super::PublishedCopies>>,
     pub(in crate::pipeline::apply) opt: &'a ApplyOptions,
     pub(in crate::pipeline::apply) ctx: &'a RunCtx,
@@ -72,7 +76,7 @@ impl<'a> Shared<'a> {
                 .unwrap()
                 .insert(op.path.clone(), (size, op.mtime_ms, digest));
         }
-        Ok(())
+        self.record_publication(op, Some((size, hash)))
     }
 
     pub(in crate::pipeline::apply) fn checkpoint(
@@ -184,6 +188,28 @@ pub(in crate::pipeline::apply) fn run_class(
         return;
     }
     let width = width.clamp(1, 16).min(class.len());
+    let ssh = sh.source.caps().protocol == "sftp" || sh.target.caps().protocol == "sftp";
+    let small =
+        |op: &Op| op.link.is_none() && op.size.is_some_and(|n| n <= crate::fs::vfs::SMALL_TRANSFER);
+    let short = if ssh && width > 1 {
+        class.iter().filter(|op| small(op)).count()
+    } else {
+        0
+    };
+    let width = if ssh && short == 0 {
+        width.min(4)
+    } else {
+        width
+    };
+    let admission = (short > 0).then(|| super::pacing::Admission::new(width, true));
+    let large = (ssh && width > 4).then(|| super::pacing::Admission::new(4, false));
+    if short > 0 {
+        sh.ctx.log(
+            crate::model::event::LogLevel::Info,
+            "apply",
+            format!("SSH small-file batches: {short} items, up to {width} workers"),
+        );
+    }
     let next = AtomicUsize::new(0);
     let work = || {
         loop {
@@ -197,8 +223,13 @@ pub(in crate::pipeline::apply) fn run_class(
                 break;
             }
             // Per-item timing: "which file slowed this sync down" in the execution ledger can only be measured here
+            let window = if small(op) { &admission } else { &large };
+            let permit = window.as_ref().map(|window| window.enter());
             let t_op = std::time::Instant::now();
             let res = exec_op(sh, op, pp);
+            if let Some(mut permit) = permit {
+                permit.ok = res.is_ok();
+            }
             let bail = matches!(&res, Err(e) if crate::obs::progress::is_cancelled(e) && sh.ctx.ctl.cancelled());
             record(sh, op, res, pp, acc, t_op.elapsed().as_millis() as u64);
             if bail {

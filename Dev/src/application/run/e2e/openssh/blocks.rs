@@ -25,6 +25,8 @@ pub(super) async fn answer(
     let reply = tokio::task::spawn_blocking(move || {
         let (BlockRequest::File { root: path, .. }
         | BlockRequest::Scan { root: path, .. }
+        | BlockRequest::Watch { root: path }
+        | BlockRequest::Capabilities { root: path }
         | BlockRequest::Probe { root: path }) = serde_json::from_slice(&input).unwrap();
         assert_eq!(Path::new(&path), root);
         let mut output = Vec::new();

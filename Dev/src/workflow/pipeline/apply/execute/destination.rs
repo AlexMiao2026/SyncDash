@@ -257,9 +257,9 @@ pub(super) fn check_delete(
     exec: &dyn Vfs,
     op: &Op,
     pp: &PhaseProgress<'_>,
-) -> io::Result<bool> {
+) -> io::Result<Option<VMeta>> {
     let Some(before) = exec.stat(&op.path)? else {
-        return Ok(false);
+        return Ok(None);
     };
     if let Some(link) = &op.link {
         if before.kind != VfsEntryKind::Symlink || exec.read_link(&op.path)? != *link {
@@ -269,6 +269,11 @@ pub(super) fn check_delete(
         // A desktop reversal can turn a metadata-only Copy into a removal.
         // Its measured timestamp must still describe the surviving file.
         if before.kind != VfsEntryKind::File
+            || (sh.recording
+                && !op
+                    .hash
+                    .as_deref()
+                    .is_some_and(crate::model::digest::is_blake3_hex))
             || op.size.is_some_and(|size| size != before.size)
             || !planned_mtime_matches(sh, &op.side, &op.path, op.mtime_ms, before.mtime_ms)
         {
@@ -290,5 +295,5 @@ pub(super) fn check_delete(
     }
     check_peer(sh, op, pp)?;
     recheck(exec, op, &before)?;
-    Ok(true)
+    Ok(Some(before))
 }

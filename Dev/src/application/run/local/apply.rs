@@ -233,31 +233,33 @@ pub fn apply_resolved_classified(
         return super::super::ApplyExecution::rejected(out.finish(ctx, t0));
     }
     let opts = job.apply_opts(trash, verbose);
-    let (ap, published) = if job.mode == "sync" && job.archive.is_some() {
-        use super::super::archive::shared::{Pair, Transaction};
-        let mut transaction = Transaction::new(
-            Pair {
-                job,
-                source: sv,
-                target: tv,
-            },
-            plan,
-            ctx,
-        );
-        apply::apply_for_archive(
-            ops,
-            sv,
-            tv,
-            &opts,
-            ctx,
-            job.shared_history.then_some(&mut transaction),
-        )
-    } else {
-        (
-            apply::apply_vfs(ops, sv, tv, &opts, ctx),
-            Default::default(),
-        )
+    use super::super::archive::shared::{Pair, Transaction};
+    let pair = Pair {
+        job,
+        source: sv,
+        target: tv,
     };
+    let mut transaction = Transaction::new(pair, plan, ctx);
+    let undo = match super::super::undo::Recorder::for_job(pair, plan, &opts) {
+        Ok(writer) => writer,
+        Err(reason) => {
+            ctx.log(
+                crate::model::event::LogLevel::Warn,
+                "apply",
+                format!("Undo recording is unavailable for this run. {reason}"),
+            );
+            None
+        }
+    };
+    let (ap, published) = apply::apply_for_job(
+        ops,
+        sv,
+        tv,
+        &opts,
+        ctx,
+        job.shared_history.then_some(&mut transaction),
+        undo.as_ref().map(|writer| writer as &dyn apply::UndoWriter),
+    );
     let mut out = ApplyOutcome {
         cancelled: ctx.ctl.cancelled(),
         ..ap

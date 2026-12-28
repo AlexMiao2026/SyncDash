@@ -22,7 +22,7 @@ pub(super) struct Directory {
     pub pending: Option<publication::Pending>,
 }
 
-pub(super) fn is_dir(root: &dyn Vfs, path: &str) -> io::Result<bool> {
+pub(in crate::run) fn is_dir(root: &dyn Vfs, path: &str) -> io::Result<bool> {
     match root.stat(path)? {
         None => Ok(false),
         Some(m) if m.kind == VfsEntryKind::Directory => Ok(true),
@@ -30,7 +30,7 @@ pub(super) fn is_dir(root: &dyn Vfs, path: &str) -> io::Result<bool> {
     }
 }
 
-pub(super) fn stage(
+pub(in crate::run) fn stage(
     root: &dyn Vfs,
     folder: &str,
     name: &str,

@@ -1,8 +1,9 @@
-//! The remote helper only reads and hashes. All changes still use the SFTP
+//! The remote helper only observes, reads and hashes. All changes use the SFTP
 //! namespace, private handles, lease and no-replace transaction. Never grant
 //! upload authority to a digest request, even for a staging file.
 
 pub(super) mod directories;
+pub(super) mod journal;
 
 use std::io;
 use std::sync::Arc;
@@ -18,6 +19,20 @@ use crate::model::chunk::{
     SSH_REQUEST_LIMIT,
 };
 use crate::model::digest::Blake3Digest;
+
+pub(super) fn compatible(conn: &Connection) -> VfsResult<()> {
+    let request = serde_json::to_vec(&BlockRequest::Capabilities { root: root(conn) })
+        .map_err(|_| invalid())?;
+    let (mut process, mut rx) = start(conn, &request)?;
+    let mut features = [0u8; crate::model::chunk::SSH_HELPER_FEATURES.len()];
+    read_frame(conn, &mut process, &mut rx, &mut features)?;
+    if features.as_slice() != crate::model::chunk::SSH_HELPER_FEATURES {
+        return Err(VfsError::unsupported(
+            "The SSH helper features differ. Update the SyncDash CLI on both devices before pairing",
+        ));
+    }
+    finish(conn, process, rx)
+}
 
 fn invalid() -> VfsError {
     VfsError::new(

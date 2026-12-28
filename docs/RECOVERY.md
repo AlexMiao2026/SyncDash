@@ -43,6 +43,38 @@
   The desktop reopens the saved target by ID, revision and index. Only the main
   window can invoke these queries. Opening a job never grants Apply.
 
+## Undo recorded changes
+
+Use [Undo a sync](../README.md#undo-a-sync) for a completed set of changes.
+The run ID identifies a content-checked record of operations that actually finished.
+It is separate from the log ID, a transfer checkpoint and a shared history generation.
+
+```text
+Apply -> completed changes -> undo record + retained files
+Preview -> exact selection -> inspect current and original bytes -> approval
+Apply undo -> both leases -> recheck -> stage original -> preserve current -> publish
+```
+
+- Private jobs store records below the local data directory's `undo/` folder.
+  Shared jobs mirror them under `.syncdash/undo-v1-…/` on both roots. The folder
+  ledger IDs determine the direction when the second device starts recovery.
+  Both copies must agree. Compaction preserves these records and the retained bytes.
+  Shared runs use in-root trash on both devices unless local versioning applies.
+- A missing original, a changed occupant or an unsupported operation protects the
+  entire selected scope. An exact path also includes descendants and the connected
+  rename of a recreated name. Review all pages. A single approval covers that
+  complete selection. A different scope or changed plan needs another review.
+- Undo stages whole files or reconstructs a locally available reverse delta.
+  It checks the restored bytes before replacing anything and retains displaced
+  files under `.syncdash/restore/undo-<session>/<relative-path>`. It never rewinds
+  shared history. Run Compare and review possible restores before syncing again.
+- Undo acts one entry at a time. After interruption, preview again to skip entries
+  that already match the original. Keep independent backups. A crash before the
+  record is saved, a missing record, custom trash paths, standalone plans, peer
+  transfers and older runs can leave no eligible run. Check trash and versions
+  directly in those cases. Implicitly created parent folders can remain. Excluded
+  residue explicitly marked deletable has no undo record.
+
 ## Upgrade notes and residual risks
 
 - [Sharing history](../README.md#start-a-two-way-sync-from-either-device) is opt-in.
@@ -74,7 +106,8 @@
   local/SSH pairs. A missing stage restarts the transfer. Invalid inputs stop the attempt
   and can leave hidden files for inspection. Lost ownership records may require manual
   lock investigation. A process exit still requires a fresh Compare and authorized Apply.
-  There is no whole-job rollback. Previously discarded history cannot be reconstructed.
+  A transfer checkpoint covers one file. Undo requires its own recorded evidence.
+  Previously discarded history cannot be reconstructed.
 - Live transfers used both Mac and Windows clients and an isolated Ubuntu server.
   The installed desktop UI, public cloud servers and live `peer://` execution remain
   unverified. Timing results apply to the tested routes. No installation, deployment

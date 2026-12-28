@@ -120,3 +120,46 @@ Paths below refer to the Rust modules in [Dev/src](../Dev/src).
   ownership observation. The SFTP lane reads independent lease facts together on
   one session. No elapsed-time cache authorizes writes. Scan diagnostics distinguish
   the source and target even during the common Refresh phase.
+  For files up to 64 KiB, `sftp/batch.rs` groups up to 16 independent requests
+  on a pinned session. It dispatches metadata, verified downloads, first writes
+  and stage reads concurrently. A file keeps its own handle, result and publication
+  checks. The scheduler adapts small-file admission to latency and failures.
+  A single optional `limit_kib` budget paces new payload across both directions.
+
+## Change journals
+
+The desktop subscribes before bootstrap. A generation owns both subscriptions,
+one pending set per root and an in-memory snapshot pair. The SSH block helper
+accepts a read-only watch request and sends length-prefixed JSON frames with a
+monotonic sequence, cursor, reset flag and paths. The first frame confirms the
+subscription. Idle streams send heartbeats every five seconds. A lost channel,
+invalid sequence or timeout discards the pair and falls back to full polling.
+After a successful poll, an eligible SSH pair can retry the subscription at a
+scheduled interval, at least a minute after fallback. The new bootstrap uses the
+next ticket in the same generation and replaces that interval's poll.
+More than 512 pending paths or 256 KiB in a feed requires a full scan.
+
+FSEvents, ReadDirectoryChangesW and inotify provide relative path hints.
+On Windows the optional NTFS USN cursor detects a changed journal or a gap.
+No administrator permission or journal creation is requested. Persisted cursors
+cannot seed file observations after restart. For eligible jobs the worker
+refreshes the same paths on both sides, verifies parent names and reads dirty
+files without cached hashes. A periodic scan, uncertain directory membership,
+an action outside the refreshed paths or an executable unattended plan requires
+a complete Compare. A full scan in progress never queues a repeat just because
+it took longer than its interval.
+
+## Shared setup
+
+A pairing invitation carries two folder names and ledger identities, the shared
+head, helper requirement and explicit job rules. Its checksum detects transport
+damage. It grants no remote access. The receiver supplies a local SSH alias,
+reviews the job and explicitly approves creation. Import requires the same
+head and ledger IDs, matching rules, a compatible opted-in helper and an
+available job name. A separate archive pins the observed head on this device.
+
+For matching folders, the baseline preview binds both full-content tables and
+the initial shared revision. Applying it checks for zero differences, then
+checks the tables again under both leases using the ordinary shared publication
+transaction. It has no file-operation execution path. Undo uses a separate
+[run record and review](RECOVERY.md#undo-recorded-changes).

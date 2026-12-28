@@ -2,15 +2,41 @@
 //!
 //! Watchers report that a tree may have changed; they never claim that an event list is a complete
 //! snapshot.  The public cursor and invalidation vocabulary is platform-neutral, while `macos`
-//! owns the FSEvents lifecycle and `reducer` owns the pure reduction of its raw records.
+//! owns FSEvents, Windows observes directory changes and the USN cursor, and Linux uses inotify.
 
 use crossbeam_channel::{Receiver, Select, Sender};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{RecvError, RecvTimeoutError, SendError, TryRecvError};
 use std::time::Duration;
 
+pub mod journal;
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(any(target_os = "windows", test))]
+mod notifications;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+use windows as platform;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+mod platform {
+    pub(super) fn monitor(
+        _: std::path::PathBuf,
+        _: Option<super::RootCursor>,
+        _: &mut super::journal::Publisher,
+    ) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "Native change notifications are unavailable on this platform",
+        ))
+    }
+}
 #[cfg(any(target_os = "macos", test))]
 mod reducer;
 
@@ -21,7 +47,7 @@ pub const TARGET_STREAM: &str = "target";
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RootCursor {
-    /// The UUID stored in the volume's FSEvents journal, when the volume exposes one.
+    /// Persistent journal identity, when the volume exposes one.
     pub journal_uuid: Option<String>,
     /// Stream generation. Normally derived from `journal_uuid`; rotated after an ID reset.
     pub epoch: String,

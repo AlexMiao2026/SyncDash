@@ -2,9 +2,7 @@
 //!
 //! Each root gets a per-device stream so its event IDs are interpreted together with the UUID of
 //! that volume's journal. Streams are started before [`watch_pair`] returns; callers can therefore
-//! begin their bootstrap scan only after both subscriptions are live, as Apple requires. File-level
-//! events stay disabled because paths are advisory triggers and the current scanner always verifies
-//! the complete tree.
+//! begin bootstrap after all subscriptions are live. File events identify changed leaves.
 
 use std::ffi::{c_void, CStr, CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
@@ -18,15 +16,15 @@ use std::time::Duration;
 use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use objc2_core_foundation::{CFAbsoluteTimeGetCurrent, CFArray, CFRetained, CFString, CFUUID};
 use objc2_core_services::{
-    kFSEventStreamCreateFlagWatchRoot, kFSEventStreamEventFlagEventIdsWrapped,
-    kFSEventStreamEventFlagHistoryDone, kFSEventStreamEventFlagKernelDropped,
-    kFSEventStreamEventFlagMustScanSubDirs, kFSEventStreamEventFlagRootChanged,
-    kFSEventStreamEventFlagUnmount, kFSEventStreamEventFlagUserDropped,
-    kFSEventStreamEventIdSinceNow, ConstFSEventStreamRef, FSEventStreamContext,
-    FSEventStreamCreateRelativeToDevice, FSEventStreamEventFlags, FSEventStreamEventId,
-    FSEventStreamInvalidate, FSEventStreamRef, FSEventStreamRelease, FSEventStreamSetDispatchQueue,
-    FSEventStreamStart, FSEventStreamStop, FSEventsCopyUUIDForDevice,
-    FSEventsGetLastEventIdForDeviceBeforeTime,
+    kFSEventStreamCreateFlagFileEvents, kFSEventStreamCreateFlagWatchRoot,
+    kFSEventStreamEventFlagEventIdsWrapped, kFSEventStreamEventFlagHistoryDone,
+    kFSEventStreamEventFlagKernelDropped, kFSEventStreamEventFlagMustScanSubDirs,
+    kFSEventStreamEventFlagRootChanged, kFSEventStreamEventFlagUnmount,
+    kFSEventStreamEventFlagUserDropped, kFSEventStreamEventIdSinceNow, ConstFSEventStreamRef,
+    FSEventStreamContext, FSEventStreamCreateRelativeToDevice, FSEventStreamEventFlags,
+    FSEventStreamEventId, FSEventStreamInvalidate, FSEventStreamRef, FSEventStreamRelease,
+    FSEventStreamSetDispatchQueue, FSEventStreamStart, FSEventStreamStop,
+    FSEventsCopyUUIDForDevice, FSEventsGetLastEventIdForDeviceBeforeTime,
 };
 
 use super::reducer::{EventReducer, RawEvent, RawFlags, StreamSeed};
@@ -96,10 +94,48 @@ pub fn watch_pair_with_config(
     resume: Option<&WatchPosition>,
     config: Config,
 ) -> std::io::Result<MacWatcher> {
-    let prepared = [
-        prepare_root(SOURCE_STREAM, source, resume)?,
-        prepare_root(TARGET_STREAM, target, resume)?,
-    ];
+    watch_prepared(
+        vec![
+            prepare_root(SOURCE_STREAM, source, resume)?,
+            prepare_root(TARGET_STREAM, target, resume)?,
+        ],
+        config,
+    )
+}
+
+pub(super) fn monitor(
+    root: PathBuf,
+    resume: Option<RootCursor>,
+    output: &mut super::journal::Publisher,
+) -> std::io::Result<()> {
+    let position = resume.map(|cursor| WatchPosition {
+        streams: [(SOURCE_STREAM.to_owned(), cursor)].into(),
+    });
+    let prepared = prepare_root(SOURCE_STREAM, &root, position.as_ref())?;
+    let stream = watch_prepared(vec![prepared], Config::default())?;
+    output.arm(stream.armed().position.streams[SOURCE_STREAM].clone())?;
+    while !output.stopped() {
+        match stream.receiver().recv_timeout(Duration::from_millis(200)) {
+            Ok(WatchMessage::Trigger(batch)) => {
+                output.publish(
+                    batch.position.streams[SOURCE_STREAM].clone(),
+                    !batch.invalidations.is_empty(),
+                    batch.changed_paths.into_iter().map(|p| p.path),
+                );
+            }
+            Ok(WatchMessage::BackendError { message, .. }) => {
+                return Err(std::io::Error::other(message))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(std::io::Error::other("FSEvents closed"))
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+    Ok(())
+}
+
+fn watch_prepared(prepared: Vec<PreparedRoot>, config: Config) -> std::io::Result<MacWatcher> {
     let reducer = Arc::new(Mutex::new(
         EventReducer::new(prepared.iter().map(|root| root.seed.clone()))
             .map_err(|reason| std::io::Error::new(std::io::ErrorKind::InvalidInput, reason))?,
@@ -137,7 +173,7 @@ pub fn watch_pair_with_config(
                 paths.as_opaque(),
                 root.since_when,
                 config.latency.as_secs_f64(),
-                kFSEventStreamCreateFlagWatchRoot,
+                kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagFileEvents,
             )
         };
         if raw.is_null() {
@@ -440,6 +476,13 @@ unsafe fn callback_inner(
     };
     let flags = unsafe { slice::from_raw_parts(event_flags.as_ptr(), event_count) };
     let ids = unsafe { slice::from_raw_parts(event_ids.as_ptr(), event_count) };
+    // A saturated callback queue must force a rescan even if no more events arrive.
+    if context.sender.len() >= 32 {
+        if context.sender.len() == 32 {
+            send_backend_error(context, "FSEvents queue exceeded its bound");
+        }
+        return;
+    }
     let mut events = Vec::with_capacity(event_count);
     for ((path, flags), event_id) in paths.iter().zip(flags).zip(ids) {
         if path.is_null() {

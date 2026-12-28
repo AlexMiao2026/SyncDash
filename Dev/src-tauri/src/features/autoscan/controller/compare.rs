@@ -11,6 +11,40 @@ use crate::features::autoscan::worker::observation::mark_shared_inactive;
 use crate::features::compare::evidence::model::result::SuccessfulCompareResult;
 
 impl AutoScanController {
+    pub(crate) fn compare(
+        &self,
+        permit: &AutoScanComparePermit,
+        name: &str,
+        job: &syncdash::job::SingleTargetJob,
+        ctx: &syncdash::obs::progress::RunCtx,
+    ) -> std::io::Result<syncdash::run::CompareOutcome> {
+        let (snapshots, coverage) = {
+            let active = self.active.lock().unwrap();
+            let generation = active
+                .as_ref()
+                .filter(|a| a.generation == permit.generation())
+                .ok_or_else(|| std::io::Error::other("AutoScan generation ended"))?;
+            let mut shared = generation.shared.lock().unwrap();
+            if !matches!(&shared.ticket, AutoScanTicketLifecycle::CompareRunning { permit: current, .. } if current == permit)
+            {
+                return Err(std::io::Error::other("AutoScan Compare permit changed"));
+            }
+            let coverage = shared
+                .coverage
+                .take()
+                .filter(|(id, _)| *id == permit.ticket_id())
+                .map(|(_, coverage)| coverage);
+            (shared.snapshots.clone(), coverage)
+        };
+        if syncdash::run::is_peer_job(job.configuration()) {
+            return syncdash::run::compare(name, job, ctx);
+        }
+        let mut session = snapshots
+            .lock()
+            .map_err(|_| std::io::Error::other("AutoScan snapshots unavailable"))?;
+        session.compare(job, coverage, ctx)
+    }
+
     /// Issue one exact permit while a trigger is still pending. Manual Compare review never calls
     /// this method, so even a same-scope manual result cannot satisfy the trigger.
     pub(crate) fn issue_compare_permit(

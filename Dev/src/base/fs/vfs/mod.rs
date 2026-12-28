@@ -484,11 +484,39 @@ pub struct ReconnectGuard {
 
 pub type StageRecovery<'a> = dyn FnMut(&PartialStage) -> std::io::Result<()> + 'a;
 
+/// A batch never owns more than one such payload per active worker.
+pub(crate) const SMALL_TRANSFER: u64 = 64 * 1024;
+
 /// One sync root on some filesystem. All methods take `&self` and must be callable
 /// from multiple threads; connection pooling is the backend's own affair.
 pub trait Vfs: Send + Sync {
     // -------- identity & capability --------
     fn caps(&self) -> VfsCaps;
+
+    /// An explicitly enabled, read-only remote subscription.
+    fn change_journal(&self) -> std::io::Result<crate::fs::watch::journal::Subscription> {
+        Err(std::io::Error::other("No remote change journal"))
+    }
+
+    /// Paired clients check helper features only on opted-in roots.
+    fn check_helper(&self) -> VfsResult<()> {
+        if self.caps().block_proofs {
+            return Err(VfsError::unsupported(
+                "The SSH helper cannot confirm its protocol",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Aggregate Apply payload ceiling, in bytes per second.
+    fn payload_limit(&self) -> Option<u64> {
+        None
+    }
+
+    /// Short streams with a full planned digest never need a partial receipt.
+    fn open_small_transfer(&self, rel: &str, _size: u64) -> VfsResult<Box<dyn ReadStream>> {
+        self.open_transfer_read(rel, true)
+    }
     /// Credential-free display string: table headers, plan headers, logs, UI.
     fn display(&self) -> String;
     /// Credential-free canonical identity: hash-cache key, mtime-correction key,

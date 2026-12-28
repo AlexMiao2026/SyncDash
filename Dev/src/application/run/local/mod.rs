@@ -7,6 +7,7 @@
 
 mod apply;
 mod compare;
+pub(super) use compare::compare_watched;
 mod execute;
 mod protection;
 

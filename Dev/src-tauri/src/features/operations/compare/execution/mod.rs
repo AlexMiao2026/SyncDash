@@ -149,7 +149,10 @@ pub(crate) async fn compare_job(
         let _log_guard = syncdash::obs::progress::install(outlet);
         let t0 = std::time::Instant::now();
         let ts_ms = syncdash::foundation::time::now_ms() as i64;
-        let result = run::compare(&target.job_name, &target.target_job, &ctx);
+        let result = match &auto_scan_permit {
+            Some(permit) => autoscan.compare(permit, &target.job_name, &target.target_job, &ctx),
+            None => run::compare(&target.job_name, &target.target_job, &ctx),
+        };
         syncdash::run::history::compare_summary(
             syncdash::run::history::RunSubject::registered(
                 &target.job_name,

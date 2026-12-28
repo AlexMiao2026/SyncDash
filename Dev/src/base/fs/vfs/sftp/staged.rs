@@ -309,6 +309,16 @@ impl WriteStaged for SftpStaged {
     }
 
     fn write(&mut self, buf: &[u8]) -> VfsResult<()> {
+        if self.upload.fresh() && buf.len() as u64 <= super::super::SMALL_TRANSFER {
+            let file = self.file.take().expect("write after seal");
+            match self.upload.start_batch(&self.sftp, file, buf) {
+                Ok(open) => self.file = Some(open),
+                Err(error) => {
+                    self.resume(error, 0)?;
+                }
+            }
+            return Ok(());
+        }
         let file = self.file.as_mut().expect("write after seal");
         match self.upload.write(&self.sftp, file, buf) {
             Ok(()) => Ok(()),
@@ -401,6 +411,16 @@ impl WriteStaged for SftpStaged {
         size: u64,
         checkpoint: &mut dyn FnMut() -> std::io::Result<()>,
     ) -> VfsResult<Option<crate::model::digest::Blake3Digest>> {
+        if self.upload.enabled && size <= super::super::SMALL_TRANSFER {
+            checkpoint()?;
+            return super::batch::digest(
+                &self.connection,
+                &self.tmp_abs,
+                size,
+                &self.verified_session,
+            )
+            .map(Some);
+        }
         let proof = super::blocks::proof(
             &self.connection,
             &self.tmp_rel,

@@ -161,6 +161,11 @@ pub(super) fn collect(
         }
         err_count.load(Ordering::Relaxed)
     } else {
+        // A metadata-only scan still needs the native name check when the
+        // helper supplied a directory listing. No content pages are sent.
+        if vfs.caps().block_proofs && !listings.is_empty() {
+            super::index::verify(vfs.as_ref(), &mut [], cache, listings, pp, metrics)?;
+        }
         0
     };
     metrics.hash_ms = measured.elapsed().as_millis() as u64;

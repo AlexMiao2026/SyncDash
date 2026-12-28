@@ -26,9 +26,13 @@ pub(super) fn execute(
     target: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     opt: &ApplyOptions,
     ctx: &RunCtx,
-    published: Option<&Mutex<super::PublishedCopies>>,
-    mut history: Option<&mut dyn super::LeasedHistory>,
+    evidence: super::Evidence<'_, '_, '_>,
 ) -> ApplyOutcome {
+    let super::Evidence {
+        copies: published,
+        mut history,
+        undo,
+    } = evidence;
     let validation = super::validation::validate_operation_paths(ops).and_then(|recreations| {
         super::validation::validate_operation_name_rules(
             ops,
@@ -122,12 +126,16 @@ pub(super) fn execute(
     // `local_trash` describes only the normal store. Callers may configure another path, so the
     // actual batch directory decides reachability for every retained local root. Protocol roots
     // have no local capability and therefore always retain originals inside themselves.
-    let source_trash_ok = source_local_root
-        .as_ref()
-        .is_some_and(|root| crate::foundation::volume::same_device(root.display_path(), &trash));
-    let target_trash_ok = target_local_root
-        .as_ref()
-        .is_some_and(|root| crate::foundation::volume::same_device(root.display_path(), &trash));
+    // Shared originals must be reachable when the other client starts an undo.
+    let shared_trash = history.is_some() && undo.is_some();
+    let source_trash_ok = !shared_trash
+        && source_local_root.as_ref().is_some_and(|root| {
+            crate::foundation::volume::same_device(root.display_path(), &trash)
+        });
+    let target_trash_ok = !shared_trash
+        && target_local_root.as_ref().is_some_and(|root| {
+            crate::foundation::volume::same_device(root.display_path(), &trash)
+        });
 
     // Lock both roots before touching either one, so two machines cannot apply to the same
     // directory concurrently. The immutable generation claim proves ownership; its heartbeat
@@ -210,7 +218,12 @@ pub(super) fn execute(
         None
     };
 
+    let retention_ms = crate::foundation::time::now_ms();
     let sh = Shared {
+        recording: undo.is_some(),
+        changes: Mutex::default(),
+        retention_ms,
+        budget: super::execute::pacing::Budget::new(source.as_ref(), target.as_ref()),
         published,
         opt,
         ctx,
@@ -225,7 +238,7 @@ pub(super) fn execute(
         in_root_keep_rel: format!(
             "{}/trash/{}",
             crate::foundation::names::APP_DIR,
-            crate::foundation::time::now_ms()
+            retention_ms
         ),
         central_preserved: std::sync::atomic::AtomicBool::new(false),
         source_in_root_preserved: std::sync::atomic::AtomicBool::new(false),
@@ -371,6 +384,16 @@ pub(super) fn execute(
         &acc,
     );
     let done = acc.done.load(Ordering::Relaxed);
+    if let Some(undo) = undo {
+        let changes = sh.changes.into_inner().unwrap();
+        if !changes.is_empty() && lease_healthy_for_wrapup {
+            if let Err(error) = undo.save(changes, &|| lease_guard.check_before_mutation()) {
+                pp.error("", "save-undo", "", &error.to_string());
+                crate::log_error!("apply", "Could not save the run's undo record: {error}");
+                acc.errors.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
     if let (Some(history), Some(copies)) = (history, published) {
         if acc.errors.load(Ordering::Relaxed) == 0 && !ctx.ctl.cancelled() {
             let verify = || {

@@ -5,6 +5,12 @@ use super::*;
 
 impl WatchTrigger {
     pub fn new(policy: RigorPolicy, config: WatchConfig) -> Self {
+        Self::starting_at(policy, config, 1)
+    }
+
+    /// Re-arming after polling starts a new bootstrap without reusing a
+    /// verification ticket already issued in this desktop generation.
+    pub fn starting_at(policy: RigorPolicy, config: WatchConfig, next_ticket_id: u64) -> Self {
         Self {
             policy,
             config,
@@ -16,7 +22,7 @@ impl WatchTrigger {
             full_scan: None,
             debounce_until_ms: None,
             active: None,
-            next_ticket_id: 1,
+            next_ticket_id,
         }
     }
 

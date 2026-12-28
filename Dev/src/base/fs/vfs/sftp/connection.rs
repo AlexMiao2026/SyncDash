@@ -129,12 +129,7 @@ impl Connection {
     }
 
     pub(super) fn check_lease(&self, guard: &ReconnectGuard) -> VfsResult<()> {
-        self.read(|session| {
-            session.block(
-                "SSH lease verification",
-                verify_lease(&session.api, &self.root_abs, guard),
-            )
-        })
+        self.read(|session| session.batch_lease(&self.root_abs, guard))
     }
 
     pub fn recover(
@@ -316,7 +311,11 @@ fn capacity(unit: u64, blocks: u64, free: u64, available: u64) -> VfsResult<(u64
 
 /// Never combine observations from two connections. Drain every file
 /// handle before reporting an error or retrying the whole proof.
-async fn verify_lease(session: &SftpSession, root: &str, guard: &ReconnectGuard) -> VfsResult<()> {
+pub(super) async fn verify_lease(
+    session: &SftpSession,
+    root: &str,
+    guard: &ReconnectGuard,
+) -> VfsResult<()> {
     let base = root.trim_end_matches('/');
     let lost = || {
         VfsError::new(

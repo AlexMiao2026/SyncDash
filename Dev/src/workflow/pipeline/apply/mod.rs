@@ -137,7 +137,7 @@ pub fn apply_vfs(
     options: &ApplyOptions,
     context: &RunCtx,
 ) -> ApplyOutcome {
-    coordination::execute(ops, source, target, options, context, None, None)
+    coordination::execute(ops, source, target, options, context, Default::default())
 }
 
 /// Only committed copies from this invocation contribute a full digest to
@@ -165,7 +165,7 @@ pub(crate) trait LeasedHistory {
 pub(crate) fn with_history_leases<T>(
     source: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     target: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
-    action: impl FnOnce(&dyn Fn() -> std::io::Result<()>) -> std::io::Result<T>,
+    action: impl FnOnce([u64; 2], &dyn Fn() -> std::io::Result<()>) -> std::io::Result<T>,
 ) -> std::io::Result<T> {
     use crate::fs::lock::RootLock;
     let store = lease::recovery_store(source.as_ref(), target.as_ref())?;
@@ -185,20 +185,36 @@ pub(crate) fn with_history_leases<T>(
         }
         Ok(())
     };
-    let result = check().and_then(|_| action(&check));
+    let result = check().and_then(|_| action([first.generation(), second.generation()], &check));
     let release = first.finish();
     second.finish()?;
     release?;
     result
 }
 
-pub(crate) fn apply_for_archive(
+pub(crate) trait UndoWriter {
+    fn save(
+        &self,
+        changes: Vec<crate::model::undo::Change>,
+        verify: &dyn Fn() -> std::io::Result<()>,
+    ) -> std::io::Result<()>;
+}
+
+#[derive(Default)]
+struct Evidence<'a, 'b, 'c> {
+    copies: Option<&'a std::sync::Mutex<PublishedCopies>>,
+    history: Option<&'b mut dyn LeasedHistory>,
+    undo: Option<&'c dyn UndoWriter>,
+}
+
+pub(crate) fn apply_for_job(
     ops: &[Op],
     source: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     target: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     options: &ApplyOptions,
     context: &RunCtx,
     history: Option<&mut dyn LeasedHistory>,
+    undo: Option<&dyn UndoWriter>,
 ) -> (ApplyOutcome, PublishedCopies) {
     let copies = std::sync::Mutex::new(PublishedCopies::new());
     let outcome = coordination::execute(
@@ -207,8 +223,11 @@ pub(crate) fn apply_for_archive(
         target,
         options,
         context,
-        Some(&copies),
-        history,
+        Evidence {
+            copies: Some(&copies),
+            history,
+            undo,
+        },
     );
     (outcome, copies.into_inner().unwrap())
 }

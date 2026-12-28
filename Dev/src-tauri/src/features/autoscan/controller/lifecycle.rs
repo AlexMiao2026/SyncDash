@@ -1,6 +1,5 @@
 //! Worker generation start, stop, rebinding, and status queries.
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use super::transition::deactivate_generation;
@@ -19,7 +18,7 @@ impl AutoScanController {
         &self,
         app: tauri::AppHandle,
         binding: AutoScanBinding,
-        local_roots: Option<(PathBuf, PathBuf)>,
+        job: syncdash::job::SingleTargetJob,
     ) -> Result<AutoScanStatusDto, String> {
         let _gate = self.gate.lock().unwrap();
         let generation = allocate_unique_id(&self.generations, "AutoScan generation")?;
@@ -28,6 +27,8 @@ impl AutoScanController {
         let status = AutoScanStatusCore::starting(generation, &binding);
         let shared = Arc::new(Mutex::new(AutoScanShared {
             status,
+            coverage: None,
+            snapshots: Default::default(),
             ticket: AutoScanTicketLifecycle::Idle,
         }));
         let initial = shared.lock().unwrap().snapshot();
@@ -43,7 +44,7 @@ impl AutoScanController {
                     &app,
                     generation,
                     worker_binding,
-                    local_roots,
+                    job,
                     receiver,
                     worker_shared,
                     worker_execution,
@@ -88,6 +89,10 @@ impl AutoScanController {
     }
 
     pub(crate) fn stop_if_job_id(&self, job_id: &str) -> Option<AutoScanStatusDto> {
+        self.stop_job(job_id, "AutoScan stopped because its job changed")
+    }
+
+    pub(crate) fn stop_job(&self, job_id: &str, reason: &str) -> Option<AutoScanStatusDto> {
         let _gate = self.gate.lock().unwrap();
         let matches = self
             .active
@@ -96,7 +101,7 @@ impl AutoScanController {
             .as_ref()
             .is_some_and(|active| active.binding.job_id == job_id);
         if matches {
-            self.stop_locked("AutoScan stopped because its job changed")
+            self.stop_locked(reason)
         } else {
             None
         }

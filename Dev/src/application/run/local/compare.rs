@@ -123,14 +123,33 @@ pub fn compare_resolved(
     super::super::roots::check_resolved_pair(sv.as_ref(), tv.as_ref())?;
     let mut opt = super::super::effective_scan_opts(job, sv, tv);
     loop {
-        if let Some(outcome) = compare_once(job, sv, tv, ctx, &opt)? {
+        if let Some(outcome) = compare_once(job, sv, tv, ctx, &opt, None)? {
             return Ok(outcome);
         }
         opt.use_cache = false;
     }
 }
 
-/// Only a contradicted cached digest can request a second scan. Drop both
+pub(in crate::run) fn compare_watched(
+    job: &Job,
+    sv: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
+    tv: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
+    ctx: &crate::obs::progress::RunCtx,
+    update: Option<crate::run::watch::snapshots::Update>,
+) -> std::io::Result<CompareOutcome> {
+    super::super::roots::check_resolved_pair(sv.as_ref(), tv.as_ref())?;
+    let mut opt = super::super::effective_scan_opts(job, sv, tv);
+    if let Some(update) = update {
+        if let Some(result) = compare_once(job, sv, tv, ctx, &opt, Some(update))? {
+            return Ok(result);
+        }
+    }
+    opt.use_cache = false;
+    compare_once(job, sv, tv, ctx, &opt, None)?
+        .ok_or_else(|| std::io::Error::other("Fresh AutoScan verification failed"))
+}
+
+/// A contradicted cached digest or an incomplete change set can request a second scan. Drop both
 /// snapshots first so the retry never retains two trees' worth of stale rows.
 fn compare_once(
     job: &Job,
@@ -138,6 +157,7 @@ fn compare_once(
     tv: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     ctx: &crate::obs::progress::RunCtx,
     opt: &scan::ScanOptions,
+    update: Option<crate::run::watch::snapshots::Update>,
 ) -> std::io::Result<Option<CompareOutcome>> {
     use crate::model::event::Phase;
     // When a share is not mounted, its path often looks like an empty directory,
@@ -181,11 +201,43 @@ fn compare_once(
         ctx.log(crate::model::event::LogLevel::Warn, "archive",
             "Interrupted history publication verified. Apply will restore its missing metadata before any file changes. Use Storage to repair only the history.");
     }
-    let (mut s, mut t) = schedule_scans(
-        same_local_volume,
-        || scan::scan_root(sv, opt, ctx, scan::ScanStage::Source),
-        || scan::scan_root(tv, opt, ctx, scan::ScanStage::Target),
-    )?;
+    let (mut s, mut t, scoped) = if let Some(update) = update {
+        use scan::vfs::incremental::refresh;
+        let (left, right) = schedule_scans(
+            same_local_volume,
+            || {
+                refresh(
+                    sv,
+                    opt,
+                    ctx,
+                    scan::ScanStage::Source,
+                    update.source,
+                    &update.paths,
+                )
+            },
+            || {
+                refresh(
+                    tv,
+                    opt,
+                    ctx,
+                    scan::ScanStage::Target,
+                    update.target,
+                    &update.paths,
+                )
+            },
+        )?;
+        let (Some(left), Some(right)) = (left, right) else {
+            return Ok(None);
+        };
+        (left, right, Some(update.paths))
+    } else {
+        let (s, t) = schedule_scans(
+            same_local_volume,
+            || scan::scan_root(sv, opt, ctx, scan::ScanStage::Source),
+            || scan::scan_root(tv, opt, ctx, scan::ScanStage::Target),
+        )?;
+        (s, t, None)
+    };
     // The consented degradations ride on the snapshot itself — a table must say how its
     // evidence was gathered
     {
@@ -304,6 +356,22 @@ fn compare_once(
     }
     if let Some(expected) = &revision {
         pair.unchanged(expected)?;
+    }
+    // A rename, a directory removal or an action beyond the freshly observed
+    // paths requires a complete membership check before it can be reviewed.
+    if let Some(paths) = scoped {
+        if plan.ops.iter().any(|op| {
+            !paths.contains(&op.path)
+                || op.from.as_ref().is_some_and(|path| !paths.contains(path))
+                || matches!(
+                    op.action,
+                    Action::Move | Action::DeleteDir | Action::Delete | Action::Conflict
+                )
+                || (job.autoscan_auto_apply && op.action.is_executable())
+        }) {
+            pp.finish()?;
+            return Ok(None);
+        }
     }
     plan.header.shared_history = revision;
     pp.finish()?;

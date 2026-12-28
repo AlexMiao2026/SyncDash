@@ -10,9 +10,12 @@
 //! `local` is about *who executes*, not about where the bytes are: an `sftp://` root runs down the
 //! local lane, because this process does the reading and writing.
 //!
-//! `roots` opens root phrases, `archive` refreshes the sync-mode archive after a successful apply.
+//! `roots` opens root phrases. `archive` owns agreements and pairing. `watch`
+//! binds both change feeds to one Compare generation. `undo` reviews the
+//! inverse of recorded file changes separately from sync history.
 
 pub mod archive;
+pub use archive::shared::pairing;
 pub mod diagnostics;
 /// Focused pipeline smoke and safety checks; test fixtures do not ship in the binary.
 #[cfg(test)]
@@ -23,6 +26,7 @@ pub mod peer;
 pub mod recovery;
 pub mod roots;
 pub mod storage;
+pub mod undo;
 pub mod watch;
 
 use crate::job::{Job, SingleTargetJob};
@@ -467,7 +471,7 @@ pub fn describe_root(phrase: &str) -> std::io::Result<String> {
         "medium:    {}  (preserved originals → {})",
         c.medium.as_str(),
         if c.local_trash {
-            "this machine's trash store"
+            "this machine's trash store, or in-root trash for shared jobs"
         } else {
             "<root>/.syncdash/trash/<run>/, by rename"
         }

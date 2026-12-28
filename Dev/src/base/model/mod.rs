@@ -9,3 +9,4 @@ pub mod digest;
 pub mod event;
 pub mod plan;
 pub mod table;
+pub(crate) mod undo;

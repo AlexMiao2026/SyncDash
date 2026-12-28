@@ -10,7 +10,9 @@ mod directory;
 mod file_transaction;
 mod ledger;
 mod operations;
+pub(super) mod pacing;
 pub(super) mod preservation;
+mod recording;
 pub(super) mod schedule;
 
 use self::directory::{try_delete_dir_vfs, DirOutcome};
@@ -26,6 +28,8 @@ const DELTA_MEM_CAP: u64 = 1024 * 1024 * 1024;
 /// `Shared::checkpoint`; staged-write Drop contracts keep interrupted work unpublished.
 pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Result<()> {
     sh.checkpoint(pp)?;
+    let measured = sh.complete_evidence(op, pp)?;
+    let op = measured.as_ref().unwrap_or(op);
     let (exec, _) = sh.exec_other(&op.side);
     match op.action {
         Action::Copy | Action::Update => {
@@ -47,13 +51,29 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
             if exec.caps().unix_mode != crate::fs::vfs::Support::Yes {
                 return Ok(());
             }
+            let mut recorded = None;
             if op.prior.is_some() {
                 let before = destination::predecessor(sh, exec.as_ref(), op)?
                     .ok_or_else(|| std::io::Error::other("missing chmod predecessor"))?;
                 destination::check_prior(sh, exec.as_ref(), op, &before, false, None, pp)?;
+                if sh.recording {
+                    let mut measured = op.clone();
+                    let Some(crate::model::plan::PriorEntry::File { mode, .. }) =
+                        measured.prior.as_deref_mut()
+                    else {
+                        return Err(std::io::Error::other("Missing file evidence for chmod"));
+                    };
+                    *mode = Some(before.mode.ok_or_else(|| {
+                        std::io::Error::other("Cannot record previous permissions")
+                    })?);
+                    recorded = Some(measured);
+                }
+            } else if sh.recording {
+                return Err(std::io::Error::other("Missing chmod evidence"));
             }
             sh.check_before_mutation()?;
-            Ok(exec.set_mode(&op.path, mode)?)
+            exec.set_mode(&op.path, mode)?;
+            sh.record_publication(recorded.as_ref().unwrap_or(op), None)
         }
         Action::Move => {
             operations::move_file::execute(sh, op, pp)?;
@@ -85,11 +105,12 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
                     completed.store(true, std::sync::atomic::Ordering::Release);
                 }
             }
-            Ok(())
+            sh.record_publication(op, None)
         }
         Action::Delete => {
-            if destination::check_delete(sh, exec.as_ref(), op, pp)? {
+            if let Some(before) = destination::check_delete(sh, exec.as_ref(), op, pp)? {
                 preserve(sh, op, exec, "deleted", None, None, pp)?;
+                sh.record_removed(op, Some(&before))?;
             }
             Ok(())
         }
@@ -97,7 +118,8 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
             match try_delete_dir_vfs(exec, &op.path, sh.opt.filter.as_ref(), || {
                 sh.check_before_mutation()
             }) {
-                DirOutcome::Removed | DirOutcome::Absent => Ok(()),
+                DirOutcome::Removed => sh.record_removed(op, None),
+                DirOutcome::Absent => Ok(()),
                 DirOutcome::NotEmpty { sample } => Err(std::io::Error::new(
                     std::io::ErrorKind::DirectoryNotEmpty,
                     format!(

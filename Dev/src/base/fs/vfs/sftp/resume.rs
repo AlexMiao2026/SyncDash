@@ -403,6 +403,17 @@ impl Upload {
         self.advance(0);
     }
 
+    pub fn start_batch(&mut self, session: &Session, file: File, bytes: &[u8]) -> VfsResult<File> {
+        self.pending.extend(bytes);
+        let file = session.batch_write(file, bytes)?;
+        self.advance(OUTSTANDING);
+        Ok(file)
+    }
+
+    pub fn fresh(&self) -> bool {
+        self.enabled && self.pending.is_empty() && self.start == 0 && self.resumed_at.is_none()
+    }
+
     pub fn write(&mut self, session: &Session, file: &mut File, buf: &[u8]) -> VfsResult<()> {
         if self.enabled {
             self.pending.extend(buf);

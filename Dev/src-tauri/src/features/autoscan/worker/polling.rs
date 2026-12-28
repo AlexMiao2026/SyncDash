@@ -1,7 +1,7 @@
 //! Polling detection with one outstanding verification ticket at a time.
 
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::super::model::{AutoScanBinding, AutoScanDetectionMode, AutoScanTriggerReason};
 use super::super::runtime::{AutoScanExecutionServices, WorkerCommand};
@@ -14,7 +14,7 @@ use super::observation::{
 pub(super) struct PollingStart {
     pub(super) detail: String,
     pub(super) next_ticket: u64,
-    pub(super) immediate: bool,
+    pub(super) rearm_ssh: bool,
 }
 
 pub(super) fn run_polling(
@@ -25,14 +25,12 @@ pub(super) fn run_polling(
     shared: &Arc<Mutex<AutoScanShared>>,
     execution: &AutoScanExecutionServices,
     start: PollingStart,
-) {
+) -> bool {
     publish_status(app, shared, AutoScanDetectionMode::Polling, start.detail);
     let interval = binding.interval();
-    let mut deadline = if start.immediate {
-        Instant::now()
-    } else {
-        Instant::now() + interval
-    };
+    let mut deadline = Instant::now();
+    let retry_after = deadline + Duration::from_secs(60);
+    let mut reachable = false;
     let mut next_ticket = start.next_ticket;
     let mut awaiting = shared
         .lock()
@@ -51,23 +49,33 @@ pub(super) fn run_polling(
         };
         match command {
             Ok(WorkerCommand::Stop) | Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                return
+                return false
             }
-            Ok(
-                WorkerCommand::VerificationPublished { ticket_id }
-                | WorkerCommand::VerificationTerminated { ticket_id },
-            ) => {
+            Ok(WorkerCommand::VerificationPublished { ticket_id }) => {
                 if awaiting == Some(ticket_id) {
                     awaiting = None;
+                    reachable = true;
+                    deadline = Instant::now() + interval;
+                }
+            }
+            Ok(WorkerCommand::VerificationTerminated { ticket_id }) => {
+                if awaiting == Some(ticket_id) {
+                    awaiting = None;
+                    reachable = false;
                     deadline = Instant::now() + interval;
                 }
             }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
         }
         if awaiting.is_none() && Instant::now() >= deadline {
+            // Replace a scheduled poll with a new subscription and bootstrap.
+            // Do not run a second full scan just to reconnect the journal.
+            if start.rearm_ssh && reachable && Instant::now() >= retry_after {
+                return true;
+            }
             let Some(successor_ticket) = next_ticket_id(next_ticket) else {
                 stop_for_ticket_cursor_exhaustion(app, shared);
-                return;
+                return false;
             };
             let reason = if next_ticket == 1 {
                 AutoScanTriggerReason::Bootstrap
@@ -86,7 +94,7 @@ pub(super) fn run_polling(
                     reason,
                 },
             ) {
-                return;
+                return false;
             }
             awaiting = Some(next_ticket);
             next_ticket = successor_ticket;

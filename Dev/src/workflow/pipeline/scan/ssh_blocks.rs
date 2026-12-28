@@ -44,6 +44,8 @@ pub fn serve(input: impl Read, mut output: impl Write) -> io::Result<()> {
     let path = PathBuf::from(match &request {
         BlockRequest::File { root, .. }
         | BlockRequest::Scan { root, .. }
+        | BlockRequest::Watch { root }
+        | BlockRequest::Capabilities { root }
         | BlockRequest::Probe { root } => root,
     });
     if !path.is_absolute()
@@ -59,6 +61,15 @@ pub fn serve(input: impl Read, mut output: impl Write) -> io::Result<()> {
         output.write_all(blake3::hash(&bytes).as_bytes())?;
         output.flush()
     };
+    if matches!(request, BlockRequest::Watch { .. }) {
+        header()?;
+        return crate::fs::watch::journal::serve(root.display_path().to_path_buf(), output);
+    }
+    if matches!(request, BlockRequest::Capabilities { .. }) {
+        header()?;
+        output.write_all(crate::model::chunk::SSH_HELPER_FEATURES)?;
+        return output.flush();
+    }
     if let BlockRequest::Scan {
         listings, pages, ..
     } = request

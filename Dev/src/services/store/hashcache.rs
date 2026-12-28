@@ -88,6 +88,10 @@ fn rewrite_map(file: &Path, binding: &[u8], map: &HashCache) -> std::io::Result<
 /// transfer disproves its cached digest, the next scan must read that path.
 /// Never install bytes from the failed transfer or discard a newer observation.
 pub(crate) fn discard_disproved(source: &dyn crate::fs::vfs::Vfs, path: &str, expected: &str) {
+    discard_batch(source, &[(path, expected.to_owned())]);
+}
+
+pub(crate) fn discard_batch(source: &dyn crate::fs::vfs::Vfs, rejected: &[(&str, String)]) {
     let (file, binding) = if let Some(root) = source.local_root() {
         let id = super::localid::LocalScanStateIdentity::for_root(root.display_path());
         if !id.persistent_reuse() {
@@ -104,11 +108,16 @@ pub(crate) fn discard_disproved(source: &dyn crate::fs::vfs::Vfs, path: &str, ex
     let Some((mut map, _)) = TABLE.read_best_effort(&file, &binding) else {
         return;
     };
-    if map
-        .get(path)
-        .is_some_and(|row| row.identity.plan_hash().as_deref() == Some(expected))
-    {
-        map.remove(path);
+    let initial = map.len();
+    for (path, expected) in rejected {
+        if map
+            .get(*path)
+            .is_some_and(|row| row.identity.plan_hash().as_ref() == Some(expected))
+        {
+            map.remove(*path);
+        }
+    }
+    if map.len() != initial {
         super::scan_state::reporting::report_write(&file, rewrite_map(&file, &binding, &map));
     }
 }

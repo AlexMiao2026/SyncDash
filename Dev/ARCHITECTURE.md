@@ -90,7 +90,7 @@ Dev/src/
 │       ├── local_root/     confined handles, per-host namespace transactions, cloud placeholders
 │       ├── lock/           ledger format, record store, fail-closed policy, and the guard
 │       ├── meta.rs         the one spelling of the file-id and unix mode a snapshot records
-│       ├── watch/          platform-neutral cursors over a pure reducer and the FSEvents backend
+│       ├── watch/          bounded journals over FSEvents, ReadDirectoryChangesW/USN and inotify
 │       └── vfs/
 │           ├── absence.rs  confirming a name is gone rather than momentarily unreachable
 │           └── local/      the backend, its volume tables, staged writes, and metadata
@@ -118,7 +118,7 @@ Dev/src/
 │   │   └── persistence/    codec, migrations, registry, and mutation/ (fence, roots, save,
 │   │                       delete, seed)
 │   └── run/
-│       ├── archive/        target and lock, publication, refresh and shared/ agreements
+│       ├── archive/        publication, refresh, shared agreements, pairing and baseline review
 │       ├── diagnostics.rs  read-only SSH checks for a selected target
 │       ├── e2e/            cross-lane pipeline smoke and safety checks (test-only)
 │       ├── history/        model, codec, migration, recording, queries, retention, and the
@@ -127,7 +127,8 @@ Dev/src/
 │       ├── peer/           configuration, probe, package, Compare, and guarded Apply
 │       ├── recovery.rs     bind an explicit stage check to both ledger IDs
 │       ├── roots.rs        root-phrase resolution shared by both lanes
-│       └── watch/          watch validation, trigger state machine, and behavior tests
+│       ├── undo/           private and mirrored records, selection, protection and recovery
+│       └── watch/          root subscriptions, trigger state machine and per-generation snapshots
 ├── shell/cli/
 │   └── commands/           jobs, snapshots, packages, recovery, history, and system delivery
 ├── lib.rs                  stable public module map and dependency contract
@@ -182,6 +183,7 @@ Dev/src-tauri/src/
 │   │   ├── projection.rs   operation state projected for delivery
 │   │   └── target/         registered target resolution and revision validation
 │   ├── jobs/               editor readiness, target resolution, and mutation effects
+│   ├── maintenance.rs      idle mutation gate for pairing, baseline creation and undo
 │   └── settings/           authorization, transactional save, and log selection
 ├── ipc/
 │   ├── commands/
@@ -189,7 +191,7 @@ Dev/src-tauri/src/
 │   │   ├── compare/        workspace, export, identical results, and reveal delivery
 │   │   ├── desktop/        progress-window lifecycle commands and power actions
 │   │   ├── job_editor.rs   job-editor endpoint readiness delivery
-│   │   ├── jobs/           query, projection, mutation, and event delivery
+│   │   ├── jobs/           query, projection, mutation, maintenance and event delivery
 │   │   ├── logs/           run and sync history, recovery, connection checks and artifact reveal
 │   │   ├── operations/     thin Apply/Compare role checks and use-case delegation
 │   │   └── settings/       query, save, and selection delivery

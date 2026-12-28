@@ -60,7 +60,12 @@ impl Inputs<'_> {
                 .hash
                 .as_deref()
                 .is_some_and(crate::model::digest::is_blake3_hex);
-        let mut reader = other.open_transfer_read(op.other_path(), verify_full)?;
+        let mut reader = match op.size {
+            Some(size) if verify_full && size <= crate::fs::vfs::SMALL_TRANSFER => {
+                other.open_small_transfer(op.other_path(), size)?
+            }
+            _ => other.open_transfer_read(op.other_path(), verify_full)?,
+        };
         let mut slot = None;
         if let Some(meta) = self.source {
             slot = Slot::for_copy(sh, op, meta, self.before, self.prior_digest)?;

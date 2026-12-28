@@ -13,6 +13,8 @@ export interface LogPanelProps {
   recoveryAction: (item: RecoveryItem) => RecoveryAction | null;
   jobId: string | null;
   reloadKey: number;
+  busy: boolean;
+  onPaired: (name: string) => Promise<void>;
   onClose: () => void;
   onSettings: () => void;
   onError: (message: string) => void;

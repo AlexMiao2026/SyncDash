@@ -5,12 +5,17 @@
 
 mod conflicts;
 mod logs;
+mod maintenance;
 mod runs;
 
 use super::super::args::Cmd;
 
 pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
     match command {
+        command @ (Cmd::PairExport { .. }
+        | Cmd::PairImport { .. }
+        | Cmd::Baseline { .. }
+        | Cmd::Undo { .. }) => maintenance::execute(command),
         Cmd::Conflicts {
             job,
             target_index,

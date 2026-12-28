@@ -10,6 +10,7 @@
 
 mod discovery;
 mod hashing;
+pub(crate) mod incremental;
 mod index;
 
 use std::collections::{HashMap, HashSet};

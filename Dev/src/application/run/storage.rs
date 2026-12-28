@@ -76,7 +76,9 @@ fn usage(root: &dyn Vfs, known: &BTreeSet<String>) -> io::Result<FolderUsage> {
                 } else if folder == APP_DIR && name == "restore" {
                     Category::Versions
                 } else if folder == APP_DIR
-                    && (name.starts_with("shared-v1-") || name.starts_with("prepare-v1-"))
+                    && (name.starts_with("shared-v1-")
+                        || name.starts_with("prepare-v1-")
+                        || name.starts_with("undo-v1-"))
                 {
                     Category::History
                 } else if folder == APP_DIR {
@@ -137,33 +139,8 @@ fn local_trash_bytes() -> io::Result<u64> {
     Ok(bytes)
 }
 
-fn with_pair<T>(
-    job: &SingleTargetJob,
-    op: impl FnOnce(Pair<'_>) -> io::Result<T>,
-) -> io::Result<T> {
-    if super::is_peer_target(job) {
-        return Err(io::Error::other(
-            "Storage inspection requires two directly accessible folders",
-        ));
-    }
-    let config = job.configuration();
-    config.validate().map_err(io::Error::other)?;
-    let source = super::roots::resolve_root(&config.source)?;
-    let target = super::roots::resolve_root(job.target())?;
-    super::roots::check_resolved_pair(source.as_ref(), target.as_ref())?;
-    let mut verdict = guard::Verdict::default();
-    guard::roots::check_root_vfs("source", &source, config.require_marker, &mut verdict);
-    guard::roots::check_root_vfs("target", &target, config.require_marker, &mut verdict);
-    super::fail_on_root_blockers(&verdict, &crate::obs::progress::RunCtx::null(), None)?;
-    op(Pair {
-        job: config,
-        source: &source,
-        target: &target,
-    })
-}
-
 pub fn inspect(job: &SingleTargetJob, keep: usize) -> io::Result<StorageReport> {
-    with_pair(job, |pair| report(pair, keep))
+    super::roots::with_pair(job, |pair| report(pair, keep))
 }
 
 fn report(pair: Pair<'_>, keep: usize) -> io::Result<StorageReport> {
@@ -204,7 +181,7 @@ fn report(pair: Pair<'_>, keep: usize) -> io::Result<StorageReport> {
 }
 
 pub fn apply(job: &SingleTargetJob, keep: usize, approval: &str) -> io::Result<()> {
-    with_pair(job, |pair| {
+    super::roots::with_pair(job, |pair| {
         for (side, root) in [(Side::Source, pair.source), (Side::Target, pair.target)] {
             if let Some(reason) = guard::roots::write_blocker(side, root.as_ref(), &[], true, true)
             {

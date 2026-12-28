@@ -121,6 +121,9 @@ impl AutoScanTicketLifecycle {
 }
 
 pub(super) struct AutoScanShared {
+    pub(super) coverage: Option<(u64, syncdash::run::watch::WorkCoverage)>,
+    pub(super) snapshots:
+        std::sync::Arc<std::sync::Mutex<syncdash::run::watch::snapshots::Snapshots>>,
     pub(super) status: AutoScanStatusCore,
     pub(super) ticket: AutoScanTicketLifecycle,
 }

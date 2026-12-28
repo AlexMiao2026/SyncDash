@@ -41,6 +41,20 @@ fn registered_job_path(name: &str) -> std::io::Result<PathBuf> {
     Ok(crate::foundation::dirs::jobs_dir().join(format!("{name}.toml")))
 }
 
+/// Reject an invalid or occupied name before preparing a new job's archive.
+/// The registry repeats this check under its own mutation lock at save time.
+pub(crate) fn check_new_job_name(name: &str) -> std::io::Result<()> {
+    let path = registered_job_path(name)?;
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("Job '{name}' already exists. Choose a new name"),
+        )),
+    }
+}
+
 fn existing_registered_job_path(name: &str) -> std::io::Result<PathBuf> {
     let path = registered_job_path(name)?;
     if !path.is_file() {

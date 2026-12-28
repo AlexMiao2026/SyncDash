@@ -46,8 +46,8 @@ for (const button of panels) button.onclick = () => {
     other.setAttribute('aria-pressed', String(other === button));
     find('#' + other.dataset.inspect).hidden = other !== button;
   }
-  find('#check-inspection').hidden = ['events', 'snapshots', 'storage'].includes(button.dataset.inspect);
-  find('#reload-inspection').hidden = ['snapshots', 'storage'].includes(button.dataset.inspect);
+  find('#check-inspection').hidden = ['events', 'snapshots', 'storage', 'undo', 'pairing'].includes(button.dataset.inspect);
+  find('#reload-inspection').hidden = ['snapshots', 'storage', 'undo', 'pairing'].includes(button.dataset.inspect);
   find('#check-inspection').textContent = button.dataset.inspect === 'connections' ? 'Test connection' : 'Check sizes';
   find('.inspection-notice').textContent = '';
 };
@@ -249,3 +249,25 @@ for (const id of ['differences','identical']) find('#'+id).onclick = () => { ide
 for (const id of ['tree','list']) find('#'+id).onclick = () => { tree = id === 'tree'; render() };
 for (const id of ['relative','full']) find('#'+id).onclick = () => { full = id === 'full'; render() };
 render();
+
+find('#list-undo').onclick = () => { find('#undo-choices').hidden = false; };
+for (const id of ['undo-path', 'undo-run']) find('#' + id).oninput = () => { find('#undo-plan').hidden = true; };
+find('#undo-review').onclick = () => {
+  const edited = find('#undo-run').selectedIndex === 1;
+  find('#undo-plan').hidden = false;
+  find('#undo-rows').textContent = edited ? 'Protected · notes.txt was edited after sync.' : 'Restore original · Target · ' + (find('#undo-path').value || 'Studio/mix.wav');
+  find('#undo-apply').hidden = edited;
+};
+find('#undo-apply').onclick = () => { find('#undo-plan').hidden = true; demo('Undo complete'); };
+for (const id of ['pair-code', 'pair-name', 'pair-alias']) find('#' + id).oninput = () => { find('#pair-plan').hidden = true; };
+find('#pair-export').onclick = () => {
+  find('#pair-plan').hidden = true;
+  find('#pair-code').value = 'Sample only · Studio library';
+};
+for (const id of ['pair-preview', 'pair-import']) find('#' + id).onclick = () => {
+  const baseline = id === 'pair-preview';
+  find('#pair-plan').hidden = false;
+  find('#pair-summary').textContent = baseline ? '320 matching files · Only shared history will be written.' : 'D:/Studio → ssh://mac/Users/alex/Studio · Report conflicts · Shared history';
+  find('#pair-apply').textContent = baseline ? 'Apply baseline' : 'Create job';
+};
+find('#pair-apply').onclick = () => { find('#pair-plan').hidden = true; demo('Pairing complete'); };

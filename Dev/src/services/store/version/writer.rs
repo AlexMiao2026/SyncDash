@@ -33,6 +33,10 @@ pub struct VersionWriter {
 }
 
 impl VersionWriter {
+    pub(crate) fn id(&self) -> &str {
+        self.id.as_str()
+    }
+
     pub fn begin(
         root: &LocalRoot,
         mut checkpoint: impl FnMut() -> std::io::Result<()>,

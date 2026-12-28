@@ -6,7 +6,7 @@ use crate::foundation::fmt::human_bytes;
 /// The writing side needs `need` bytes, and must still have `min_free_pct` of the volume free
 /// afterwards. Missing support degrades to a warning. An SSH probe that contradicts
 /// the original session cannot authorize writes.
-pub(super) fn check_space(
+pub(crate) fn check_space(
     label: &str,
     v: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     need: u64,

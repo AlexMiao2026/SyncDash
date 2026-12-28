@@ -60,6 +60,23 @@ fn finish_bootstrap(trigger: &mut WatchTrigger, current: WatchPosition) {
 }
 
 #[test]
+fn rearming_replaces_a_poll_with_a_fresh_bootstrap_at_the_next_ticket() {
+    let mut trigger = WatchTrigger::starting_at(RigorPolicy::Quick, WatchConfig::default(), 17);
+    trigger.arm(position("reconnected", 5)).unwrap();
+    let ticket = trigger.next_work(0).unwrap().unwrap();
+    assert_eq!(ticket.id, 17);
+    assert!(matches!(
+        ticket.coverage,
+        WorkCoverage::FullTree {
+            reason: FullScanReason::Bootstrap
+        }
+    ));
+    assert!(trigger.complete_failure(16).is_err());
+    trigger.complete_success(17, |_| Ok(())).unwrap();
+    assert!(trigger.next_work(1).unwrap().is_none());
+}
+
+#[test]
 fn worker_deadline_is_quiet_while_idle_or_waiting_for_verification() {
     let mut trigger = WatchTrigger::new(RigorPolicy::Quick, config(100, 512));
     assert_eq!(trigger.work_deadline_ms(), None);

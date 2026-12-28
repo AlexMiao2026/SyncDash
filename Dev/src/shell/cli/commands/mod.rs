@@ -40,6 +40,10 @@ pub(super) fn dispatch(command: Cmd) -> std::io::Result<i32> {
         command @ (Cmd::Logs { .. }
         | Cmd::History { .. }
         | Cmd::Conflicts { .. }
+        | Cmd::PairExport { .. }
+        | Cmd::PairImport { .. }
+        | Cmd::Baseline { .. }
+        | Cmd::Undo { .. }
         | Cmd::Storage { .. }
         | Cmd::Recovery { .. }
         | Cmd::SharedHistory { .. }

@@ -13,9 +13,9 @@ function Usage({ title, folder }: { title: string; folder: FolderUsage }) {
     <article className="check-result">
       <strong>{title}</strong>
       <dl>
-        <dt>Shared history</dt><dd>{humanSize(folder.history_bytes)}</dd>
+        <dt>History and undo records</dt><dd>{humanSize(folder.history_bytes)}</dd>
         <dt>Trash in folder</dt><dd>{humanSize(folder.trash_bytes)}</dd>
-        <dt>File versions</dt><dd>{humanSize(folder.version_bytes)}</dd>
+        <dt>Versions and restored copies</dt><dd>{humanSize(folder.version_bytes)}</dd>
         <dt>Staged · {formatLogCount(folder.stage_count, 'file')}</dt><dd>{humanSize(folder.stage_bytes)}</dd>
       </dl>
       {folder.unmatched_stages > 0 && <details>

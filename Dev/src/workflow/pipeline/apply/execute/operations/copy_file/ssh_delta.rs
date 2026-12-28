@@ -134,6 +134,8 @@ impl Delta {
         buf: &mut [u8],
         reader: &mut dyn ReadStream,
         writer: &mut dyn WriteStaged,
+        chunk_size: usize,
+        mut charge: impl FnMut(u64) -> io::Result<()>,
     ) -> io::Result<u64> {
         // A restart can land inside a block. Finish only its unconfirmed tail
         // over the link, then return to the common boundaries.
@@ -143,10 +145,16 @@ impl Delta {
                 reader.read_exact(buf)?;
                 if aligned {
                     if let Some(&from) = self.offsets.get(&blake3::hash(buf)) {
-                        return Ok(writer.copy_from_prior(from, buf)?);
+                        let saved = writer.copy_from_prior(from, buf)?;
+                        // A reconnect can resend an unconfirmed copy-data tail.
+                        charge((buf.len() as u64).saturating_sub(saved))?;
+                        return Ok(saved);
                     }
                 }
-                writer.write(buf)?;
+                for chunk in buf.chunks(chunk_size) {
+                    charge(chunk.len() as u64)?;
+                    writer.write(chunk)?;
+                }
                 Ok(0)
             }
             Direction::Download { basis, blocks } => {
@@ -159,7 +167,10 @@ impl Delta {
                     basis.seek(SeekFrom::Start(offset))?;
                     basis.read_exact(buf)?;
                 } else {
-                    reader.read_exact(buf)?;
+                    for chunk in buf.chunks_mut(chunk_size) {
+                        charge(chunk.len() as u64)?;
+                        reader.read_exact(chunk)?;
+                    }
                 }
                 if aligned && blake3::hash(buf) != *expected {
                     return Err(changed());
@@ -251,7 +262,14 @@ mod tests {
         while copied < after.len() as u64 {
             let n = block_len(copied, after.len() as u64);
             reused += delta
-                .step(copied, &mut buf[..n], &mut reader, writer.as_mut())
+                .step(
+                    copied,
+                    &mut buf[..n],
+                    &mut reader,
+                    writer.as_mut(),
+                    block,
+                    |_| Ok(()),
+                )
                 .unwrap();
             copied += n as u64;
         }
@@ -278,13 +296,20 @@ mod tests {
         assert_eq!(block_len(pos, data.len() as u64), tail.len());
         assert_eq!(
             delta
-                .step(pos, &mut tail, &mut reader, writer.as_mut())
+                .step(pos, &mut tail, &mut reader, writer.as_mut(), 4, |_| Ok(()))
                 .unwrap(),
             0
         );
         assert_eq!(
             delta
-                .step(SSH_BLOCK_SIZE, &mut [0; 17], &mut reader, writer.as_mut())
+                .step(
+                    SSH_BLOCK_SIZE,
+                    &mut [0; 17],
+                    &mut reader,
+                    writer.as_mut(),
+                    4,
+                    |_| Ok(())
+                )
                 .unwrap(),
             17
         );
@@ -293,7 +318,7 @@ mod tests {
         reader.stream.get_mut()[2] ^= 1;
         assert_eq!(
             delta
-                .step(0, &mut [0; 5], &mut reader, writer.as_mut())
+                .step(0, &mut [0; 5], &mut reader, writer.as_mut(), 4, |_| Ok(()))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::InvalidData

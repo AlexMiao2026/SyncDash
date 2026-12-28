@@ -212,7 +212,7 @@ on_conflict = "report"
     console.log('Updated manifests', expected);
     await sync(true, 'Update');
     for (const dir of [mac, windows]) assert.deepEqual(await files('verify', dir), expected);
-    assert.deepEqual(await files('retained', mac), right);
+    assert.deepEqual(await files(values['shared-history'] ? 'retained-shared' : 'retained', mac), right);
     assert.deepEqual(await files('retained', windows), left);
     console.log('Both trash manifests matched the overwritten originals.');
   }

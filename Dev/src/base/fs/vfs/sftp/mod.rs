@@ -21,6 +21,7 @@ use super::{
 use channel::Session;
 use russh_sftp::protocol::{FileAttributes, StatusCode};
 
+mod batch;
 mod blocks;
 mod channel;
 mod connect;
@@ -303,7 +304,9 @@ impl Vfs for SftpBackend {
             } else {
                 super::NameRules::Unknown
             },
-            max_parallel_streams: 4,
+            // Large files still cap at four workers because each can also
+            // own parallel range reads. Short files use one handle at a time.
+            max_parallel_streams: 8,
         }
     }
 
@@ -386,8 +389,8 @@ impl Vfs for SftpBackend {
     fn stat(&self, rel: &str) -> VfsResult<Option<VMeta>> {
         let conn = self.conn()?;
         let p = self.abs(rel);
-        match conn.read(|sftp| self.block(sftp, "stat", sftp.api.symlink_metadata(&p))) {
-            Ok(a) => meta_of(&a).map(Some),
+        match conn.read(|sftp| sftp.batch_stat(p.clone())) {
+            Ok(meta) => Ok(Some(meta)),
             Err(e) if e.kind == VfsErrorKind::NotFound => {
                 if rel.is_empty() {
                     return Ok(None); // the root itself missing needs no parent check
@@ -452,6 +455,38 @@ impl Vfs for SftpBackend {
         )
     }
 
+    fn change_journal(&self) -> std::io::Result<crate::fs::watch::journal::Subscription> {
+        if !self.caps().block_proofs {
+            return Err(std::io::Error::other(
+                "Enable the SSH helper with |blocks to watch this folder",
+            ));
+        }
+        blocks::journal::subscribe(self.conn()?.clone())
+    }
+
+    fn check_helper(&self) -> VfsResult<()> {
+        if self.caps().block_proofs {
+            blocks::compatible(self.conn()?)?;
+        }
+        Ok(())
+    }
+
+    fn payload_limit(&self) -> Option<u64> {
+        self.connector
+            .spec
+            .opt("limit_kib")?
+            .parse::<u64>()
+            .ok()?
+            .checked_mul(1024)
+    }
+
+    fn open_small_transfer(&self, rel: &str, size: u64) -> VfsResult<Box<dyn ReadStream>> {
+        if size > super::SMALL_TRANSFER || self.payload_limit().is_some() {
+            return self.open_transfer_read(rel, true);
+        }
+        self.checked_lookup(rel, batch::download(self.conn()?, &self.abs(rel), size))
+    }
+
     fn open_transfer_read(&self, rel: &str, verify_full: bool) -> VfsResult<Box<dyn ReadStream>> {
         self.checked_lookup(
             rel,
@@ -459,7 +494,9 @@ impl Vfs for SftpBackend {
                 self.conn()?,
                 self.abs(rel),
                 resume::ReadPurpose::Transfer {
-                    parallel: verify_full && self.caps().block_proofs,
+                    parallel: verify_full
+                        && self.caps().block_proofs
+                        && self.payload_limit().is_none(),
                 },
             ),
         )

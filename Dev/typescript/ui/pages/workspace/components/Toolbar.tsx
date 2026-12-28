@@ -144,7 +144,7 @@ export function Toolbar(props: ToolbarProps) {
         <ScanFaultIndicator header={planHeader} runFaults={runFaults} />
 
         <button type="button" className={logOpen ? 'btn on' : 'btn'} aria-pressed={logOpen}
-          title={logOpen ? 'Hide the run log' : 'Show run logs, transfer recovery and connection diagnostics'} onClick={onToggleLog}>
+          title={logOpen ? 'Hide the run log' : 'Show run logs, history, undo, device pairing, recovery, storage and connections'} onClick={onToggleLog}>
           <ScrollText size={13} /> Log
         </button>
 
@@ -153,8 +153,8 @@ export function Toolbar(props: ToolbarProps) {
           className={'btn autoscan-btn' + (autoScanActive ? ' on-solid' : '')}
           title={!autoScanActive
             ? "Compare automatically while SyncDash is open"
-            : autoScanMode === 'native_fsevents'
-              ? `Watching '${autoScanStatus?.job_name ?? 'the monitored job'}' target ${(autoScanStatus?.target_index ?? 0) + 1} with FSEvents, with periodic full verification`
+            : autoScanMode === 'native_journal' || autoScanMode === 'ssh_journal'
+              ? `Watching '${autoScanStatus?.job_name ?? 'the monitored job'}' target ${(autoScanStatus?.target_index ?? 0) + 1} with ${autoScanMode === 'ssh_journal' ? 'SSH change events' : 'filesystem events'} and periodic full verification`
               : autoScanMode === 'polling'
                 ? `Polling '${autoScanStatus?.job_name ?? 'the monitored job'}' target ${(autoScanStatus?.target_index ?? 0) + 1} every ${autoScanStatus?.interval_secs ?? '?'}s while SyncDash is open`
                 : `Preparing backend-owned change detection for '${autoScanStatus?.job_name ?? 'the monitored job'}' target ${(autoScanStatus?.target_index ?? 0) + 1}`}

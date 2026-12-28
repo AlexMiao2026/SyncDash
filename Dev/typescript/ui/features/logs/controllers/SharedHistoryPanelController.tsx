@@ -36,7 +36,7 @@ export function SharedHistoryPanelController({ target }: { target: InspectionTar
         : !target ? 'To share history, enable “Share sync history across devices” in a two-way job’s Basics settings.'
           : !page ? 'Each version records what both folders agreed on. This check reads the history on both devices.'
             : page.repair_needed ? 'Interrupted publication verified. Apply restores the missing history first. To repair only history, open Storage.'
-            : page.total === 0 ? 'No shared versions yet. Review the first differences and choose Apply to start sharing history.'
+            : page.total === 0 ? 'No shared versions yet. Review and apply the first differences. If both folders already match, open Pairing and preview a baseline.'
               : 'Both copies verified. A new version is saved when the agreed files change.')}</p>
       {page && page.compacted > 0 && <p>{formatLogCount(page.compacted, 'earlier version')} {page.compacted === 1 ? 'was' : 'were'} compacted. Version identifiers are retained for offline devices.</p>}
       {page?.versions.map(version => (

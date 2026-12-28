@@ -87,6 +87,7 @@ impl Channel {
 /// The protocol client and its stream lifetime are pinned together. Observing
 /// a replacement connection must never mask EOF on an older file handle.
 pub(super) struct Session {
+    pub(super) batches: super::batch::Batches,
     pub api: russh_sftp::client::SftpSession,
     pub channel: Channel,
     runtime: tokio::runtime::Handle,
@@ -100,6 +101,7 @@ impl Session {
         timeout: Duration,
     ) -> Self {
         Self {
+            batches: Default::default(),
             api,
             channel,
             runtime: tokio::runtime::Handle::current(),

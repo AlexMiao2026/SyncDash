@@ -185,7 +185,8 @@ pub(super) fn verify(
             if delta.is_some() {
                 crate::model::chunk::SSH_BLOCK_SIZE as usize
             } else {
-                block
+                sh.budget
+                    .block_size(block.min(planned_size.clamp(4096, block as u64) as usize))
             }
         ];
         let mut copied = offset;
@@ -202,13 +203,22 @@ pub(super) fn verify(
                     }
                     break;
                 }
-                reused += blocks.step(copied, &mut buf[..n], src_stream.as_mut(), w.as_mut())?;
+                let saved = blocks.step(
+                    copied,
+                    &mut buf[..n],
+                    src_stream.as_mut(),
+                    w.as_mut(),
+                    sh.budget.block_size(n),
+                    |bytes| sh.budget.charge(bytes, || sh.checkpoint(pp)),
+                )?;
+                reused += saved;
                 n
             } else {
                 let n = std::io::Read::read(&mut src_stream, &mut buf)?;
                 if n == 0 {
                     break;
                 }
+                sh.budget.charge(n as u64, || sh.checkpoint(pp))?;
                 w.write(&buf[..n])?;
                 n
             };

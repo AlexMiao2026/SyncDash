@@ -231,6 +231,40 @@ pub enum Cmd {
         #[arg(long, default_value = "")]
         note: String,
     },
+    /// Print a credential-free pairing code for the other device.
+    PairExport { job: String },
+    /// Read a pairing code from stdin. Preview a new reverse job without connecting.
+    PairImport {
+        name: String,
+        /// Return host on this device, for example ssh://mac.
+        #[arg(long)]
+        host: String,
+        /// Verify both ledgers, policy and helper before registering the new job.
+        #[arg(long, value_name = "PREVIEW_ID")]
+        apply: Option<String>,
+    },
+    /// Preview the first shared agreement for identical folders. Never applies file changes.
+    Baseline {
+        job: String,
+        #[arg(long, value_name = "PREVIEW_ID")]
+        apply: Option<String>,
+    },
+    /// List undo records or review the inverse of one completed run.
+    Undo {
+        job: String,
+        #[arg(long, default_value_t = 0)]
+        target_index: usize,
+        #[arg(long)]
+        run: Option<String>,
+        /// Exact relative path or folder subtree. Omit for the whole run.
+        #[arg(long, requires = "run")]
+        path: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        offset: usize,
+        /// Apply the complete reviewed scope, including any additional preview pages.
+        #[arg(long, requires = "run", value_name = "PREVIEW_ID")]
+        apply: Option<String>,
+    },
     /// Read verified versions of the two-way sync history from both folders.
     SharedHistory {
         job: String,

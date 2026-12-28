@@ -17,6 +17,8 @@ import { StoragePanelController } from './StoragePanelController.tsx';
 import { SharedHistoryPanelController } from './SharedHistoryPanelController.tsx';
 import { ConnectionPanelController } from './ConnectionPanelController.tsx';
 import { RecoveryPanelController } from './RecoveryPanelController.tsx';
+import { UndoPanelController } from './UndoPanelController.tsx';
+import { PairingPanelController } from './PairingPanelController.tsx';
 import type { RunRecord } from '#core/types/generated/RunRecord.ts';
 import { useInteractionLayer } from '#ui/shared/interaction/useInteractionLayer.tsx';
 import { RequestFence } from '#core/application/coordination/requestFence.ts';
@@ -24,9 +26,9 @@ import { RequestFence } from '#core/application/coordination/requestFence.ts';
 const MAX_RENDERED_LOG_ROWS = 3000;
 type RunListLoadState = 'loading' | 'ready' | 'failed';
 
-const VIEWS = ['Run log', 'History', 'Recovery', 'Storage', 'Connections'] as const;
+const VIEWS = ['Run log', 'History', 'Undo', 'Pairing', 'Recovery', 'Storage', 'Connections'] as const;
 
-export function LogPanelController({ target, sharedTarget, storageTarget, recoveryAction, jobId, onClose, onSettings, onError, reloadKey }: LogPanelProps) {
+export function LogPanelController({ target, sharedTarget, storageTarget, recoveryAction, jobId, onClose, onSettings, onError, reloadKey, busy, onPaired }: LogPanelProps) {
   const [runRecords, setRunRecords] = useState<RunRecord[]>([]);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [followLatest, setFollowLatest] = useState(true);
@@ -268,6 +270,8 @@ export function LogPanelController({ target, sharedTarget, storageTarget, recove
       </div>
       {usesRun && selectionNotice && <div className="log-selection-notice" role="status" aria-live="polite">{selectionNotice}</div>}
       {view === 'History' ? <SharedHistoryPanelController key={owner} target={sharedTarget} />
+        : view === 'Undo' ? <UndoPanelController key={owner} target={storageTarget} busy={busy} />
+        : view === 'Pairing' ? <PairingPanelController key={owner} target={sharedTarget} busy={busy} onPaired={onPaired} />
         : view === 'Recovery' ? <RecoveryPanelController key={owner} target={target} recoveryAction={recoveryAction} />
         : view === 'Storage' ? <StoragePanelController key={owner} target={storageTarget} />
         : view === 'Connections' ? <ConnectionPanelController key={owner} target={target}

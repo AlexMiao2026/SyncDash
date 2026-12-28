@@ -32,3 +32,20 @@
 .storage-grid dl { margin-top: 6px; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
 .storage-grid dd { text-align: right; color: var(--text-1); font-variant-numeric: tabular-nums; }
 .storage-grid dt { color: var(--text-2); }
+
+.maintenance-form, .undo-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.maintenance-form { margin-bottom: 10px; }
+.maintenance-form :is(input, select, textarea), .inspection .pair-code {
+  flex: 1 1 160px; min-width: 0; max-width: 100%; padding: 5px 7px;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--bg-3); color: var(--text-1); font: inherit;
+}
+.maintenance-form :is(input, select, textarea):focus-visible, .inspection .pair-code:focus-visible {
+  border-color: var(--accent); box-shadow: var(--ring); outline: none;
+}
+.maintenance-form textarea, .inspection .pair-code { resize: vertical; font: var(--fs-sm) var(--mono); }
+.inspection .pair-code { width: 100%; display: block; user-select: text; }
+.maintenance-form select { flex-basis: 235px; }
+.undo-row { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.undo-row strong, .undo-row span { flex: 1 1 215px; min-width: 0; }
+.undo-row strong { font: var(--fs-sm) var(--mono); }

@@ -158,6 +158,10 @@ Enter `ssh://[user@]host[:port]/absolute/path` in **Source** or **Target**. The 
 
 The SSH network timeout defaults to 20 seconds. Set `|timeout=60` for a slower link (1–86400 seconds). Use a new archive and Compare again after redirecting a host alias. Keep each root distinct even when different names or mounts reach the same storage.
 
+SSH and SFTP batch independent requests for files up to 64 KiB on one connection. Each file keeps its own verification, preservation and publication steps. The small-file window starts with up to four workers and adjusts to latency and failures within the job's `parallel` setting and both roots' limits. The SSH ceiling is eight workers for small files and four for larger ones.
+
+To limit new file payload during Apply, append `|limit_kib=2048` to an SSH or SFTP root for 2 MiB/s. Values range from 1 to 1,048,576 KiB/s. Both directions and all workers share the lower configured limit. The limit excludes metadata, verification reads, transport overhead and bytes reused on the receiving device.
+
 ### Start on Windows or connect to a Linux server
 
 The computer running SyncDash starts the SSH connection. In **Sync** mode, files can travel in both directions over that connection. The server does not need an SSH login back to the client.
@@ -191,11 +195,43 @@ Use **Basics → Share sync history across devices** to let a second client pick
 3. Keep the same filters, deletion policy, case handling, symlink policy and mode settings. Each device may use its own folder as Source and the other as Target. Run **Compare**, review the plan and **Apply** on one device. Run a new **Compare** on the other before starting there.
 4. In **Log → History**, choose **Read both folders**. The newest entries show the initiating platform, time, agreed file count and bytes, and conflicts at Compare. The CLI equivalent is `syncdash shared-history photos`. Pass the returned `head` with `--head` and the number already shown with `--offset` for later pages.
 
-If the folders are already identical, the app has no executable rows to approve. The first reviewed change can establish the baseline. To establish it sooner, use `syncdash run photos` to check for zero operations, then explicitly authorize the baseline with `syncdash run photos --apply`. The CLI compares again and can apply new differences, so keep both folders idle for these two commands.
+When both folders already match, open **Log → Pairing → Preview baseline** and review the matching files, bytes and exclusions. **Apply baseline** checks the folders again and writes only the folder identities, shared history and local archive. A difference, conflict, incomplete scan or changed preview stops this operation. The command-line equivalent uses the approval value printed by the preview.
+
+```sh
+syncdash baseline photos
+syncdash baseline photos --apply APPROVAL_FROM_PREVIEW
+```
 
 Shared mode reads file contents in full on both sides, including during history refresh. The optional matching SSH helper can verify files on their owning device to reduce network traffic. Each new agreement adds a complete metadata snapshot to both `.syncdash/` folders. This includes relative names and digests. File contents, credentials, client logs and resumable transfer receipts stay separate. Keep versioning or backups for restoring actual files. Only use trusted folders. Shared history requires the SFTP hard-link and file flush extensions even if file uploads have `fsync` disabled. A published snapshot can be up to 128 MiB, and a pair supports up to 99,999 generations. There is no automatic pruning.
 
 Keep each client's archive and the internal metadata on both sides. A missing generation, incompatible settings or damaged history can block sync. Protect both copies and restore verified metadata if that happens. Avoid deleting history to clear a warning.
+
+### Pair a second device
+
+For a shared Sync job with one local folder and one `ssh://` folder, establish the first agreement on one device. Then use **Log → Pairing → Show pairing code**. Copy it privately to a trusted device. It contains folder paths, rules, folder IDs and the shared generation. The code omits credentials, key paths and the initiating device's SSH profile. Its checksum detects damage. Verify the sender separately.
+
+On the receiving device, open **Log → Pairing**, paste the code and enter a new job name and a return SSH alias such as `ssh://mac`. **Review job** shows the local source, remote target, filters and safety settings without connecting. **Create job** verifies the two identities and current agreement, checks helper compatibility when `|blocks` is enabled and pins a separate local archive. It leaves AutoScan and automatic Apply off. Run a new Compare before syncing. Re-export the code if the agreement changes.
+
+The CLI writes the code as UTF-8 JSON and reads it from standard input. Keep the file outside the synced folders. These examples use a shell with input redirection.
+
+```sh
+syncdash pair-export photos > pairing.json
+# On the receiving device
+syncdash pair-import photos --host ssh://mac < pairing.json
+syncdash pair-import photos --host ssh://mac --apply APPROVAL_FROM_PREVIEW < pairing.json
+```
+
+### Undo a sync
+
+Open **Log → Undo → Read runs** for the selected job and target. Choose a run, enter an exact relative path such as `Studio/mix.wav` or `Studio`, or leave the path blank for the whole run. **Preview undo** verifies the current files and retained originals. A protected item blocks the selection. Narrow the path and preview again to handle other files. **Apply undo** covers every preview page and stops AutoScan for the job. Run Compare again afterward.
+
+```sh
+syncdash undo photos
+syncdash undo photos --run RUN_ID --path Studio
+syncdash undo photos --run RUN_ID --path Studio --apply APPROVAL_FROM_PREVIEW
+```
+
+Only recorded changes from new job runs with local, mounted, SSH or SFTP roots and default retention paths are eligible. Shared pairs keep identical records on both roots and can undo from either device. Ordinary jobs store records on the initiating device. Undo preserves displaced files under `.syncdash/restore/undo-<session>/` and leaves previous agreement history intact. A stopped operation can leave a completed prefix. Preview it again before continuing. See [recovery limits](docs/RECOVERY.md#undo-recorded-changes).
 
 ### Repair shared history and manage storage
 
@@ -217,6 +253,10 @@ syncdash storage photos --keep 10 --apply APPROVAL_FROM_PREVIEW
 3. Run a fresh **Compare**. Compare and archive refresh hash both sides in full without relying on cached size or timestamps. When changing evidence tiers, review any differences before applying. SyncDash keeps a copy of the previous archive beside its replacement. If the helper is missing or incompatible, fix the server PATH or remove `|blocks` and compare again.
 
 ### Incremental directory checks
+
+Desktop AutoScan subscribes to both folders before its initial full Compare. It uses FSEvents on macOS, ReadDirectoryChangesW on Windows and inotify on Linux. Windows also checks the USN journal cursor where available. An OpenSSH folder with `|blocks` and a matching CLI can send change notifications over a separate read-only channel. Without a reliable feed, AutoScan polls both folders at the configured interval.
+
+For eligible Quick, Fast and Balanced jobs, changes refresh the affected paths on both sides. A restart, periodic verification, directory change, lost events, uncertain membership or a destructive decision can require a full scan. Standard, Paranoid, shared history and SSH delta jobs retain their full-scan requirements. Automatic Apply always requires fresh verification. Manual Compare keeps its normal job policy.
 
 For files smaller than 4 MiB, the matching SSH helper verifies groups of up to 128 files and 16 MiB in the same directory. Compare still walks the folders. The helper checks the names against a native listing and reads included files on their owning machine. A matching digest lets the client reuse the indexed hashes for the entire group. A complete, unchanged directory that fits one group needs no per-file name or hash exchange with the helper. Changed groups return fresh file hashes. This catches equal-size edits with an unchanged timestamp.
 
@@ -301,7 +341,7 @@ The supported multi-endpoint topology is hub-and-spoke: create one job and archi
 - Writes stage beside the destination, verify as configured, and publish atomically. Moves claim and verify the exact source before no-replace publication.
 - `.syncdash.lock` anchors an immutable generational lease ledger. Ownership is explicit; a missed heartbeat never guesses that another writer is dead.
 - Preflight blocks a run when a root or required marker is missing, space is insufficient, an SSH alias has changed its resolved host, user or port, or the backend cannot meet the lease or SFTP durability requirements. Delete ratios, free-space reserve, incomplete scans and case mismatches appear in review. Unattended AutoApply stops on warnings or blockers.
-- Replaced or deleted content goes to local trash or, when enabled, the root's `.version_syncDash/` history. Restore is dry-run by default, validates the complete index/manifest and selected payloads, holds the root lease, and retains displaced current content under `.syncdash/restore/<session>/`.
+- Replaced or deleted files go to the local trash store when eligible. Shared jobs, remote roots and other volumes retain originals in the affected root's `.syncdash/trash/`. With versioning enabled, local roots use `.version_syncDash/`. Restore previews by default, checks the index and selected payloads, holds the root lease and retains displaced content under `.syncdash/restore/<session>/`.
 - Comparison keys normalize Unicode to NFC and fold case by default. Each side keeps its own spelling. For example, adding `Audio/track.wav` on Windows uses an existing `audio` folder on Linux. If two names on the same side match one key, Compare marks every colliding spelling as a conflict. Apply protects those paths and their contents on both sides. Rename them to distinct names and Compare again. Windows filename restrictions are checked separately.
 - A subtree no scan could read is excluded from the comparison on both sides rather than treated as empty, so a permission problem on one root can never delete the other root's copies. Entries that vanished mid-walk are the separate, genuinely-absent case and are reported as such.
 

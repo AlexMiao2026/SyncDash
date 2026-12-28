@@ -91,7 +91,8 @@ pub(in crate::pipeline::apply::execute) fn execute(
             preserve(sh, op, exec, "overwritten", None, None, pp)?;
         }
         sh.check_before_mutation()?;
-        return Ok(exec.make_symlink(&op.path, target)?);
+        exec.make_symlink(&op.path, target)?;
+        return sh.record_publication(op, None);
     }
 
     // Keep the original source observation across any reconnect in either direction.

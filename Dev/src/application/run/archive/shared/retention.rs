@@ -86,7 +86,7 @@ impl Pair<'_> {
             return Err(invalid("Shared history is disabled"));
         }
         authorized(&self.observe()?)?;
-        crate::pipeline::apply::with_history_leases(self.source, self.target, |verify| {
+        crate::pipeline::apply::with_history_leases(self.source, self.target, |_, verify| {
             let view = self.observe()?;
             authorized(&view)?;
             if view.revision.repair.is_some() {

@@ -6,10 +6,11 @@
 //! transaction may advance the two copies, then the local high-water mark.
 
 mod catalog;
+pub mod pairing;
 mod publication;
 pub(crate) mod retention;
 mod segments;
-mod store;
+pub(in crate::run) mod store;
 #[cfg(test)]
 mod tests;
 pub(crate) mod timeline;
@@ -30,7 +31,7 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-fn fingerprint(data: &(impl serde::Serialize + ?Sized)) -> io::Result<String> {
+pub(in crate::run) fn fingerprint(data: &(impl serde::Serialize + ?Sized)) -> io::Result<String> {
     let bytes = serde_json::to_vec(data).map_err(io::Error::other)?;
     Ok(blake3::hash(&bytes).to_hex().to_string())
 }
@@ -57,7 +58,7 @@ impl Pair<'_> {
         }
     }
 
-    fn policy(&self) -> io::Result<String> {
+    pub(in crate::run) fn policy(&self) -> io::Result<String> {
         let job = self.job;
         fingerprint(&(
             "agreement-v1",
@@ -258,6 +259,7 @@ pub(in crate::run) struct Transaction<'a> {
     plan: &'a Plan,
     ctx: &'a RunCtx,
     view: Option<View>,
+    baseline: Option<String>,
 }
 
 impl<'a> Transaction<'a> {
@@ -267,6 +269,7 @@ impl<'a> Transaction<'a> {
             plan,
             ctx,
             view: None,
+            baseline: None,
         }
     }
 }
@@ -351,6 +354,13 @@ impl apply::LeasedHistory for Transaction<'_> {
                     .any(|e| e.as_file().is_some_and(|f| f.identity.is_unreadable()))
         }) {
             return Err(invalid("Incomplete scan. Shared history was not advanced"));
+        }
+        if let Some(expected) = &self.baseline {
+            if &pairing::baseline::signature(&left, &right)? != expected {
+                return Err(invalid(
+                    "Folder contents changed after the baseline preview. Review again",
+                ));
+            }
         }
         // Keep one spelling and generation order across reversed initiators.
         if view.revision.source_ledger > view.revision.target_ledger {

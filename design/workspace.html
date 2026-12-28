@@ -117,6 +117,8 @@
           <div class="segmented-control" aria-label="Run information">
             <button class="segmented-option is-active" aria-pressed="true" data-inspect="events">Run log</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="snapshots">History</button>
+            <button class="segmented-option" aria-pressed="false" data-inspect="undo">Undo</button>
+            <button class="segmented-option" aria-pressed="false" data-inspect="pairing">Pairing</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="recovery">Recovery</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="storage">Storage</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="connections">Connections</button>
@@ -139,6 +141,22 @@
               <p>No conflicts at Compare.</p>
             </details>
           </div>
+        </div>
+        <div class="inspection" id="undo" hidden>
+          <div class="inspection-title"><strong>Undo a sync</strong><button class="btn" id="list-undo">Read runs</button></div>
+          <p>Choose a run and an optional relative file or folder. Later edits are protected.</p>
+          <div id="undo-choices" hidden>
+            <div class="maintenance-form"><select id="undo-run" aria-label="Sync run"><option>Today · 3 changes</option><option>Yesterday · 1 change</option></select>
+            <input id="undo-path" aria-label="Relative path" placeholder="Whole run">
+            <button class="btn" id="undo-review">Preview undo</button></div>
+            <div id="undo-plan" hidden><p id="undo-rows"></p><button class="btn primary" id="undo-apply">Apply undo</button></div>
+          </div>
+        </div>
+        <div class="inspection" id="pairing" hidden>
+          <div class="inspection-title"><strong>Paired devices</strong><button class="btn" id="pair-export">Show pairing code</button><button class="btn" id="pair-preview">Preview baseline</button></div>
+          <p>Share folders and sync rules. Each device keeps its own SSH credentials and archive.</p>
+          <div class="maintenance-form"><textarea id="pair-code" rows="2" placeholder="Pairing code" aria-label="Pairing code"></textarea><input id="pair-name" placeholder="Job name" aria-label="Job name"><input id="pair-alias" placeholder="ssh://mac" aria-label="Return SSH host"><button class="btn" id="pair-import">Review job</button></div>
+          <div id="pair-plan" hidden><p id="pair-summary"></p><button class="btn primary" id="pair-apply"></button></div>
         </div>
         <div class="inspection" id="storage" hidden>
           <div class="inspection-title">
