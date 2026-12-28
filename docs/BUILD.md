@@ -5,6 +5,13 @@ On Windows use `.\builder.cmd`. Check the selected host and the `syncdash` targe
 Preview the exact request, for example `./builder plan build syncdash dist --json`.
 Use the matching Builder command to execute it.
 
+[Project parameters](../tools/builder/parameters.json) declare the default
+`dist` build on both platforms. The Advanced tests section accepts the
+`edit`, `commit` and `push` checkpoints and a list of repository-relative paths.
+Omitting the fields preserves the selector's own defaults. Builder schedules
+the task and applies the host's resource budget. Use the project's separately
+authorized milestone procedure for a full release check.
+
 ```text
 Builder App -> shared engine -> tools/builder/src/main.rs
                                 |-- commands and project paths
