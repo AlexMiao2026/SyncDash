@@ -1,6 +1,7 @@
 //! The main window owns schedules. A single worker drives the same desktop
 //! Compare and Apply owners as foreground work, with no persisted run permit.
 
+pub(crate) mod background;
 mod dispatch;
 mod model;
 mod store;
@@ -26,6 +27,8 @@ struct State {
     entries: Vec<QueueEntry>,
     control: Option<Arc<RunCtl>>,
     closing: bool,
+    tray: bool,
+    options: store::Options,
 }
 
 impl State {
@@ -52,7 +55,7 @@ pub(in crate::features::operations) struct ActiveJob<'a> {
 }
 
 impl ActiveJob<'_> {
-    pub(in crate::features::operations) fn compare_failure(&self, error: &std::io::Error) {
+    pub(in crate::features::operations) fn connection_failure(&self, error: &std::io::Error) {
         use std::io::ErrorKind::*;
         self.transient.set(matches!(
             error.kind(),
@@ -83,6 +86,7 @@ impl ActiveJob<'_> {
                 entry.detail = "Applying the verified changes.".into();
             }
         }
+        control.schedule_background();
         state.control = Some(control);
         Ok(())
     }
@@ -96,11 +100,21 @@ impl ActiveJob<'_> {
 
 impl Queue {
     pub(crate) fn open() -> Self {
-        let (store, entries) = match store::Store::open(dirs::data_dir().join("background-queue")) {
-            Ok((store, entries)) => (Ok(store), entries),
+        let (store, entries, options) = match store::Store::open(
+            dirs::data_dir().join("background-queue"),
+        )
+        .and_then(|(store, entries)| {
+            let options = store.options()?;
+            Ok((store, entries, options))
+        }) {
+            Ok((store, entries, options)) => (Ok(store), entries, options),
             Err(error) => {
                 syncdash::log_error!("queue", "Background queue unavailable: {error}");
-                (Err(error.to_string()), Vec::new())
+                (
+                    Err(error.to_string()),
+                    Vec::new(),
+                    store::Options::default(),
+                )
             }
         };
         Self {
@@ -109,6 +123,8 @@ impl Queue {
                 entries,
                 control: None,
                 closing: false,
+                tray: false,
+                options,
             }),
             changed: Condvar::new(),
         }

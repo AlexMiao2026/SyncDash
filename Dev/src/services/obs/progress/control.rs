@@ -8,6 +8,29 @@ impl RunCtl {
     pub fn new() -> Arc<RunCtl> {
         Arc::new(RunCtl::default())
     }
+    pub fn schedule_background(&self) {
+        self.scheduled.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn scheduled(&self) -> bool {
+        self.scheduled.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn reconnect_pending(&self) {
+        if self.scheduled.load(Ordering::Acquire) && !self.cancelled() {
+            self.offline.store(true, Ordering::Release);
+            self.request_cancel();
+        }
+    }
+
+    pub(crate) fn require_review(&self) {
+        self.uncertain.store(true, Ordering::Release);
+    }
+
+    pub fn retry_offline(&self) -> bool {
+        self.offline.load(Ordering::Acquire) && !self.uncertain.load(Ordering::Acquire)
+    }
+
     pub fn request_cancel(&self) {
         self.cancel.store(true, Ordering::SeqCst);
     }

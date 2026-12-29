@@ -112,12 +112,14 @@ pub(in crate::pipeline::apply::execute) fn claim_move_source(
     sh: &Shared<'_>,
     exec: &dyn Vfs,
     from: &str,
+    op: &Op,
     fsync: bool,
 ) -> std::io::Result<String> {
     // Retrying AlreadyExists is safe because the source has not moved in that case. Every other
     // failure is final and occurs before destination work.
     for _ in 0..1024 {
         let hold = next_move_hold(from);
+        sh.prepare_publication(op, None, Some(&hold))?;
         sh.check_before_mutation()?;
         match exec.rename_noreplace(from, &hold) {
             Ok(()) => {

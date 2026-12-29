@@ -21,6 +21,23 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
             target_index,
             apply,
         } => conflicts::execute(&job, target_index, apply.as_deref()),
+        Cmd::RepairStorage {
+            job,
+            target_index,
+            apply,
+        } => {
+            use syncdash::run::undo::retention::repair;
+            let selected = syncdash::job::load(&job)?
+                .1
+                .select_target(target_index)
+                .map_err(std::io::Error::other)?;
+            let report = match apply {
+                Some(token) => repair::apply(&selected, &token)?,
+                None => repair::preview(&selected)?,
+            };
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(0)
+        }
         Cmd::Cleanup {
             job,
             target_index,

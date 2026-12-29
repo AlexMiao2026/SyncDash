@@ -306,3 +306,14 @@ for (const id of ['pair-preview', 'pair-import']) find('#' + id).onclick = () =>
   find('#pair-apply').textContent = baseline ? 'Apply baseline' : 'Create job';
 };
 find('#pair-apply').onclick = () => { find('#pair-plan').hidden = true; demo('Pairing complete'); };
+
+find('#resident').onchange = e => {
+  find('#login').disabled = !e.target.checked;
+  if (!e.target.checked) find('#login').checked = false;
+  find('#resident-state').textContent = e.target.checked ? 'Open SyncDash or quit from the menu bar or system tray.' : 'Closing the window will quit SyncDash.';
+};
+find('#pause-queue').onclick = e => {
+  e.target.textContent = e.target.textContent === 'Pause queue' ? 'Resume queue' : 'Pause queue';
+};
+find('#preview-repair').onclick = () => { find('#repair-results').hidden = false; };
+find('#apply-repair').onclick = () => { find('#repair-results').hidden = true; demo('Version index repaired'); };

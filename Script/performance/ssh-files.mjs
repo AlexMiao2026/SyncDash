@@ -49,7 +49,7 @@ const deadline = performance.now() + budget * 1000;
 
 const fixture = readFileSync(new URL('./ssh-files.py', import.meta.url), 'utf8');
 const nonce = randomUUID().replaceAll('-', '');
-const windows = 'D:/Code/0_tmp/testing/SyncDash/ssh-files-' + nonce;
+let windows;
 const mac = scratch('SyncDash', 'ssh-files-');
 const job = join(mac, 'sync.toml');
 const history = join(mac, 'history.jsonl');
@@ -81,19 +81,31 @@ async function run(command, args, { input, onLine, cleanup = false } = {}) {
   const closed = once(child, 'close');
   const timer = setTimeout(() => stop(cleanup ? 'Fixture cleanup timed out.' : 'Live check time budget exhausted.'), remaining);
   let output = '';
+  const diagnostics = [];
   try {
     if (input) {
       child.stdin.on('error', error => { if (active === child) stop(error.message); });
       child.stdin.end(input);
     }
     if (onLine) {
-      for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on('line', onLine);
+      for (const stream of [child.stdout, child.stderr]) {
+        createInterface({ input: stream }).on('line', line => {
+          if (!/^(OK\s|DRY\s)/.test(line)) {
+            diagnostics.push(line);
+            if (diagnostics.length > 12) diagnostics.shift();
+          }
+          onLine(line);
+        });
+      }
     } else {
       child.stdout.setEncoding('utf8').on('data', text => { output += text; });
     }
     const [code, signal] = await closed;
     if (stopped && !cleanup) throw stopped;
-    if (code !== 0) throw new Error(command + ' exited with ' + (signal ?? code));
+    if (code !== 0) {
+      if (diagnostics.length) console.error(diagnostics.join('\n'));
+      throw new Error(command + ' exited with ' + (signal ?? code));
+    }
     return output;
   } finally {
     clearTimeout(timer);
@@ -181,6 +193,9 @@ async function sync(apply, action = 'Copy') {
 let windowsStarted = false;
 try {
   console.log('Mac scratch folder', mac);
+  const drive = await files('drive', '');
+  assert.ok(drive === 'E:' || drive === 'D:/Code');
+  windows = drive + '/0_tmp/testing/SyncDash/ssh-files-' + nonce;
   console.log('Windows scratch folder', windows);
   const left = await files('prepare', mac);
   windowsStarted = true;

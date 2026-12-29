@@ -27,6 +27,18 @@ fn entry(priority: QueuePriority, delay: u32, repeat: u32) -> QueueEntry {
 }
 
 #[test]
+fn offline_job_releases_slot_until_fresh_compare() {
+    let mut items = vec![
+        entry(QueuePriority::High, 0, 0),
+        entry(QueuePriority::Low, 0, 0),
+    ];
+    model::claim(&mut items[0]).unwrap();
+    model::complete(&mut items[0], model::Outcome::Retry("offline".into()), 1000).unwrap();
+    assert_eq!(model::next(&items, 60_999), Some(1));
+    assert_eq!(model::next(&items, 61_000), Some(0));
+}
+
+#[test]
 fn eligible_priority_then_fifo_and_coalesced_repeat() {
     use QueuePriority::*;
     let mut items = vec![
@@ -84,8 +96,16 @@ fn restart_preserves_pause_recovers_inflight_once_and_rejects_damaged_state() {
     items[0].status = QueueStatus::Paused;
     model::claim(&mut items[1]).unwrap();
     store.save(&items).unwrap();
+    assert!(!store.options().unwrap().resident);
+    store
+        .save_options(store::Options {
+            resident: true,
+            paused: true,
+        })
+        .unwrap();
     drop(store);
     let (store, restored) = store::Store::open(dir.clone()).unwrap();
+    assert!(store.options().unwrap().paused && store.options().unwrap().resident);
     assert_eq!(restored[0].status, QueueStatus::Paused);
     assert_eq!(restored[1].status, QueueStatus::Waiting);
     assert_eq!(restored[1].version, items[1].version + 1);
@@ -99,6 +119,7 @@ fn restart_preserves_pause_recovers_inflight_once_and_rejects_damaged_state() {
         .replace("\"compare\"", "\"sync\"");
     std::fs::write(&file, text).unwrap();
     assert!(store::Store::open(dir.clone()).is_err());
+    std::fs::remove_file(dir.join("options.json")).unwrap();
     std::fs::remove_file(file).unwrap();
     std::fs::remove_file(dir.join("owner")).unwrap();
     std::fs::remove_dir(dir).unwrap();
@@ -134,6 +155,8 @@ fn pause_during_apply_preparation_fences_the_old_job_and_releases_the_next_one()
             ],
             control: None,
             closing: false,
+            tray: false,
+            options: store::Options::default(),
         }),
         changed: Condvar::new(),
     };
@@ -147,9 +170,9 @@ fn pause_during_apply_preparation_fences_the_old_job_and_releases_the_next_one()
         .unwrap();
     assert!(control.cancelled());
     assert!(job.attach(RunCtl::new()).is_err());
-    job.compare_failure(&std::io::ErrorKind::TimedOut.into());
+    job.connection_failure(&std::io::ErrorKind::TimedOut.into());
     assert!(job.transient.get());
-    job.compare_failure(&std::io::ErrorKind::PermissionDenied.into());
+    job.connection_failure(&std::io::ErrorKind::PermissionDenied.into());
     assert!(!job.transient.get());
     drop(command);
     let (second, _) = queue.take_due(&lifecycle).unwrap().unwrap();

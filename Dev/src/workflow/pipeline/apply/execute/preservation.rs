@@ -208,6 +208,27 @@ pub(super) fn recover_create(
     sh.check_before_mutation()
 }
 
+pub(super) fn version_writer<'s>(
+    shared: &'s Shared<'_>,
+    side: &Side,
+    mut check: impl FnMut() -> std::io::Result<()>,
+) -> std::io::Result<std::sync::MutexGuard<'s, Option<crate::store::version::VersionWriter>>> {
+    let root = shared
+        .local_root_of(side)
+        .ok_or_else(|| std::io::Error::other("Versions require a local root"))?;
+    let slot = if *side == Side::Source {
+        &shared.ver_source
+    } else {
+        &shared.ver_target
+    };
+    let mut writer = slot.lock().unwrap();
+    if writer.is_none() {
+        check()?;
+        *writer = Some(crate::store::version::VersionWriter::begin(root, check)?);
+    }
+    Ok(writer)
+}
+
 pub(super) fn preserve(
     shared: &Shared,
     operation: &Op,
@@ -221,17 +242,8 @@ pub(super) fn preserve(
         let relative = relative_path(&operation.path)?;
         if shared.opt.versioning {
             shared.check_before_mutation()?;
-            let slot = if operation.side == Side::Source {
-                &shared.ver_source
-            } else {
-                &shared.ver_target
-            };
-            let mut writer = slot.lock().unwrap();
-            if writer.is_none() {
-                *writer = Some(crate::store::version::VersionWriter::begin(root, || {
-                    shared.checkpoint(progress)
-                })?);
-            }
+            let mut writer =
+                version_writer(shared, &operation.side, || shared.checkpoint(progress))?;
             return writer.as_mut().unwrap().preserve(
                 &relative,
                 newer,

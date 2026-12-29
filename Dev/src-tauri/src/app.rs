@@ -10,7 +10,7 @@ use crate::features::compare::export::receipt::CsvExportReceiptRepository;
 use crate::features::operations::authorization::store::OperationAuthorizationStore;
 use crate::features::operations::events::repository::RunEventRepository;
 use crate::features::operations::lifecycle::{progress_window, RunLifecycle};
-use crate::features::operations::queue::Queue;
+use crate::features::operations::queue::{background, Queue};
 use crate::features::settings::authorization::grant::SettingsAuthority;
 use crate::window::{MAIN_WINDOW_LABEL, PROGRESS_WINDOW_LABEL};
 
@@ -54,8 +54,11 @@ pub(crate) fn run() {
     ));
     let queue = Arc::new(Queue::open());
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| background::show(app)))
+        .plugin(tauri_plugin_autostart::Builder::new().arg("--background").build())
         .manage(queue.clone())
         .setup(move |app| {
+            queue.install_tray(app.handle());
             queue.start(app.handle().clone());
             Ok(())
         })
@@ -64,6 +67,10 @@ pub(crate) fn run() {
                 if window.label() == MAIN_WINDOW_LABEL {
                     use tauri::{Emitter, Manager};
 
+                    if window.state::<Arc<Queue>>().resident() && window.hide().is_ok() {
+                        api.prevent_close();
+                        return;
+                    }
                     let lifecycle = window.state::<Arc<RunLifecycle>>();
                     if !window.state::<Arc<Queue>>().close_if_idle(&lifecycle) {
                         api.prevent_close();
@@ -115,10 +122,14 @@ pub(crate) fn run() {
             crate::ipc::commands::logs::query::inspect_storage,
             crate::ipc::commands::jobs::mutation::maintain_history,
             crate::ipc::commands::jobs::queue::queue_entries,
+            crate::ipc::commands::jobs::queue::set_background,
+            crate::ipc::commands::jobs::queue::background_status,
             crate::ipc::commands::jobs::queue::schedule_job,
             crate::ipc::commands::jobs::queue::control_queued_job,
             crate::ipc::commands::jobs::maintenance::cleanup_policy,
             crate::ipc::commands::jobs::maintenance::preview_cleanup,
+            crate::ipc::commands::jobs::maintenance::preview_repair,
+            crate::ipc::commands::jobs::maintenance::apply_repair,
             crate::ipc::commands::jobs::maintenance::apply_cleanup,
             crate::ipc::commands::jobs::maintenance::disable_cleanup,
             crate::ipc::commands::jobs::maintenance::undo_runs,
@@ -136,6 +147,17 @@ pub(crate) fn run() {
             crate::ipc::commands::operations::apply::review::review_apply, crate::ipc::commands::operations::apply::review::authorize_autoscan_apply, crate::ipc::commands::operations::apply::launch::apply_job,
             crate::ipc::commands::operations::control::replay_compare_events, crate::ipc::commands::operations::control::replay_apply_events, crate::ipc::commands::operations::control::cancel_compare_run, crate::ipc::commands::operations::control::cancel_apply_run, crate::ipc::commands::operations::control::set_apply_paused
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running SyncDash");
+        .build(tauri::generate_context!())
+        .expect("error while running SyncDash")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event { background::show(app); }
+            if let tauri::RunEvent::ExitRequested { api, code: None, .. } = event {
+                use tauri::Manager;
+                if !app.state::<Arc<Queue>>().close_if_idle(&app.state::<Arc<RunLifecycle>>()) {
+                    api.prevent_exit();
+                    background::show(app);
+                }
+            }
+        });
 }

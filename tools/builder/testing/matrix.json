@@ -132,6 +132,7 @@
       "paths": [
         "Dev/src/application/run/undo/mod.rs",
         "Dev/src/application/run/undo/retention/mod.rs",
+        "Dev/src/application/run/undo/retention/repair.rs",
         "Dev/src/application/run/archive/shared/pairing/"
       ],
       "floor": 2,
@@ -228,6 +229,7 @@
       "paths": [
         "Dev/src/workflow/pipeline/apply/recovery/abandoned.rs",
         "Dev/src/services/store/version/owned.rs",
+        "Dev/src/services/store/version/repair.rs",
         "Dev/src/application/run/undo/retention/"
       ],
       "floor": 3,

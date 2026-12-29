@@ -12,6 +12,7 @@ use crate::features::operations::authorization::challenge::ReviewChallenge;
 use crate::features::operations::authorization::store::OperationAuthorizationStore;
 use crate::features::operations::lifecycle::RunLifecycle;
 
+use super::super::execution::error::format_run_io_error;
 use super::super::projection::{authorization_dto, blocked_review, capability_dtos};
 use super::super::target::reload_prepared_target;
 use super::preparation::{
@@ -29,7 +30,7 @@ pub(crate) async fn review_apply(
     let _command = lifecycle.command_lease()?;
     tauri::async_runtime::spawn_blocking(move || {
         let prepared = prepare_apply(&results, &compare_identity, reviewed_row_decisions)?;
-        let facts = match apply_facts(&prepared) {
+        let facts = match apply_facts(&prepared).map_err(format_run_io_error) {
             Ok(facts) => facts,
             Err(error) => {
                 return Ok(blocked_review(
@@ -71,7 +72,7 @@ pub(crate) async fn authorize_autoscan_apply(
     tauri::async_runtime::spawn_blocking(move || {
         let ticket = autoscan.claim_completed_auto_apply(generation, ticket_id)?;
         let prepared = prepare_autoscan_apply(&results, &ticket)?;
-        let facts = apply_facts(&prepared)?;
+        let facts = apply_facts(&prepared).map_err(format_run_io_error)?;
         require_clean_autoscan_health(&facts)?;
         reload_prepared_target(&prepared.target)?;
         let review = build_apply_review(&prepared, &facts)?;

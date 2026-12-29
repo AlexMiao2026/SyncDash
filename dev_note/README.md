@@ -7,6 +7,7 @@ Historical dates below use the first repository record for each topic.
 
 | Start | Plan or report | Evidence |
 |---|---|---|
+| 2026-12-29 | [Background sync and recovery](2026-12-29-background-recovery/plan.md) | [Checks](2026-12-29-background-recovery/plan.md#checks) |
 | 2026-12-29 | [Durable sync jobs](2026-12-29-durable-sync/plan.md) | [Checks](2026-12-29-durable-sync/plan.md#checks) |
 | 2026-12-28 | [Builder and test ownership](2026-12-28-builder-tester/plan.md) | [Focused checks](2026-12-28-builder-tester/plan.md#verification) |
 | 2026-12-28 | [SSH batches, change journals, undo and pairing](2026-12-28-sync-workflow/plan.md) | [Focused checks and CLI recovery](2026-12-28-sync-workflow/plan.md#verification) |

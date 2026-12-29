@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { RequestFence } from '#core/application/coordination/requestFence.ts';
-import { controlQueuedJob, onQueueChanged, queueEntries, scheduleJob } from '#core/infrastructure/tauri/commands/queue.ts';
+import type { BackgroundStatus } from '#core/types/generated/BackgroundStatus.ts';
+import { backgroundStatus, setBackground, controlQueuedJob, onQueueChanged, queueEntries, scheduleJob } from '#core/infrastructure/tauri/commands/queue.ts';
 import type { QueueAction } from '#core/types/generated/QueueAction.ts';
 import type { QueueControl } from '#core/types/generated/QueueControl.ts';
 import type { QueueEntry } from '#core/types/generated/QueueEntry.ts';
@@ -54,6 +55,7 @@ export function QueuePanelController({ target }: { target: LogPanelProps['storag
   const [priority, setPriority] = useState<QueuePriority>('normal');
   const [delay, setDelay] = useState('0');
   const [repeat, setRepeat] = useState('0');
+  const [background, setStatus] = useState<BackgroundStatus | null>(null);
   const [entries, setEntries] = useState<QueueEntry[] | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -63,6 +65,8 @@ export function QueuePanelController({ target }: { target: LogPanelProps['storag
     try {
       const next = await queueEntries();
       if (fence.current.owns(ticket)) setEntries(next);
+      const status = await backgroundStatus();
+      if (fence.current.owns(ticket)) setStatus(status);
     } catch (failure) {
       if (fence.current.owns(ticket)) setError(String(failure));
     }
@@ -102,9 +106,24 @@ export function QueuePanelController({ target }: { target: LogPanelProps['storag
   return <div className="inspection" role="region" aria-label="Background queue">
     <div className="inspection-title">
       <strong>Background queue</strong>
-      <span>One job at a time · While SyncDash is open</span>
+      <span>One job at a time · {background?.paused ? 'Queue paused' : 'Offline jobs yield to ready jobs'}</span>
       <button type="button" className="btn" disabled={saving} onClick={() => { setError(''); void refresh(); }}>Refresh</button>
     </div>
+    {background && <details>
+      <summary>Background sync</summary>
+      <div className="maintenance-form">
+        <label><input type="checkbox" disabled={saving || background.login || !background.available} checked={background.resident}
+          onChange={event => { const enabled = event.currentTarget.checked; void update(() => setBackground('resident', enabled)); }} /> Keep running when the window closes</label>
+        <label><input type="checkbox" checked={background.login}
+          disabled={saving || (!background.login && (!background.resident || !background.available))}
+          onChange={event => { const enabled = event.currentTarget.checked; void update(() => setBackground('login', enabled)); }} /> Start at login</label>
+        <button type="button" className="btn" disabled={saving} onClick={() => void update(() => setBackground('paused', !background.paused))}>
+          {background.paused ? 'Resume queue' : 'Pause queue'}</button>
+      </div>
+      <p>{!background.available ? 'Menu bar or system tray unavailable. Keep this window open.'
+        : background.resident ? 'Open SyncDash or quit from the menu bar or system tray.' : 'Closing the window will quit SyncDash.'}
+        {background.paused && ' The current job can finish. New jobs will wait.'}</p>
+    </details>}
     <p>{target ? target.label + ' · Each run starts with a fresh Compare.' : 'Select a saved job with two directly accessible folders.'}</p>
     {target && <div className="maintenance-form">
       <Priority value={priority} set={setPriority} disabled={saving} />

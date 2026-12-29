@@ -74,8 +74,24 @@ def retained_manifest(base, in_root):
 def run(action, directory, nonce, count):
     base = Path(directory)
     windows = sys.platform == "win32"
-    if not base.is_absolute() or (windows and base != Path(
-            "D:/Code/0_tmp/testing/SyncDash", "ssh-files-" + nonce)):
+    if windows and action == "drive":
+        import ctypes
+
+        # SSH advertises hardlink support per server, but a specific volume
+        # can reject the exclusive publication required by the root lock.
+        for drive, parent in (("E:/", "E:"), ("D:/", "D:/Code")):
+            flags = ctypes.c_uint32()
+            if not ctypes.windll.kernel32.GetVolumeInformationW(
+                    drive, None, 0, None, None, ctypes.byref(flags), None, 0):
+                continue
+            supports_hard_links = flags.value & 0x00400000
+            if supports_hard_links and shutil.disk_usage(drive).free >= max(256 * 1024**2, count * 128 * 1024):
+                print(json.dumps(parent))
+                return
+        raise ValueError("No Windows scratch volume supports hard links and has sufficient space")
+    allowed = {Path(drive, "0_tmp/testing/SyncDash", "ssh-files-" + nonce)
+               for drive in ("E:/", "D:/Code")}
+    if not base.is_absolute() or (windows and base not in allowed):
         raise ValueError("Unexpected test directory")
     for parent in reversed(base.parents):
         if windows and action == "prepare" and parent.name in {"0_tmp", "testing", "SyncDash"}:

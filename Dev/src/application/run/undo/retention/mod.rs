@@ -4,8 +4,10 @@
 mod files;
 mod grant;
 mod inventory;
+pub mod repair;
 #[cfg(test)]
 mod tests;
+mod ticket;
 
 use super::{
     catalog::{self, Scope},

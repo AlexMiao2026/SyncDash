@@ -285,3 +285,50 @@ fn interrupted_reverse_delta_uses_the_durable_recipe_only_when_manifest_is_absen
     drop(local);
     std::fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn index_repair_binds_original_rows_and_authenticates_payloads() {
+    use std::collections::BTreeMap;
+    let path = test_root("repair-index");
+    let local = LocalRoot::open(path.clone()).unwrap();
+    let rel = RootRelativePath::try_from("mix").unwrap();
+    std::fs::write(path.join("mix"), b"archived").unwrap();
+    let mut writer = VersionWriter::begin(&local, || Ok(())).unwrap();
+    let id = writer.id().to_owned();
+    let folder = path.join(to_native(writer.version_dir.as_str()));
+    let index = folder.parent().unwrap().join("index.jsonl");
+    writer
+        .preserve(&rel, None, "deleted", false, || Ok(()))
+        .unwrap();
+    writer.finish(&[], true, || Ok(())).unwrap();
+    let files = BTreeMap::from([("mix".to_owned(), (8, whole_entry("mix").old_hash))]);
+    let evidence = BTreeMap::from([(id, files)]);
+    assert!(repair::inspect(&local, &evidence)
+        .unwrap()
+        .changes
+        .is_empty());
+    let old = std::fs::read(&index).unwrap();
+    std::fs::remove_file(&index).unwrap();
+    let plan = repair::inspect(&local, &evidence).unwrap();
+    assert_eq!(plan.changes.len(), 1);
+    std::fs::write(&index, &old).unwrap();
+    assert!(repair::publish(&local, &plan, &|| Ok(())).is_err());
+    let mut row = list_from_local_root(&local).unwrap().pop().unwrap();
+    row.bytes = 999;
+    std::fs::write(&index, serde_json::to_vec(&row).unwrap()).unwrap();
+    let plan = repair::inspect(&local, &evidence).unwrap();
+    assert_eq!(plan.changes.len(), 1);
+    repair::publish(&local, &plan, &|| Ok(())).unwrap();
+    assert_eq!(std::fs::read(&index).unwrap(), old);
+    std::fs::write(folder.join("files/mix"), b"tampered").unwrap();
+    std::fs::remove_file(index).unwrap();
+    let protected = repair::inspect(&local, &evidence).unwrap();
+    assert!(protected.changes.is_empty());
+    assert_eq!(protected.protected, 1);
+    drop(local);
+    assert_eq!(
+        path.canonicalize().unwrap().parent().unwrap(),
+        std::env::temp_dir().canonicalize().unwrap()
+    );
+    std::fs::remove_dir_all(path).unwrap();
+}

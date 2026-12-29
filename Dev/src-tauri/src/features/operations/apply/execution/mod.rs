@@ -63,7 +63,7 @@ pub(crate) async fn apply_job(
                 reviewed.reviewed_row_decisions().to_vec(),
             )
             .map_err(|error| (error, false))?;
-            let facts = apply_facts(&prepared).map_err(|error| (error, false))?;
+            let facts = apply_facts(&prepared).map_err(|error| (format_run_io_error(error), false))?;
             let current_review =
                 build_apply_review(&prepared, &facts).map_err(|error| (error, false))?;
             reviewed
@@ -83,7 +83,7 @@ pub(crate) async fn apply_job(
             }
             .map_err(|error| (error, false))?;
             let run_id = active_run.run_id();
-            let (outcome, writes_started) = execute_prepared(&run_app, results, events, &active_run, &prepared)
+            let (outcome, writes_started) = execute_prepared(&run_app, results, events, &active_run, &prepared, None)
                 .map_err(|error| (error, true))?;
             if matches!(apply_launch, ApplyLaunch::Interactive { .. })
                 && writes_started
@@ -162,7 +162,9 @@ pub(in crate::features::operations) fn scheduled(
 ) -> Result<ApplyDto, String> {
     let results = app.state::<Arc<CompareResultRepository>>().inner().clone();
     let prepared = prepare_scheduled_apply(&results, identity)?;
-    let facts = apply_facts(&prepared)?;
+    let facts = apply_facts(&prepared)
+        .inspect_err(|e| job.connection_failure(e))
+        .map_err(format_run_io_error)?;
     require_clean_autoscan_health(&facts)?;
     if facts
         .capabilities
@@ -180,7 +182,8 @@ pub(in crate::features::operations) fn scheduled(
     job.attach(active_run.control())?;
     crate::features::operations::queue::Queue::notify(app);
     let events = app.state::<Arc<RunEventRepository>>().inner().clone();
-    execute_prepared(app, results, events, &active_run, &prepared).map(|(outcome, _)| outcome)
+    execute_prepared(app, results, events, &active_run, &prepared, Some(job))
+        .map(|(outcome, _)| outcome)
 }
 
 fn execute_prepared(
@@ -189,6 +192,7 @@ fn execute_prepared(
     events: Arc<RunEventRepository>,
     active_run: &ActiveRunLease,
     prepared: &PreparedApply,
+    scheduled: Option<&ActiveJob<'_>>,
 ) -> Result<(ApplyDto, bool), String> {
     let run_id = active_run.run_id();
     let ctl = active_run.control();
@@ -226,6 +230,9 @@ fn execute_prepared(
     let outcome = match execution.into_result() {
         Ok(outcome) => outcome,
         Err(error) => {
+            if let Some(job) = scheduled.filter(|_| !writes_started) {
+                job.connection_failure(&error);
+            }
             return Err(format_run_io_error(error));
         }
     };

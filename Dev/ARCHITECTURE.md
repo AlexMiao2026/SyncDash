@@ -34,12 +34,18 @@ and [recovery](../docs/RECOVERY.md) for the runtime contracts.
 ## Background synchronization and recovery
 
 ```text
-Main window -> queue worker -> lifecycle reservation -> fresh Compare -> retained result
+Window / tray -> queue worker -> lifecycle reservation -> fresh Compare -> retained result
                                       |                     |
                                       +-- clean review <----+ -> authorized Apply
                                                                     |
                         protected storage <- undo receipts <- completed changes
 ```
+
+The application owns a single resident process. Close hides the main window
+only when the user opted in and the native tray is available. Login launch
+uses the OS registration. Native controls and main-window commands share
+queue state. A scheduled SSH reconnect requests a cooperative stop and
+returns the slot to the worker. Unconfirmed writes prevent automatic retry.
 
 The desktop queue in `features/operations/queue/` holds one OS lock and saves
 the exact target, revision, priority, due time and pause state. Only the worker
@@ -48,8 +54,12 @@ A new process rechecks an interrupted schedule and never reloads live authority.
 Queue results use the retained repository and can be reviewed as candidates
 without replacing active edits.
 
-The core records completed changes inside the two-root lease. A local journal
-survives interruption and shared final receipts still require two copies.
+The core flushes intent before each tracked mutation inside the two-root lease.
+Completion records replace predictions with observed evidence. Recovery reads
+only the unlocked, verified prefix and reconciles outstanding intents during
+preview. Shared final receipts still require two copies. Repair binds local
+index changes to both roots, the original index and verified version payloads.
+A cleanup ticket survives the gap between removing receipts and payloads.
 Recovery cleanup rechecks immutable evidence, the selected policy and both
 folder identities. Its opt-in grant is local to one saved configuration.
 

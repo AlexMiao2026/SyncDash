@@ -117,6 +117,15 @@ pub async fn preview_cleanup(
 }
 
 #[tauri::command]
+pub async fn preview_repair(
+    window: tauri::WebviewWindow,
+    target: InspectionTarget,
+) -> Result<syncdash::run::undo::retention::repair::RepairPreview, String> {
+    require_window_role(&window, WindowRole::Main)?;
+    inspection::preview_repair(target).await
+}
+
+#[tauri::command]
 pub async fn apply_cleanup(
     window: tauri::WebviewWindow,
     run_lifecycle: tauri::State<'_, Arc<RunLifecycle>>,
@@ -126,6 +135,17 @@ pub async fn apply_cleanup(
 ) -> Result<syncdash::run::undo::retention::CleanupPreview, String> {
     require_window_role(&window, WindowRole::Main)?;
     maintenance::apply_cleanup(run_lifecycle.inner().clone(), target, policy, approval).await
+}
+
+#[tauri::command]
+pub async fn apply_repair(
+    window: tauri::WebviewWindow,
+    run_lifecycle: tauri::State<'_, Arc<RunLifecycle>>,
+    target: InspectionTarget,
+    approval: String,
+) -> Result<syncdash::run::undo::retention::repair::RepairPreview, String> {
+    require_window_role(&window, WindowRole::Main)?;
+    maintenance::apply_repair(run_lifecycle.inner().clone(), target, approval).await
 }
 
 #[tauri::command]

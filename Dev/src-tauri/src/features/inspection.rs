@@ -164,3 +164,9 @@ pub(crate) async fn preview_cleanup(
     })
     .await
 }
+
+pub(crate) async fn preview_repair(
+    target: InspectionTarget,
+) -> Result<run::undo::retention::repair::RepairPreview, String> {
+    saved(target, run::undo::retention::repair::preview).await
+}

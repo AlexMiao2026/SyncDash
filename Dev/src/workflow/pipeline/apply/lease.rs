@@ -64,6 +64,19 @@ pub(super) fn finish_root(lock: &mut RootLock, side: Side, pp: &PhaseProgress<'_
     u64::from(lock.lease_lost())
 }
 
+#[cfg(test)]
+#[test]
+fn only_scheduled_reconnects_yield_and_unknown_writes_block_retry() {
+    let ctl = crate::obs::progress::RunCtl::new();
+    ctl.reconnect_pending();
+    assert!(!ctl.cancelled());
+    ctl.schedule_background();
+    ctl.reconnect_pending();
+    assert!(ctl.cancelled() && ctl.retry_offline());
+    ctl.require_review();
+    assert!(!ctl.retry_offline());
+}
+
 impl ApplyLeaseGuard {
     pub(super) fn new(source: RootLock, target: RootLock, ctx: &RunCtx) -> Self {
         let source_lost = source.lease_loss_signal();
@@ -78,7 +91,11 @@ impl ApplyLeaseGuard {
         let reconnect_stops = [source.guard.stop.clone(), target.guard.stop.clone()];
         for (stop, side) in reconnect_stops.iter().zip([Side::Source, Side::Target]) {
             let sink = ctx.sink.clone();
+            let control = ctx.ctl.clone();
             stop.monitor(move |attempt, delay_ms, diagnostic| {
+                if delay_ms.is_some() {
+                    control.reconnect_pending();
+                }
                 sink.emit(crate::model::event::ProgressEvent::SshReconnect {
                     ts_ms: crate::foundation::time::now_ms(),
                     side: side.clone(),

@@ -193,8 +193,14 @@ pub(crate) fn with_history_leases<T>(
 }
 
 pub(crate) trait UndoWriter: Sync {
-    fn begin(&self) -> std::io::Result<()>;
+    fn begin(&self, scheduled: bool) -> std::io::Result<()>;
     fn check(&self) -> std::io::Result<()>;
+    fn prepare(
+        &self,
+        change: crate::model::undo::Change,
+        hold: Option<&str>,
+    ) -> std::io::Result<()>;
+    fn pending(&self) -> bool;
     fn record(&self, change: crate::model::undo::Change) -> std::io::Result<()>;
     fn save(&self, verify: &dyn Fn() -> std::io::Result<()>) -> std::io::Result<()>;
 }

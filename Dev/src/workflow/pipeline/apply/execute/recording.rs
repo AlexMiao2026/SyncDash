@@ -1,6 +1,5 @@
-//! Capture only completed operations. The source of truth for a new file is
-//! the committed copy stream. A reviewed move, chmod or delete already has a
-//! full digest, and a no-op delete never enters this journal.
+//! Flush each intended inverse before changing a name or its permissions.
+//! Completed frames replace predicted metadata with observed evidence.
 
 use super::schedule::Shared;
 use crate::foundation::path::{EntryName, RootRelativePath};
@@ -89,11 +88,8 @@ impl Shared<'_> {
 
     fn store(&self, side: &Side) -> io::Result<Retained> {
         if self.opt.versioning && self.local_root_of(side).is_some() {
-            let holder = match side {
-                Side::Source => &self.ver_source,
-                Side::Target => &self.ver_target,
-            };
-            let writer = holder.lock().unwrap();
+            let writer =
+                super::preservation::version_writer(self, side, || self.check_before_mutation())?;
             let id = writer.as_ref().ok_or_else(missing)?.id();
             return Ok(Retained::Version {
                 id: EntryName::try_from(id).map_err(io::Error::other)?,
@@ -117,21 +113,38 @@ impl Shared<'_> {
         })
     }
 
-    fn append(&self, op: &Op, inverse: Inverse) -> io::Result<()> {
+    fn write_change(
+        &self,
+        op: &Op,
+        inverse: Inverse,
+        preparing: bool,
+        hold: Option<&str>,
+    ) -> io::Result<()> {
         let path = RootRelativePath::try_from(op.path.as_str()).map_err(io::Error::other)?;
-        self.undo.ok_or_else(missing)?.record(Change {
+        let undo = self.undo.ok_or_else(missing)?;
+        let change = Change {
             side: op.side.clone(),
             path,
             inverse,
-        })
+        };
+        if preparing {
+            undo.prepare(change, hold)
+        } else {
+            undo.record(change)
+        }
     }
 
-    pub(super) fn record_removed(&self, op: &Op, meta: Option<&VMeta>) -> io::Result<()> {
+    pub(super) fn record_removed(
+        &self,
+        op: &Op,
+        meta: Option<&VMeta>,
+        preparing: bool,
+    ) -> io::Result<()> {
         if self.undo.is_none() {
             return Ok(());
         }
         let Some(before) = meta else {
-            return self.append(op, Inverse::Directory);
+            return self.write_change(op, Inverse::Directory, preparing, None);
         };
         let original = match &op.link {
             Some(target) => Image::Link {
@@ -144,12 +157,14 @@ impl Shared<'_> {
                 before.mode,
             )?,
         };
-        self.append(
+        self.write_change(
             op,
             Inverse::Recover {
                 original,
                 store: self.store(&op.side)?,
             },
+            preparing,
+            None,
         )
     }
 
@@ -184,6 +199,57 @@ impl Shared<'_> {
                 root.caps().unix_mode.yes().then_some(meta.mode).flatten(),
             )?
         };
+        self.publication(op, published, false, None)
+    }
+
+    pub(super) fn prepare_publication(
+        &self,
+        op: &Op,
+        copy: Option<(u64, &str, Option<i64>)>,
+        hold: Option<&str>,
+    ) -> io::Result<()> {
+        if self.undo.is_none() {
+            return Ok(());
+        }
+        let root = self.exec_other(&op.side).0;
+        let published = if let Some(target) = &op.link {
+            Image::Link {
+                target: target.clone(),
+            }
+        } else if let Some((size, hash, time)) = copy {
+            file(
+                size,
+                Some(hash),
+                time.ok_or_else(missing)?,
+                root.caps().unix_mode.yes().then_some(op.mode).flatten(),
+            )?
+        } else if op.action == Action::Chmod {
+            let mut image = prior(op)?;
+            let Image::File { mode, .. } = &mut image else {
+                return Err(missing());
+            };
+            *mode = op.mode;
+            image
+        } else {
+            let source = op.from.as_deref().ok_or_else(missing)?;
+            let meta = root.stat(source)?.ok_or_else(missing)?;
+            file(
+                op.size.ok_or_else(missing)?,
+                op.hash.as_deref(),
+                meta.mtime_ms,
+                meta.mode,
+            )?
+        };
+        self.publication(op, published, true, hold)
+    }
+
+    fn publication(
+        &self,
+        op: &Op,
+        published: Image,
+        preparing: bool,
+        hold: Option<&str>,
+    ) -> io::Result<()> {
         let inverse = match op.action {
             Action::Copy => Inverse::Retire { published },
             Action::Update
@@ -227,6 +293,6 @@ impl Shared<'_> {
             }
             _ => return Err(missing()),
         };
-        self.append(op, inverse)
+        self.write_change(op, inverse, preparing, hold)
     }
 }

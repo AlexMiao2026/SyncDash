@@ -157,7 +157,7 @@ node Script/performance/ssh-files.mjs --cli /path/to/syncdash --apply
 ```
 
 The default creates **8 files per side** in private `0_tmp/testing/SyncDash/`
-folders. It checks all 16 copies, both SHA-256 manifests, absence of unclaimed
+folders. Windows prefers the external E: drive and uses D:/Code when it is unavailable, short on space or lacks hard-link support for root locks. It checks all 16 copies, both SHA-256 manifests, absence of unclaimed
 stages and a final read-only Compare. The work budget is **90 seconds** across
 all phases. A timeout, cancellation or failure ends the run. Cleanup checks
 ownership, with a separate 15-second allowance for remote cleanup. Both paths

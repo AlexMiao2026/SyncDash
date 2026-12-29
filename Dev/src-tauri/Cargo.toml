@@ -17,7 +17,9 @@ export-types = []
 
 [dependencies]
 crossbeam-channel = "0.5"
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
 # Native directory/file picker; the frontend uses the plugin's generated TypeScript contract.
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive", "rc"] }

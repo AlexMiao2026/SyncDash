@@ -72,6 +72,8 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
                 return Err(std::io::Error::other("Missing chmod evidence"));
             }
             sh.check_before_mutation()?;
+            sh.prepare_publication(recorded.as_ref().unwrap_or(op), None, None)?;
+            sh.check_before_mutation()?;
             exec.set_mode(&op.path, mode)?;
             sh.record_publication(recorded.as_ref().unwrap_or(op), None)
         }
@@ -109,16 +111,20 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
         }
         Action::Delete => {
             if let Some(before) = destination::check_delete(sh, exec.as_ref(), op, pp)? {
+                sh.record_removed(op, Some(&before), true)?;
                 preserve(sh, op, exec, "deleted", None, None, pp)?;
-                sh.record_removed(op, Some(&before))?;
+                sh.record_removed(op, Some(&before), false)?;
             }
             Ok(())
         }
         Action::DeleteDir => {
+            if sh.undo.is_some() && exec.stat(&op.path)?.is_some() {
+                sh.record_removed(op, None, true)?;
+            }
             match try_delete_dir_vfs(exec, &op.path, sh.opt.filter.as_ref(), || {
                 sh.check_before_mutation()
             }) {
-                DirOutcome::Removed => sh.record_removed(op, None),
+                DirOutcome::Removed => sh.record_removed(op, None,false),
                 DirOutcome::Absent => Ok(()),
                 DirOutcome::NotEmpty { sample } => Err(std::io::Error::new(
                     std::io::ErrorKind::DirectoryNotEmpty,

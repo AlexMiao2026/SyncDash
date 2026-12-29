@@ -107,6 +107,21 @@ pub(crate) async fn apply_cleanup(
     .map_err(|e| e.to_string())?
 }
 
+pub(crate) async fn apply_repair(
+    lifecycle: Arc<RunLifecycle>,
+    target: InspectionTarget,
+    approval: String,
+) -> Result<run::undo::retention::repair::RepairPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        lifecycle.with_idle_mutation("Repairing recovery storage", || {
+            let job = selected_job(&target)?;
+            run::undo::retention::repair::apply(&job, &approval).map_err(|e| e.to_string())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 pub(crate) async fn disable_cleanup(target: InspectionTarget) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let job = selected_job(&target)?;

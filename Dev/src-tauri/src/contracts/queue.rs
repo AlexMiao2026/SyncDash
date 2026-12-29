@@ -75,3 +75,23 @@ pub(crate) enum QueueControl {
     Remove,
     Priority { priority: QueuePriority },
 }
+
+#[derive(Serialize, ts_rs::TS)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+pub(crate) struct BackgroundStatus {
+    pub(crate) available: bool,
+    pub(crate) resident: bool,
+    pub(crate) login: bool,
+    pub(crate) paused: bool,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+pub(crate) enum BackgroundSetting {
+    Resident,
+    Login,
+    Paused,
+}

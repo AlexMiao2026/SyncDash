@@ -111,7 +111,9 @@ impl SftpStaged {
                             "SFTP publication target already exists",
                         ));
                     }
-                    return Err(e);
+                    let mut error = e;
+                    error.detail.push_str(". Verify that this specific volume supports hard links and allows publication. On Windows use NTFS instead of exFAT.");
+                    return Err(error);
                 }
                 Err(e) => return Err(e),
             };

@@ -86,6 +86,9 @@ impl Drop for SinkGuard {
 #[derive(Default)]
 pub struct RunCtl {
     pub cancel: AtomicBool,
+    scheduled: AtomicBool,
+    offline: AtomicBool,
+    uncertain: AtomicBool,
     pub paused: AtomicBool,
     paused_since_ms: AtomicU64,
     paused_total_ms: AtomicU64,

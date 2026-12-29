@@ -42,7 +42,7 @@ impl Batch {
     }
 }
 
-fn original(change: &Change) -> Option<(&Image, &Retained)> {
+pub(super) fn original(change: &Change) -> Option<(&Image, &Retained)> {
     match &change.inverse {
         Inverse::Replace {
             original, store, ..
@@ -56,6 +56,7 @@ fn original(change: &Change) -> Option<(&Image, &Retained)> {
 /// receipt. Reserve the entire group even if its version was never indexed.
 fn dependency(side: &Side, store: &Retained) -> (Location, String) {
     let key = match store {
+        Retained::MoveHold { name } => format!("hold/{}", name.as_str()),
         Retained::Trash { batch } => format!("trash/{batch}"),
         Retained::LocalTrash { batch } => format!("local/{batch}"),
         Retained::Version { id } => format!("version/{}", id.as_str()),
@@ -112,6 +113,7 @@ fn receipt(
         let location = Location::side(&change.side);
         let rel = change.path.as_str();
         let (location, path) = match store {
+            Retained::MoveHold { .. } => return Err(invalid("Pending move needs review.")),
             Retained::Trash { batch } => (location, format!("{APP_DIR}/trash/{batch}/{rel}")),
             Retained::LocalTrash { batch }
                 if !pair.job.shared_history && root.local_root().is_some() =>
@@ -253,6 +255,10 @@ pub(super) fn remove(
     batches: &[Batch],
     check: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<()> {
+    if batches.is_empty() {
+        return Ok(());
+    }
+    let ticket = super::ticket::start(pair, scope, batches, check)?;
     // Invalidate logical references first. A crash can leave an orphan, never
     // an apparently restorable run pointing at intentionally deleted files.
     for batch in batches {
@@ -279,7 +285,8 @@ pub(super) fn remove(
             payload.remove(pair, scope, check)?;
         }
     }
-    Ok(())
+    check()?;
+    ticket.finish()
 }
 
 #[cfg(test)]

@@ -94,3 +94,33 @@ impl Store {
         self.root.sync_parent(&self.path)
     }
 }
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Options {
+    pub(super) resident: bool,
+    pub(super) paused: bool,
+}
+
+impl Store {
+    pub(super) fn options(&self) -> io::Result<Options> {
+        let path = RootRelativePath::try_from("options.json").map_err(io::Error::other)?;
+        match self.root.open_read(&path) {
+            Ok(file) if file.metadata()?.len() <= 256 => {
+                Ok(serde_json::from_reader(file.take(257))?)
+            }
+            Ok(_) => Err(io::Error::other("Invalid queue options.")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Options::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub(super) fn save_options(&self, options: Options) -> io::Result<()> {
+        let path = RootRelativePath::try_from("options.json").map_err(io::Error::other)?;
+        let mut stage = self.root.create_staged(&path)?;
+        stage.write_all(&serde_json::to_vec(&options)?)?;
+        stage.seal(true)?;
+        stage.commit()?;
+        self.root.sync_parent(&path)
+    }
+}

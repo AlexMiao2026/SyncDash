@@ -17,6 +17,7 @@
 mod content;
 mod model;
 mod owned;
+pub(crate) mod repair;
 mod restore;
 mod retention;
 mod writer;

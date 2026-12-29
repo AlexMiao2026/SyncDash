@@ -144,7 +144,7 @@
           </div>
         </div>
         <div class="inspection" id="queue" hidden>
-          <div class="inspection-title"><strong>Background queue</strong><span>One job at a time · While SyncDash is open</span></div>
+          <div class="inspection-title"><strong>Background queue</strong><span>One job at a time · Offline jobs yield to ready jobs</span></div>
           <p>Windows studio · Target 1. Each run starts with a fresh Compare.</p>
           <div class="maintenance-form">
             <label>Priority <select id="queue-priority"><option>Normal</option><option>High</option><option>Low</option></select></label>
@@ -154,6 +154,14 @@
             <button class="btn" id="queue-sync">Queue Sync</button>
           </div>
           <p>Set repeat to 0 to run once. Sync requires automatic Apply in the saved job.</p>
+          <details open><summary><b>Background sync</b></summary>
+            <div class="maintenance-form">
+              <label><input type="checkbox" id="resident"> Keep running when the window closes</label>
+              <label><input type="checkbox" id="login" disabled> Start at login</label>
+              <button class="btn" id="pause-queue">Pause queue</button>
+            </div>
+            <p id="resident-state">Closing the window will quit SyncDash.</p>
+          </details>
           <div id="queue-items"></div>
         </div>
         <div class="inspection" id="undo" hidden>
@@ -192,6 +200,15 @@
               <strong>2 runs · 1 expired partial · 128 MiB reclaimable</strong>
               <p>Deletes verified undo records and their trash or versions. Protected items stay in place.</p>
               <button class="btn primary" id="retention-confirm">Apply cleanup</button>
+            </article>
+          </details>
+          <details>
+            <summary><b>Repair recovery storage</b></summary>
+            <button class="btn" id="preview-repair">Inspect recovery files</button>
+            <article class="check-result" id="repair-results" hidden>
+              <strong>1 missing index entry · 2 protected files</strong>
+              <p>Rebuild verified entries only. Original files stay in place.</p>
+              <button class="btn" id="apply-repair">Apply index repair</button>
             </article>
           </details>
           <div id="usage" hidden>

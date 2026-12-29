@@ -1,4 +1,4 @@
-//! Immutable journal of completed file operations. No entry can provide an
+//! Journal of intended and completed file operations. No entry can provide an
 //! absolute backup path, an endpoint or a new destination for a restore.
 
 use super::{digest::Blake3Digest, plan::Side};
@@ -25,6 +25,7 @@ pub(crate) enum Retained {
     Trash { batch: u64 },
     LocalTrash { batch: u64 },
     Version { id: EntryName },
+    MoveHold { name: EntryName },
 }
 
 #[derive(Serialize, Deserialize)]

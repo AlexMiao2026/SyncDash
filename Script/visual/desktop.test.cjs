@@ -471,8 +471,19 @@ for (const [width, height, theme] of [[1280, 760, 'dark'], [860, 560, 'light']])
     const page = await open(t, 'index', 'inspection', width, height, theme, `
       window.requests = [];
       let entry = null;
+      const background = { available: true, resident: false, login: false, paused: false };
       const invoke = window.__TAURI_INTERNALS__.invoke;
       window.__TAURI_INTERNALS__.invoke = (command, args) => {
+        if (command === 'background_status') return Promise.resolve({ ...background });
+        if (command === 'set_background') {
+          background[args.setting] = args.enabled;
+          return Promise.resolve();
+        }
+        if (command === 'preview_repair' || command === 'apply_repair') {
+          if (command === 'apply_repair' && args.approval !== 'repair-ticket') return Promise.reject('Stale');
+          return Promise.resolve({ approval: command === 'apply_repair' ? null : 'repair-ticket',
+            indexes: 1, unreferenced: 2, protected: 0, examples: ['source / orphan'], interrupted_cleanup: false });
+        }
         if (command === 'queue_entries') return Promise.resolve(entry ? [entry] : []);
         if (command === 'schedule_job') {
           window.requests.push([command, args]);
@@ -493,6 +504,12 @@ for (const [width, height, theme] of [[1280, 760, 'dark'], [860, 560, 'light']])
     await button('Queue').click();
     await page.getByText('No scheduled jobs.').waitFor();
     assert.ok(await button('Queue Sync').isDisabled());
+    await page.getByText('Background sync', { exact: true }).click();
+    assert.ok(await page.getByLabel('Start at login').isDisabled());
+    await page.getByLabel('Keep running when the window closes').check();
+    await page.getByLabel('Start at login').check();
+    await button('Pause queue').click();
+    await button('Resume queue').click();
     await page.getByLabel('Repeat every').fill('15');
     await page.getByLabel('Priority').selectOption('high');
     await button('Queue Compare').click();
@@ -511,6 +528,11 @@ for (const [width, height, theme] of [[1280, 760, 'dark'], [860, 560, 'light']])
     await page.locator('option[value="example-interruption"]').waitFor({ state: 'attached' });
     assert.match(await page.locator('option[value="example-interruption"]').textContent(), /Recovered after interruption/);
     await button('Storage').click();
+    await page.getByText('Repair recovery storage', { exact: true }).click();
+    assert.equal(await button('Apply index repair').count(), 0);
+    await button('Inspect recovery files').click();
+    await button('Apply index repair').click();
+    await page.getByText(/Repair complete/).waitFor();
     await page.getByText('Recovery storage', { exact: true }).click();
     await button('Preview cleanup').click();
     await page.getByText(/128[.]0 MiB reclaimable/).waitFor();

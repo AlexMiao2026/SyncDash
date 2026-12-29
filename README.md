@@ -224,11 +224,13 @@ syncdash pair-import photos --host ssh://mac --apply APPROVAL_FROM_PREVIEW < pai
 
 ### Schedule background jobs
 
-Open **Log → Queue** with a saved job and target selected. Choose a priority, a start delay and a repeat interval in minutes. A repeat interval of zero runs once. **Queue Compare** is read-only. **Queue Sync** authorizes future writes for that saved revision and requires automatic Apply enabled on the job. The queue runs on this device while the desktop is open.
+Open **Log → Queue** with a saved job and target selected. Choose a priority, a start delay and a repeat interval in minutes. A repeat interval of zero runs once. **Queue Compare** is read-only. **Queue Sync** authorizes future writes for that saved revision and requires automatic Apply enabled on the job. The queue runs on this device while SyncDash is running.
+
+Under **Background sync**, turn on **Keep running when the window closes** to hide the main window without stopping the queue. Use the menu bar or system tray to reopen SyncDash, pause new dispatches, resume or quit. A queue pause lets the active job finish and survives restart. **Start at login** is a separate opt-in for this account. Turn it off before disabling background mode. Both options default to off. Sign-out, sleep and quitting stop execution. A missing tray keeps the regular window behavior.
 
 One job runs at a time. Ready jobs run by priority, then due time. **Pause** stops active work at a safe checkpoint and releases the worker for other targets. **Resume** keeps the schedule. **Run now** starts a fresh Compare at the next opportunity. A restart preserves pauses, resumes interrupted work with a new Compare and coalesces missed intervals. A scheduled job waits if AutoScan is watching its target.
 
-A changed job configuration requires a new schedule. Conflicts and unsafe preflight results stop for review. Open Differences to review queued results alongside existing selections. A transient connection failure during Compare schedules a retry in one minute. Review a stopped Apply before running it again.
+A changed job configuration requires a new schedule. Conflicts and unsafe preflight results stop for review. Open Differences to review queued results alongside existing selections. A transient connection failure during Compare or preflight, or a scheduled transfer waiting for SSH reconnect, releases the worker. A fresh Compare runs after a one-minute delay and eligible transfers resume from verified stages. An unconfirmed write requires review. Manual transfers keep their normal reconnect behavior.
 
 ### Undo a sync
 
@@ -240,7 +242,7 @@ syncdash undo photos --run RUN_ID --path Studio
 syncdash undo photos --run RUN_ID --path Studio --apply APPROVAL_FROM_PREVIEW
 ```
 
-After an interruption, look for **Recovered after interruption** on the initiating device. SyncDash journals each completed operation before reporting it. A partially written last operation may need manual recovery. Preview verifies the recorded files again.
+After an interruption, look for **Recovered after interruption** on the initiating device. SyncDash saves the intended inverse before changing a file, then records the observed result. Preview checks unfinished writes against the current file, the retained original and any interrupted move. Later changes are protected. Use **Apply undo** only after reviewing the preview. An unresolved transaction stops scheduled writes to the pair.
 
 Only recorded changes from new job runs with local, mounted, SSH or SFTP roots and default retention paths are eligible. Shared pairs keep identical records on both roots and can undo from either device. Ordinary jobs store records on the initiating device. Undo preserves displaced files under `.syncdash/restore/undo-<session>/` and leaves previous agreement history intact. A stopped operation can leave a completed prefix. Preview it again before continuing. See [recovery limits](docs/RECOVERY.md#undo-recorded-changes).
 
@@ -258,6 +260,13 @@ syncdash storage photos --keep 10 --apply APPROVAL_FROM_PREVIEW
 ```
 
 ### Clean up recovery storage
+
+Open **Log → Storage → Repair recovery storage → Inspect recovery files** to find missing or inconsistent version index entries, unreferenced groups and interrupted cleanup. Review the preview before applying. SyncDash rechecks the evidence under both folder locks, backs up an existing index, and repairs only entries with a matching receipt and verified local payloads. It archives an interrupted cleanup record without resuming deletions. Unreferenced data stays in place. Inspect remote version stores from the device that owns them.
+
+```sh
+syncdash repair-storage JOB
+syncdash repair-storage JOB --apply PREVIEW_ID
+```
 
 Open **Log → Storage → Recovery storage** after a successful sync. Choose a maximum age, a capacity in MiB and how many recent runs to protect. Zero turns off either limit. Set at least one limit and keep at least one run. The oldest eligible groups go first when either limit is reached. **Preview cleanup** reports managed bytes, estimated savings, affected records and protected groups.
 

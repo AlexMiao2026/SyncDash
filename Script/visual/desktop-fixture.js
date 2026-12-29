@@ -203,6 +203,7 @@
         ],
       };
       case 'cleanup_policy': return null;
+      case 'background_status': return { available: true, resident: false, login: false, paused: false };
       case 'queue_entries': return [];
       case 'undo_runs': return [{ id: 'example-interruption', recorded_ms: now, complete: true, interrupted: true, changes: 2 }];
       case 'preview_cleanup': return {

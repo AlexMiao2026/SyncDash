@@ -167,6 +167,27 @@ pub(super) fn original(
     let vfs = root(pair, &change.side);
     let rel = change.path.as_str();
     match store {
+        Retained::MoveHold { name } => {
+            let digest = blake3::hash(rel.as_bytes()).to_hex();
+            let prefix = format!(
+                "{}move.{}.",
+                crate::foundation::names::TEMP_PREFIX,
+                &digest.as_str()[..16]
+            );
+            let (pid, id) = name
+                .as_str()
+                .strip_prefix(&prefix)
+                .and_then(|s| s.split_once('.'))
+                .ok_or_else(|| invalid("Invalid move hold"))?;
+            if pid.parse::<u32>().is_err() || id.parse::<u64>().is_err() {
+                return Err(invalid("Invalid move hold"));
+            }
+            let path = match parent(rel) {
+                Some(dir) => format!("{dir}/{}", name.as_str()),
+                None => name.as_str().to_owned(),
+            };
+            retained(vfs, &path, image, consume)
+        }
         Retained::Trash { batch } => retained(
             vfs,
             &format!("{APP_DIR}/trash/{batch}/{rel}"),

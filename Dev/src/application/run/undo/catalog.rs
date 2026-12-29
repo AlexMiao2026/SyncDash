@@ -131,9 +131,12 @@ pub(super) fn validate_location(pair: Pair<'_>, dir: &std::path::Path) -> io::Re
 }
 
 impl UndoWriter for Recorder<'_> {
-    fn begin(&self) -> io::Result<()> {
+    fn begin(&self, scheduled: bool) -> io::Result<()> {
         let scope =
             Scope::open(self.pair)?.ok_or_else(|| invalid("Missing undo folder identities"))?;
+        if scheduled {
+            journal::check_scheduled(self.pair, &scope)?;
+        }
         let receipt = Receipt {
             schema: 1,
             recorded_ms: now_ms(),
@@ -155,6 +158,26 @@ impl UndoWriter for Recorder<'_> {
         Ok(())
     }
 
+    fn prepare(&self, change: Change, hold: Option<&str>) -> io::Result<()> {
+        let mut guard = self.journal.lock().unwrap();
+        self.check()?;
+        guard
+            .as_mut()
+            .ok_or_else(|| invalid("No active undo journal"))?
+            .prepare(change, hold)
+            .inspect_err(|_| self.failed.store(true, Ordering::Release))
+    }
+
+    fn pending(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+            || self
+                .journal
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(journal::Journal::pending)
+    }
+
     fn record(&self, change: Change) -> io::Result<()> {
         let mut guard = self.journal.lock().unwrap();
         self.check()?;
@@ -174,6 +197,11 @@ impl UndoWriter for Recorder<'_> {
             .unwrap()
             .take()
             .ok_or_else(|| invalid("No active undo journal"))?;
+        if journal.pending() {
+            return Err(invalid(
+                "Unconfirmed file changes. Review the interrupted run in Undo.",
+            ));
+        }
         let pair = self.pair;
         let scope = Scope::open(pair)?.ok_or_else(|| invalid("Missing undo folder identities"))?;
         let manifest = &journal.receipt;
@@ -330,12 +358,10 @@ fn read(input: impl Read, digest: &str) -> io::Result<Vec<u8>> {
 
 pub(super) fn load(pair: Pair<'_>, run: &str) -> io::Result<Vec<Change>> {
     let scope = Scope::open(pair)?.ok_or_else(|| invalid("Missing undo folder identities"))?;
-    let receipt = if run.ends_with(".pending") {
-        journal::load(pair, &scope, run)?
-    } else {
-        published(pair, &scope, run)?.0
-    };
-    orient(pair, &scope, receipt)
+    if run.ends_with(".pending") {
+        return journal::load(pair, &scope, run);
+    }
+    orient(pair, &scope, published(pair, &scope, run)?.0)
 }
 
 pub(super) fn reviewed(pair: Pair<'_>, scope: &Scope, run: &str) -> io::Result<(Vec<Change>, u64)> {

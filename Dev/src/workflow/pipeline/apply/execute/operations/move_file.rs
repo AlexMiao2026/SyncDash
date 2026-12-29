@@ -27,7 +27,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
     // Claim the exact source pathname before creating a destination directory or staging
     // bytes. Later cleanup addresses only this hold, never `from`, so a new writer at the
     // original name cannot be deleted by this operation.
-    let hold = claim_move_source(sh, exec.as_ref(), from, sh.opt.fsync)?;
+    let hold = claim_move_source(sh, exec.as_ref(), from, op, sh.opt.fsync)?;
     let publish = (|| -> std::io::Result<bool> {
         let moving = verify_move_evidence(sh, exec.as_ref(), &hold, op, pp)?;
         if exec.stat(&op.path)?.is_some() {

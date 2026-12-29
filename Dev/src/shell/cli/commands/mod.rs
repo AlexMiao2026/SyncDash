@@ -44,6 +44,7 @@ pub(super) fn dispatch(command: Cmd) -> std::io::Result<i32> {
         | Cmd::PairImport { .. }
         | Cmd::Baseline { .. }
         | Cmd::Undo { .. }
+        | Cmd::RepairStorage { .. }
         | Cmd::Cleanup { .. }
         | Cmd::Storage { .. }
         | Cmd::Recovery { .. }

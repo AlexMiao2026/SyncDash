@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { RepairPanelController } from './RepairPanelController.tsx';
 import { CleanupPanelController } from './CleanupPanelController.tsx';
 
 import { formatLogCount } from '#core/domain/runs/logs.ts';
@@ -95,6 +96,7 @@ export function StoragePanelController({ target, busy }: { target: LogPanelProps
           {report.missing_examples.map((path, i) => <code key={i}>{path}</code>)}
         </details>}
       </>}
+      {target && <RepairPanelController key={JSON.stringify(target.owner)} target={target.owner} busy={busy || pending} onApplied={clear} />}
       {target && <CleanupPanelController target={target.owner} busy={busy || pending} onApplied={clear} />}
     </div>
   );

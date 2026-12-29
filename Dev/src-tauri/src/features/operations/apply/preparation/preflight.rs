@@ -4,19 +4,17 @@ use syncdash::run;
 
 use crate::features::operations::authorization::apply::ApplyReview;
 use crate::features::operations::authorization::digest::health_review_digest;
-use crate::features::operations::execution::error::format_run_io_error;
 
 use super::model::{ApplyFacts, PreparedApply};
 
 pub(in crate::features::operations::apply) fn apply_facts(
     prepared: &PreparedApply,
-) -> Result<ApplyFacts, String> {
+) -> std::io::Result<ApplyFacts> {
     let requirements = run::apply_requirements(
         &prepared.target.target_job,
         &prepared.plan,
         &prepared.reviewed_operations,
-    )
-    .map_err(format_run_io_error)?;
+    )?;
     Ok(ApplyFacts {
         verdict: requirements.verdict,
         capabilities: requirements.capabilities,

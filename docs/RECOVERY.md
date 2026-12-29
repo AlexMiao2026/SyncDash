@@ -46,11 +46,11 @@
 ## Undo recorded changes
 
 Use [Undo a sync](../README.md#undo-a-sync) for a completed set of changes.
-The run ID identifies a content-checked record of operations that actually finished.
+The run ID identifies a verified record of completed operations and any pending intents.
 It is separate from the log ID, a transfer checkpoint and a shared history generation.
 
 ```text
-Apply -> completed change -> private journal -> final record(s) + retained files
+Apply -> durable intent -> preserve / publish -> completion -> final receipt(s)
 Preview -> exact selection -> inspect current and original bytes -> approval
 Apply undo -> both leases -> recheck -> stage original -> preserve current -> publish
 ```
@@ -60,8 +60,12 @@ Apply undo -> both leases -> recheck -> stage original -> preserve current -> pu
   ledger IDs determine the direction when the second device starts recovery.
   Both copies must agree. Compaction preserves these records and the retained bytes.
   Shared runs use in-root trash on both devices unless local versioning applies.
-- Each completed change appends a chained, checksummed entry to a locked
-  `undo-pending/` journal. After a crash the initiating device can review its
+- Before changing a name or its permissions, Apply flushes the proposed inverse
+  to a locked `undo-pending/` journal. Completion records the observed state
+  in the same checksum chain. If a replacement stopped after preservation,
+  the preview can restore a missing name from verified retained bytes. If a
+  move stopped between renames, it can use the exact recorded sibling hold.
+  A changed occupant blocks recovery. After a crash the initiating device can review its
   verified prefix. The reader ignores only an incomplete final line. It rejects
   corrupt completed entries and never offers a journal held by another process.
   The normal final record replaces the journal only after publication succeeds.
@@ -70,8 +74,13 @@ Apply undo -> both leases -> recheck -> stage original -> preserve current -> pu
   and is rechecked under both folder leases. The most recent protected runs,
   uncertain dependencies and unfinished transfers stay in place. A changed
   reverse-delta base or a version on another device can require manual review.
-  Deleting an undo group is permanent. A cleanup interruption can leave
-  unindexed originals, which must be reviewed manually.
+  Deleting an undo group is permanent. Before removing records, cleanup
+  saves a local ticket. An interruption leaves the ticket in place and blocks
+  further deletion. Inspect recovery files to review and archive it. Repair
+  never replays the ticket as a deletion instruction. Unreferenced groups may
+  belong to another job. Repair only rebuilds verified local version rows
+  in a readable or missing index. It preserves the previous index and skips
+  malformed, ambiguous or incomplete evidence.
 - A missing original, a changed occupant or an unsupported operation protects the
   entire selected scope. An exact path also includes descendants and the connected
   rename of a recreated name. Review all pages. A single approval covers that
@@ -81,8 +90,8 @@ Apply undo -> both leases -> recheck -> stage original -> preserve current -> pu
   files under `.syncdash/restore/undo-<session>/<relative-path>`. It never rewinds
   shared history. Run Compare and review possible restores before syncing again.
 - Undo acts one entry at a time. After interruption, preview again to skip entries
-  that already match the original. Keep independent backups. A crash before
-  an operation finishes journaling, a missing record, custom trash paths, standalone plans, peer
+  that already match the original. Keep independent backups. A missing or corrupt journal,
+  custom trash paths, standalone plans, peer
   transfers and older runs can leave no eligible run. Check trash and versions
   directly in those cases. Implicitly created parent folders can remain. Excluded
   residue explicitly marked deletable has no undo record.

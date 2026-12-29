@@ -86,6 +86,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
     }
     // symlink op: create the link itself, don't copy content (a link is metadata; atomic writes don't apply)
     if let Some(target) = &op.link {
+        sh.prepare_publication(op, None, None)?;
         if let Some(before) = &predecessor {
             destination::check_prior(sh, exec.as_ref(), op, before, false, None, pp)?;
             preserve(sh, op, exec, "overwritten", None, None, pp)?;
@@ -217,6 +218,11 @@ pub(in crate::pipeline::apply::execute) fn execute(
                         predecessor_digest.as_deref(),
                         pp,
                     )?;
+                    sh.prepare_publication(
+                        op,
+                        Some((delta.output_size, &delta.output_hash, intended)),
+                        None,
+                    )?;
                     preserve(
                         sh,
                         op,
@@ -274,12 +280,16 @@ pub(in crate::pipeline::apply::execute) fn execute(
         .hash
         .as_deref()
         .and_then(crate::model::digest::verifiable_digest);
-    let hasher =
-        if resumable || sh.opt.verify || sh.published.is_some() || expected_full_hash.is_some() {
-            Some(blake3::Hasher::new())
-        } else {
-            None
-        };
+    let hasher = if resumable
+        || sh.opt.verify
+        || sh.undo.is_some()
+        || sh.published.is_some()
+        || expected_full_hash.is_some()
+    {
+        Some(blake3::Hasher::new())
+    } else {
+        None
+    };
     let transfer = Inputs {
         hint: &hint,
         source: live_meta.as_ref(),
@@ -303,6 +313,13 @@ pub(in crate::pipeline::apply::execute) fn execute(
         },
     )?;
     progress.set_state(crate::model::event::TransferState::Publishing);
+    if sh.undo.is_some() {
+        let digest = verified
+            .copied_hash
+            .as_deref()
+            .ok_or_else(|| std::io::Error::other("Missing copy proof"))?;
+        sh.prepare_publication(op, Some((verified.copied, digest, intended)), None)?;
+    }
     // Archive the old file at the last moment before commit, so the window is a single rename
     if let Some(before) = &predecessor {
         let recheck = || {

@@ -283,6 +283,14 @@ pub enum Cmd {
         #[arg(long, value_name = "CHOICE_ID")]
         apply: Option<String>,
     },
+    /// Inspect recovery storage and rebuild only verified version index rows.
+    RepairStorage {
+        job: String,
+        #[arg(long, default_value_t = 0)]
+        target_index: usize,
+        #[arg(long, value_name = "PREVIEW_ID")]
+        apply: Option<String>,
+    },
     /// Preview job-scoped recovery retention. File removal needs the exact preview ID.
     Cleanup {
         job: String,

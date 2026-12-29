@@ -221,7 +221,7 @@ pub(super) fn execute(
     if let Some(writer) = undo {
         if let Err(error) = lease_guard
             .check_before_mutation()
-            .and_then(|_| writer.begin())
+            .and_then(|_| writer.begin(ctx.ctl.scheduled()))
         {
             pp.error("", "start-undo", "", &error.to_string());
             crate::log_error!("apply", "Cannot start the undo journal: {error}");
@@ -400,6 +400,9 @@ pub(super) fn execute(
     );
     let done = acc.done.load(Ordering::Relaxed);
     if let Some(undo) = undo {
+        if undo.pending() {
+            ctx.ctl.require_review();
+        }
         if lease_healthy_for_wrapup {
             if let Err(error) = undo.save(&|| lease_guard.check_before_mutation()) {
                 pp.error("", "save-undo", "", &error.to_string());

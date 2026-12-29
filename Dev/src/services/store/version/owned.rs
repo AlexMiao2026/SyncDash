@@ -5,7 +5,7 @@ use super::{
     content::{invalid_data, read_version_metadata, relative_path},
     index_digest, replay_delta,
     retention::list_from_local_root,
-    VersionManifest, VersionPayloadKind,
+    VersionIndexEntry, VersionManifest, VersionPayloadKind,
 };
 use crate::foundation::{
     names::VERSION_STORE_DIR,
@@ -32,14 +32,33 @@ pub(crate) fn review_owned(
     id: &str,
     expected: &BTreeMap<String, (u64, String)>,
 ) -> io::Result<OwnedVersion> {
-    let (time, token) = id.split_once('-').ok_or_else(invalid)?;
-    if time.parse::<u64>().is_err() || !is_lower_hex(token, TOKEN_HEX_LEN) {
-        return Err(invalid());
-    }
     let index = list_from_local_root(local)?
         .into_iter()
         .find(|entry| entry.id.as_str() == id)
         .ok_or_else(invalid)?;
+    let (candidate, files) = reconstruct(local, id, expected, false)?;
+    let digest = index_digest(&index)?;
+    if index_digest(&candidate)? != digest {
+        return Err(invalid());
+    }
+    Ok(OwnedVersion {
+        index_digest: digest,
+        files,
+    })
+}
+
+type Payloads = Vec<(String, u64, String)>;
+
+pub(super) fn reconstruct(
+    local: &LocalRoot,
+    id: &str,
+    expected: &BTreeMap<String, (u64, String)>,
+    verify_whole: bool,
+) -> io::Result<(VersionIndexEntry, Payloads)> {
+    let (time, token) = id.split_once('-').ok_or_else(invalid)?;
+    if time.parse::<u64>().is_err() || !is_lower_hex(token, TOKEN_HEX_LEN) {
+        return Err(invalid());
+    }
     let folder = format!("{VERSION_STORE_DIR}/{id}");
     let mut files = Vec::new();
     let mut metadata = |name: &str| -> io::Result<Vec<u8>> {
@@ -62,13 +81,7 @@ pub(crate) fn review_owned(
         let _: crate::model::plan::Op = serde_json::from_slice(line)?;
         ops += 1;
     }
-    if manifest.id != index.id
-        || index.ts_ms != manifest.ts_ms
-        || index.host != manifest.host
-        || manifest.entries.len() != expected.len()
-        || index.preserved != expected.len() as u64
-        || index.ops != ops
-        || expected.is_empty()
+    if manifest.id.as_str() != id || manifest.entries.len() != expected.len() || expected.is_empty()
     {
         return Err(invalid());
     }
@@ -82,7 +95,20 @@ pub(crate) fn review_owned(
         }
         let file = match entry.payload_kind {
             VersionPayloadKind::Whole if entry.recipe.is_none() && entry.new_hash.is_none() => {
-                (format!("{folder}/files/{path}"), *size, digest.clone())
+                let blob = format!("{folder}/files/{path}");
+                if verify_whole {
+                    use std::io::Read;
+                    let mut input = local
+                        .open_read(&relative_path(&blob)?)?
+                        .take(size.saturating_add(1));
+                    let mut hash = blake3::Hasher::new();
+                    if io::copy(&mut input, &mut hash)? != *size
+                        || hash.finalize().to_hex().as_str() != digest
+                    {
+                        return Err(invalid());
+                    }
+                }
+                (blob, *size, digest.clone())
             }
             VersionPayloadKind::ReverseDelta => {
                 // A changed or unavailable base leaves the full version protected.
@@ -99,11 +125,15 @@ pub(crate) fn review_owned(
         total = total.checked_add(file.1).ok_or_else(invalid)?;
         files.push(file);
     }
-    if total != index.bytes {
-        return Err(invalid());
-    }
-    Ok(OwnedVersion {
-        index_digest: index_digest(&index)?,
+    Ok((
+        VersionIndexEntry {
+            id: manifest.id,
+            ts_ms: manifest.ts_ms,
+            host: manifest.host,
+            ops,
+            preserved: expected.len() as u64,
+            bytes: total,
+        },
         files,
-    })
+    ))
 }

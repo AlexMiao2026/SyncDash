@@ -27,15 +27,20 @@ impl Queue {
         let lifecycle = app.state::<Arc<RunLifecycle>>();
         while let Some((job, command)) = self.take_due(&lifecycle)? {
             Self::notify(app);
-            let outcome = match job.execute(app, &command) {
+            let result = job.execute(app, &command);
+            let mut state = self.state.lock().unwrap();
+            let offline = state.control.take().is_some_and(|ctl| ctl.retry_offline());
+            let outcome = match result {
+                _ if offline => model::Outcome::Retry(
+                    "Offline. Saved transfers will resume after a fresh Compare in one minute."
+                        .into(),
+                ),
                 Ok(outcome) => outcome,
                 Err(_) if job.transient.get() => model::Outcome::Retry(
                     "Connection interrupted. Retrying with a fresh Compare in one minute.".into(),
                 ),
                 Err(reason) => model::Outcome::Review(reason),
             };
-            let mut state = self.state.lock().unwrap();
-            state.control = None;
             let mut next = state.entries.clone();
             if let Some(entry) = next.iter_mut().find(|entry| job.owns(entry)) {
                 model::complete(entry, outcome, now_ms())?;
@@ -56,6 +61,10 @@ impl Queue {
         loop {
             if state.closing || state.store.is_err() {
                 return Ok(None);
+            }
+            if state.options.paused {
+                state = self.changed.wait(state).unwrap();
+                continue;
             }
             let now = now_ms();
             let delay = if let Some(index) = model::next(&state.entries, now) {

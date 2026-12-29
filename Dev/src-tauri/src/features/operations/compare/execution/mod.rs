@@ -124,7 +124,7 @@ impl Session {
             Ok(capabilities) => capabilities,
             Err(error) => {
                 if let Some(job) = queued {
-                    job.compare_failure(&error);
+                    job.connection_failure(&error);
                 }
                 let terminal = verification_terminal_from_io(&error);
                 let message = format_run_io_error(error);
@@ -245,7 +245,7 @@ impl Session {
             Ok(outcome) => outcome,
             Err(error) => {
                 if let Some(job) = queued {
-                    job.compare_failure(&error);
+                    job.connection_failure(&error);
                 }
                 let terminal = verification_terminal_from_io(&error);
                 let message = format_run_io_error(error);
