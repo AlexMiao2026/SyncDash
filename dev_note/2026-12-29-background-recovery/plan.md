@@ -35,6 +35,22 @@ files per device and a 90-second budget. No stress run or full regression.
   Exclusive SFTP publication requires them even for the first root lock.
   Preserve diagnostics and use volume capabilities to choose scratch storage.
   A read-only Windows check selected the internal NTFS volume after the fix.
-  End-to-end transfer after this change remains unverified.
+  The separately authorized D: follow-up below verified the transfer.
 - Native tray, actual login launch and the full regression suite were outside
   the focused checks. No login item was enabled during development.
+
+## Windows D: follow-up
+
+One Mac-initiated Tailscale run on revision `85e8b66` used `ssh win` and
+temporary folders on macOS APFS and Windows D: (NTFS). Each side started
+with eight files totaling 98,859 bytes. The 90-second budget included cleanup.
+
+- Apply took 6.902 seconds. It copied eight files in each direction with
+  zero skips, errors or conflicts. Both SHA-256 manifests matched.
+- Each folder ended with 16 files totaling 197,718 bytes. Shared history
+  recorded one generation with the same totals and no conflicts.
+- The final read-only Compare took 1.260 seconds and found no pending
+  operations or conflicts. The archive was unchanged and no stages remained.
+- The fixture finished in 12.82 seconds including cleanup. Both temporary
+  roots were independently confirmed absent. No rewrite or forced disconnect
+  was requested or run.
