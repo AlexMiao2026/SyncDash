@@ -117,6 +117,7 @@
           <div class="segmented-control" aria-label="Run information">
             <button class="segmented-option is-active" aria-pressed="true" data-inspect="events">Run log</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="snapshots">History</button>
+            <button class="segmented-option" aria-pressed="false" data-inspect="queue">Queue</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="undo">Undo</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="pairing">Pairing</button>
             <button class="segmented-option" aria-pressed="false" data-inspect="recovery">Recovery</button>
@@ -142,11 +143,24 @@
             </details>
           </div>
         </div>
+        <div class="inspection" id="queue" hidden>
+          <div class="inspection-title"><strong>Background queue</strong><span>One job at a time · While SyncDash is open</span></div>
+          <p>Windows studio · Target 1. Each run starts with a fresh Compare.</p>
+          <div class="maintenance-form">
+            <label>Priority <select id="queue-priority"><option>Normal</option><option>High</option><option>Low</option></select></label>
+            <label>Start in <input id="queue-delay" class="storage-keep" type="number" min="0" value="0"> min</label>
+            <label>Repeat every <input class="storage-keep" type="number" min="0" value="0"> min</label>
+            <button class="btn" id="queue-add">Queue Compare</button>
+            <button class="btn" id="queue-sync">Queue Sync</button>
+          </div>
+          <p>Set repeat to 0 to run once. Sync requires automatic Apply in the saved job.</p>
+          <div id="queue-items"></div>
+        </div>
         <div class="inspection" id="undo" hidden>
           <div class="inspection-title"><strong>Undo a sync</strong><button class="btn" id="list-undo">Read runs</button></div>
           <p>Choose a run and an optional relative file or folder. Later edits are protected.</p>
           <div id="undo-choices" hidden>
-            <div class="maintenance-form"><select id="undo-run" aria-label="Sync run"><option>Today · 3 changes</option><option>Yesterday · 1 change</option></select>
+            <div class="maintenance-form"><select id="undo-run" aria-label="Sync run"><option>Today · 3 changes · Recovered after interruption</option><option>Yesterday · 1 change</option></select>
             <input id="undo-path" aria-label="Relative path" placeholder="Whole run">
             <button class="btn" id="undo-review">Preview undo</button></div>
             <div id="undo-plan" hidden><p id="undo-rows"></p><button class="btn primary" id="undo-apply">Apply undo</button></div>
@@ -164,11 +178,26 @@
             <label>Keep last <input class="storage-keep" id="keep-count" type="number" min="2" step="1" value="10"> versions</label>
             <button class="btn" id="inspect-storage">Inspect folders</button>
           </div>
-          <p>Only older shared history can be compacted. File versions, trash and transfers are preserved.</p>
+          <p>History compaction leaves file versions, trash and transfers in place.</p>
+          <details>
+            <summary><b>Recovery storage</b><span id="retention-status">Automatic cleanup off</span></summary>
+            <div class="maintenance-form" id="retention-form">
+              <label>Keep for <input class="storage-keep" type="number" min="0" value="30"> days</label>
+              <label>Limit <input class="storage-keep" type="number" min="0" value="0"> MiB</label>
+              <label>Protect latest <input class="storage-keep" type="number" min="1" value="5"> runs</label>
+              <label><input id="retention-auto" type="checkbox"> Automatic cleanup</label>
+              <button class="btn" id="retention-preview">Preview cleanup</button>
+            </div>
+            <article class="check-result" id="retention-report" hidden>
+              <strong>2 runs · 1 expired partial · 128 MiB reclaimable</strong>
+              <p>Deletes verified undo records and their trash or versions. Protected items stay in place.</p>
+              <button class="btn primary" id="retention-confirm">Apply cleanup</button>
+            </article>
+          </details>
           <div id="usage" hidden>
             <article class="check-result storage-preview">
               <div><strong id="savings"></strong><p id="maintenance-note">Each compacted version keeps its identifier for offline devices.</p></div>
-              <button id="maintain" class="btn">Apply cleanup</button>
+              <button id="maintain" class="btn">Compact history</button>
             </article>
             <div class="storage-grid">
               <article class="check-result"><strong>Source</strong>

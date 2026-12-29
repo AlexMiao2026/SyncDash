@@ -13,8 +13,31 @@ use super::state::{
 use super::RunLifecycle;
 
 impl RunLifecycle {
+    /// A background job may only claim an idle desktop. Keep the reservation
+    /// through Compare, evidence publication, review and any subsequent Apply.
+    pub(crate) fn background_command(self: &Arc<Self>) -> Option<RunCommandLease> {
+        let mut state = self.state.lock().unwrap();
+        if state.is_busy()
+            || state.progress_window_closing
+            || state.post_run_power_action_grant.is_some()
+        {
+            return None;
+        }
+        state.commands_in_flight = 1;
+        state.background_reserved = true;
+        Some(RunCommandLease {
+            lifecycle: self.clone(),
+        })
+    }
+
     pub(crate) fn command_lease(self: &Arc<Self>) -> Result<RunCommandLease, String> {
         let mut state = self.state.lock().unwrap();
+        if state.background_reserved {
+            return Err(
+                "A queued job is running. Pause it in Log → Queue to start another operation."
+                    .into(),
+            );
+        }
         if state.registry_mutation_in_progress {
             return Err(
                 "A job or settings update is in progress — wait a moment and try again".into(),

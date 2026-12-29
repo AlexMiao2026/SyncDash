@@ -2,6 +2,8 @@
 //! immutable receipts on both roots. Other jobs keep private receipts under
 //! the initiating device's data directory. No manifest contains credentials.
 
+mod journal;
+
 use super::{invalid, UndoRun};
 use crate::foundation::{
     dirs,
@@ -17,6 +19,10 @@ use crate::model::{
 };
 use crate::pipeline::apply::{ApplyOptions, UndoWriter};
 use crate::run::archive::shared::{fingerprint, store, Pair};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 use std::{
     collections::BTreeMap,
     io::{self, Read, Write},
@@ -28,6 +34,8 @@ const LIMIT: u64 = 128 * 1024 * 1024;
 pub(in crate::run) struct Recorder<'a> {
     pair: Pair<'a>,
     plan: &'a Plan,
+    journal: Mutex<Option<journal::Journal>>,
+    failed: AtomicBool,
 }
 
 impl<'a> Recorder<'a> {
@@ -45,18 +53,24 @@ impl<'a> Recorder<'a> {
         if !pair.job.shared_history {
             validate_location(pair, &dirs::data_dir().join("undo"))?;
         }
-        Ok(Some(Self { pair, plan }))
+        validate_location(pair, &dirs::data_dir().join("undo-pending"))?;
+        Ok(Some(Self {
+            pair,
+            plan,
+            journal: Mutex::default(),
+            failed: AtomicBool::new(false),
+        }))
     }
 }
 
-struct Scope {
-    id: String,
-    source: String,
-    target: String,
+pub(super) struct Scope {
+    pub(super) id: String,
+    pub(super) source: String,
+    pub(super) target: String,
 }
 
 impl Scope {
-    fn open(pair: Pair<'_>) -> io::Result<Option<Self>> {
+    pub(super) fn open(pair: Pair<'_>) -> io::Result<Option<Self>> {
         let (Some(source), Some(target)) = (ledger_id(pair.source)?, ledger_id(pair.target)?)
         else {
             return Ok(None);
@@ -81,18 +95,18 @@ impl Scope {
         Ok(Some(Self { id, source, target }))
     }
 
-    fn folder(&self) -> String {
+    pub(super) fn folder(&self) -> String {
         format!("{APP_DIR}/undo-v1-{}", &self.id[..24])
     }
 
-    fn local(&self, pair: Pair<'_>) -> io::Result<PathBuf> {
+    pub(super) fn local(&self, pair: Pair<'_>) -> io::Result<PathBuf> {
         let dir = dirs::data_dir().join("undo").join(&self.id);
         validate_location(pair, &dir)?;
         Ok(dir)
     }
 }
 
-fn validate_location(pair: Pair<'_>, dir: &std::path::Path) -> io::Result<()> {
+pub(super) fn validate_location(pair: Pair<'_>, dir: &std::path::Path) -> io::Result<()> {
     let mut existing = dir;
     while !existing.try_exists()? {
         existing = existing
@@ -117,26 +131,63 @@ fn validate_location(pair: Pair<'_>, dir: &std::path::Path) -> io::Result<()> {
 }
 
 impl UndoWriter for Recorder<'_> {
-    fn save(&self, changes: Vec<Change>, verify: &dyn Fn() -> io::Result<()>) -> io::Result<()> {
-        let pair = self.pair;
-        let scope = Scope::open(pair)?.ok_or_else(|| invalid("Missing undo folder identities"))?;
-        let time = now_ms();
-        let count = changes.len();
-        let manifest = Receipt {
+    fn begin(&self) -> io::Result<()> {
+        let scope =
+            Scope::open(self.pair)?.ok_or_else(|| invalid("Missing undo folder identities"))?;
+        let receipt = Receipt {
             schema: 1,
-            recorded_ms: time,
+            recorded_ms: now_ms(),
             source_ledger: scope.source.clone(),
             target_ledger: scope.target.clone(),
             scope: scope.id.clone(),
             plan: self.plan.digest(),
-            changes,
+            changes: Vec::new(),
         };
-        let bytes = serde_json::to_vec(&manifest)?;
-        if bytes.len() as u64 > LIMIT {
-            return Err(invalid("Undo manifest exceeds 128 MiB"));
+        let root = LocalRoot::create(journal::directory(self.pair, &scope)?)?;
+        *self.journal.lock().unwrap() = Some(journal::Journal::start(root, receipt)?);
+        Ok(())
+    }
+
+    fn check(&self) -> io::Result<()> {
+        if self.failed.load(Ordering::Acquire) {
+            return Err(invalid("Undo journal failed. Further changes stopped"));
         }
-        let id = blake3::hash(&bytes).to_hex();
-        let name = format!("{time:016x}-{count:08x}-{id}.json");
+        Ok(())
+    }
+
+    fn record(&self, change: Change) -> io::Result<()> {
+        let mut guard = self.journal.lock().unwrap();
+        self.check()?;
+        let journal = guard
+            .as_mut()
+            .ok_or_else(|| invalid("No active undo journal"))?;
+        journal
+            .append(change)
+            .inspect_err(|_| self.failed.store(true, Ordering::Release))
+    }
+
+    fn save(&self, verify: &dyn Fn() -> io::Result<()>) -> io::Result<()> {
+        self.check()?;
+        let journal = self
+            .journal
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or_else(|| invalid("No active undo journal"))?;
+        let pair = self.pair;
+        let scope = Scope::open(pair)?.ok_or_else(|| invalid("Missing undo folder identities"))?;
+        let manifest = &journal.receipt;
+        if manifest.scope != scope.id
+            || manifest.source_ledger != scope.source
+            || manifest.target_ledger != scope.target
+        {
+            return Err(invalid("Undo folder identities changed during Apply"));
+        }
+        let count = manifest.changes.len();
+        if count == 0 {
+            return journal.retire();
+        }
+        let (name, bytes) = encode(manifest)?;
         verify()?;
         if pair.job.shared_history {
             let folder = scope.folder();
@@ -160,11 +211,27 @@ impl UndoWriter for Recorder<'_> {
             "apply",
             "Undo record {name} covers {count} completed changes"
         );
-        Ok(())
+        journal.retire()
     }
 }
 
-fn parse(name: &str) -> io::Result<(u64, usize, &str)> {
+fn encode(receipt: &Receipt) -> io::Result<(String, Vec<u8>)> {
+    let bytes = serde_json::to_vec(receipt)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(invalid("Undo manifest exceeds 128 MiB"));
+    }
+    let id = blake3::hash(&bytes).to_hex();
+    Ok((
+        format!(
+            "{:016x}-{:08x}-{id}.json",
+            receipt.recorded_ms,
+            receipt.changes.len()
+        ),
+        bytes,
+    ))
+}
+
+pub(super) fn parse(name: &str) -> io::Result<(u64, usize, &str)> {
     let bad = || invalid("Invalid undo record name");
     let mut parts = name.strip_suffix(".json").ok_or_else(bad)?.split('-');
     let (Some(time), Some(count), Some(hash), None) =
@@ -184,6 +251,14 @@ fn parse(name: &str) -> io::Result<(u64, usize, &str)> {
 }
 
 pub(super) fn list(pair: Pair<'_>, offset: usize) -> io::Result<Vec<UndoRun>> {
+    Ok(inventory(pair)?
+        .into_iter()
+        .skip(offset)
+        .take(super::PAGE)
+        .collect())
+}
+
+pub(in crate::run) fn inventory(pair: Pair<'_>) -> io::Result<Vec<UndoRun>> {
     let Some(scope) = Scope::open(pair)? else {
         return Ok(Vec::new());
     };
@@ -209,12 +284,8 @@ pub(super) fn list(pair: Pair<'_>, offset: usize) -> io::Result<Vec<UndoRun>> {
                 *names.entry(name).or_default() |= 1 << i;
             }
         }
-    } else {
-        let path = scope.local(pair)?;
-        if !path.try_exists()? {
-            return Ok(Vec::new());
-        }
-        let root = LocalRoot::open(path)?;
+    } else if scope.local(pair)?.try_exists()? {
+        let root = LocalRoot::open(scope.local(pair)?)?;
         let dir =
             crate::foundation::path::RootRelativeDir::try_from("").map_err(io::Error::other)?;
         for entry in root.read_directory(&dir)?.entries {
@@ -229,11 +300,9 @@ pub(super) fn list(pair: Pair<'_>, offset: usize) -> io::Result<Vec<UndoRun>> {
             names.insert(name, 3);
         }
     }
-    names
+    let mut runs = journal::interrupted(pair, &scope, &names)?;
+    let published = names
         .into_iter()
-        .rev()
-        .skip(offset)
-        .take(super::PAGE)
         .map(|(id, seen)| {
             let (recorded_ms, changes, _) = parse(&id)?;
             Ok(UndoRun {
@@ -241,9 +310,13 @@ pub(super) fn list(pair: Pair<'_>, offset: usize) -> io::Result<Vec<UndoRun>> {
                 recorded_ms,
                 changes,
                 complete: seen == 3,
+                interrupted: false,
             })
         })
-        .collect()
+        .collect::<io::Result<Vec<_>>>()?;
+    runs.extend(published);
+    runs.sort_unstable_by(|a, b| b.id.cmp(&a.id));
+    Ok(runs)
 }
 
 fn read(input: impl Read, digest: &str) -> io::Result<Vec<u8>> {
@@ -257,6 +330,20 @@ fn read(input: impl Read, digest: &str) -> io::Result<Vec<u8>> {
 
 pub(super) fn load(pair: Pair<'_>, run: &str) -> io::Result<Vec<Change>> {
     let scope = Scope::open(pair)?.ok_or_else(|| invalid("Missing undo folder identities"))?;
+    let receipt = if run.ends_with(".pending") {
+        journal::load(pair, &scope, run)?
+    } else {
+        published(pair, &scope, run)?.0
+    };
+    orient(pair, &scope, receipt)
+}
+
+pub(super) fn reviewed(pair: Pair<'_>, scope: &Scope, run: &str) -> io::Result<(Vec<Change>, u64)> {
+    let (receipt, size) = published(pair, scope, run)?;
+    Ok((orient(pair, scope, receipt)?, size))
+}
+
+fn published(pair: Pair<'_>, scope: &Scope, run: &str) -> io::Result<(Receipt, u64)> {
     let (time, count, digest) = parse(run)?;
     let bytes = if pair.job.shared_history {
         let folder = scope.folder();
@@ -288,7 +375,7 @@ pub(super) fn load(pair: Pair<'_>, run: &str) -> io::Result<Vec<Change>> {
         let path = RootRelativePath::try_from(run).map_err(io::Error::other)?;
         read(root.open_read(&path)?, digest)?
     };
-    let mut receipt: Receipt = serde_json::from_slice(&bytes)?;
+    let receipt: Receipt = serde_json::from_slice(&bytes)?;
     if receipt.schema != 1
         || receipt.scope != scope.id
         || receipt.recorded_ms != time
@@ -296,6 +383,13 @@ pub(super) fn load(pair: Pair<'_>, run: &str) -> io::Result<Vec<Change>> {
         || receipt.changes.len() != count
     {
         return Err(invalid("Undo record is for a different job or policy"));
+    }
+    Ok((receipt, bytes.len() as u64))
+}
+
+fn orient(pair: Pair<'_>, scope: &Scope, mut receipt: Receipt) -> io::Result<Vec<Change>> {
+    if receipt.schema != 1 || receipt.scope != scope.id || !is_blake3_hex(&receipt.plan) {
+        return Err(invalid("Undo evidence is for a different job or policy"));
     }
     if receipt.source_ledger == scope.target
         && receipt.target_ledger == scope.source

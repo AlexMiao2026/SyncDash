@@ -131,6 +131,7 @@
     {
       "paths": [
         "Dev/src/application/run/undo/mod.rs",
+        "Dev/src/application/run/undo/retention/mod.rs",
         "Dev/src/application/run/archive/shared/pairing/"
       ],
       "floor": 2,
@@ -202,6 +203,41 @@
       "add": [
         "bindings",
         "typecheck"
+      ]
+    },
+    {
+      "paths": [
+        "Dev/src-tauri/src/features/operations/queue/",
+        "Dev/src-tauri/src/contracts/queue.rs",
+        "Dev/src-tauri/src/ipc/commands/jobs/queue.rs",
+        "Dev/typescript/ui/features/logs/controllers/QueuePanelController.tsx",
+        "Dev/typescript/core/infrastructure/tauri/commands/queue.ts"
+      ],
+      "floor": 2,
+      "add": [
+        "desktop:features::operations::queue::",
+        "desktop:features::operations::lifecycle::",
+        "audit:ipc-capabilities",
+        "typecheck"
+      ],
+      "separate": [
+        "native-window"
+      ]
+    },
+    {
+      "paths": [
+        "Dev/src/workflow/pipeline/apply/recovery/abandoned.rs",
+        "Dev/src/services/store/version/owned.rs",
+        "Dev/src/application/run/undo/retention/"
+      ],
+      "floor": 3,
+      "add": [
+        "core:run::undo::retention::",
+        "core:pipeline::apply::recovery::",
+        "core:store::version::"
+      ],
+      "separate": [
+        "live-sftp"
       ]
     },
     {
@@ -297,6 +333,37 @@
     }
   },
   "examples": [
+    {
+      "files": [
+        "Dev/src-tauri/src/features/operations/queue/worker.rs"
+      ],
+      "stage": "handoff",
+      "level": 2,
+      "require": [
+        "desktop:features::operations::queue::",
+        "desktop:features::operations::lifecycle::",
+        "audit:ipc-capabilities",
+        "typecheck"
+      ],
+      "separate": [
+        "native-window"
+      ]
+    },
+    {
+      "files": [
+        "Dev/src/application/run/undo/retention/mod.rs"
+      ],
+      "stage": "handoff",
+      "level": 3,
+      "require": [
+        "full",
+        "lint:core",
+        "typecheck"
+      ],
+      "separate": [
+        "live-sftp"
+      ]
+    },
     {
       "files": [
         "tools/builder/src/main.rs"
@@ -1225,7 +1292,9 @@
         "Dev/src-tauri/src/ipc/commands/jobs/maintenance.rs",
         "Dev/typescript/core/infrastructure/tauri/commands/maintenance.ts",
         "Dev/typescript/ui/features/logs/controllers/UndoPanelController.tsx",
-        "Dev/typescript/ui/features/logs/controllers/PairingPanelController.tsx"
+        "Dev/typescript/ui/features/logs/controllers/PairingPanelController.tsx",
+        "Dev/typescript/core/infrastructure/tauri/commands/cleanup.ts",
+        "Dev/typescript/ui/features/logs/controllers/CleanupPanelController.tsx"
       ],
       "floor": 2,
       "own": [
@@ -1250,7 +1319,11 @@
       "paths": [
         "Dev/src-tauri/src/features/operations/",
         "Dev/src-tauri/src/ipc/commands/operations/",
-        "Dev/typescript/core/application/operations/"
+        "Dev/typescript/core/application/operations/",
+        "Dev/src-tauri/src/contracts/queue.rs",
+        "Dev/src-tauri/src/ipc/commands/jobs/queue.rs",
+        "Dev/typescript/core/infrastructure/tauri/commands/queue.ts",
+        "Dev/typescript/ui/features/logs/controllers/QueuePanelController.tsx"
       ],
       "floor": 2,
       "own": [

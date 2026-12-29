@@ -104,7 +104,7 @@ export function CompareCandidateNotice(props: {
   return (
     <section className="compare-workspace-notice candidate" role="status">
       <span>
-        <strong>Newer AutoScan Result Ready</strong>
+        <strong>{props.candidate.origin.kind === 'queue' ? 'Queued Compare Result Ready' : 'Newer AutoScan Result Ready'}</strong>
         {' · '}{formatCount(plan.ops.length)} differences · {formatCount(plan.header.conflict_count)} conflicts
         {props.activeHasReviewEdits ? ' · your current review edits are retained until you choose' : ''}
       </span>

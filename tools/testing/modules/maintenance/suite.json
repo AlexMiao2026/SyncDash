@@ -10,7 +10,9 @@
     "Dev/src-tauri/src/ipc/commands/jobs/maintenance.rs",
     "Dev/typescript/core/infrastructure/tauri/commands/maintenance.ts",
     "Dev/typescript/ui/features/logs/controllers/UndoPanelController.tsx",
-    "Dev/typescript/ui/features/logs/controllers/PairingPanelController.tsx"
+    "Dev/typescript/ui/features/logs/controllers/PairingPanelController.tsx",
+    "Dev/typescript/core/infrastructure/tauri/commands/cleanup.ts",
+    "Dev/typescript/ui/features/logs/controllers/CleanupPanelController.tsx"
   ],
   "tier": 2,
   "checks": [

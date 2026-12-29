@@ -49,3 +49,10 @@
 .undo-row { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .undo-row strong, .undo-row span { flex: 1 1 215px; min-width: 0; }
 .undo-row strong { font: var(--fs-sm) var(--mono); }
+
+.inspection .queue-row .maintenance-form { margin: 6px 0 0; }
+.inspection .queue-row .inspection-title b { font-size: var(--fs-sm); color: var(--text-1); }
+.inspection .maintenance-form label { display: inline-flex; align-items: center; gap: 5px; }
+.inspection .maintenance-form label :is(.storage-keep, select, [type=checkbox]) { flex: 0 0 auto; }
+.inspection .cleanup-panel { margin-bottom: 10px; }
+.inspection .cleanup-panel [role=status]:empty { display: none; }

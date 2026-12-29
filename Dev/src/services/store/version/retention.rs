@@ -148,3 +148,51 @@ pub fn prune(root: &Path, keep: usize) -> std::io::Result<Vec<String>> {
         .map(|entry| entry.id.into_string())
         .collect())
 }
+
+/// Auto-retention owns only the exact index entries authenticated by the
+/// selected undo groups. Unknown directories and other jobs' entries survive.
+pub(crate) fn unlist_verified(
+    root: &LocalRoot,
+    selected: &std::collections::BTreeMap<String, String>,
+    check: &dyn Fn() -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    if selected.is_empty() {
+        return Ok(());
+    }
+    let entries = list_from_local_root(root)?;
+    let mut removed = 0;
+    let mut retained = Vec::new();
+    for entry in entries {
+        let Some(expected) = selected.get(entry.id.as_str()) else {
+            retained.push(entry);
+            continue;
+        };
+        if &index_digest(&entry)? != expected {
+            return Err(invalid_data(
+                "Version index changed. Preview cleanup again.",
+            ));
+        }
+        removed += 1;
+    }
+    if removed != selected.len() {
+        return Err(invalid_data("A reviewed version has disappeared."));
+    }
+    let path = relative_path(format!(
+        "{}/index.jsonl",
+        crate::foundation::names::VERSION_STORE_DIR
+    ))?;
+    check()?;
+    let mut stage = root.create_staged(&path)?;
+    for entry in retained {
+        writeln!(stage, "{}", serde_json::to_string(&entry)?)?;
+    }
+    stage.seal(true)?;
+    check()?;
+    stage.commit()
+}
+
+pub(crate) fn index_digest(entry: &VersionIndexEntry) -> std::io::Result<String> {
+    Ok(blake3::hash(&serde_json::to_vec(entry)?)
+        .to_hex()
+        .to_string())
+}

@@ -360,6 +360,7 @@ export function createWorkspaceMainPresentation({
       owner: inspection,
       label: selectedJob.name + (selectedJob.targets.length > 1 ? ' · Target ' + (selectedTargetIndex + 1) : ''),
       shared: selectedJob.shared_history,
+      autoApply: selectedJob.autoscan_auto_apply,
     } : null,
     recoveryAction: ({ job_id, target_index, status }) => {
       if (busy || reviewBusy || !job_id || target_index === null || status === 'unreadable') return null;

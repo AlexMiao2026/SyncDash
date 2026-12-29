@@ -5,6 +5,7 @@
 mod catalog;
 mod content;
 mod execute;
+pub mod retention;
 mod review;
 #[cfg(test)]
 mod tests;
@@ -32,6 +33,7 @@ pub struct UndoRun {
     #[ts(type = "number")]
     pub changes: usize,
     pub complete: bool,
+    pub interrupted: bool,
 }
 
 #[derive(serde::Serialize, ts_rs::TS)]

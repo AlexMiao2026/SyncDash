@@ -14,7 +14,7 @@ use crate::fs::vfs::{Vfs, VfsEntryKind};
 use crate::model::{
     chunk::directory::Listing,
     event::LogLevel,
-    table::{ObservedEntry, TableArtifact},
+    table::{FileIdentityObservation, ObservedEntry, TableArtifact},
 };
 use crate::obs::progress::{PhaseProgress, RunCtx};
 use crate::store::{hashcache, localid::LocalScanStateIdentity, mtimefix};
@@ -50,6 +50,7 @@ pub(crate) fn refresh(
     stage: ScanStage,
     mut table: TableArtifact,
     dirty: &BTreeSet<String>,
+    pinned_history: bool,
 ) -> io::Result<Option<TableArtifact>> {
     let start = std::time::Instant::now();
     let note = vfs_note(root.as_ref());
@@ -60,7 +61,16 @@ pub(crate) fn refresh(
     if *old_note != note
         || !complete(&table)
         || table.header.evidence != super::super::evidence_tier(opt.hash, opt.sampled)
-        || (opt.hash && !opt.use_cache)
+        || (opt.hash && !opt.use_cache && !pinned_history)
+        || (pinned_history
+            && (!opt.hash
+                || opt.sampled
+                || opt.use_cache
+                || table
+                    .entries
+                    .iter()
+                    .filter_map(ObservedEntry::as_file)
+                    .any(|f| !matches!(f.identity, FileIdentityObservation::FullBlake3 { .. }))))
     {
         return Ok(None);
     }
@@ -81,6 +91,18 @@ pub(crate) fn refresh(
             return Ok(None);
         }
         groups.entry(parent).or_default().insert(name);
+    }
+    // Track the unchanged children of touched parents only. A lost event
+    // must never hide a new sibling or a disappearance from shared history.
+    let mut siblings = HashSet::new();
+    if pinned_history {
+        for entry in &table.entries {
+            let path = entry.path().as_str();
+            let (parent, _) = split_parent(path);
+            if !dirty.contains(path) && groups.contains_key(parent.trim_end_matches('/')) {
+                siblings.insert(path);
+            }
+        }
     }
     let local = root
         .local_root()
@@ -137,6 +159,44 @@ pub(crate) fn refresh(
         };
         for e in entries {
             if !wanted.remove(e.name.as_str()) {
+                if pinned_history {
+                    let path = path_of(e.name.as_str());
+                    let relative =
+                        RootRelativePath::try_from(path.as_str()).map_err(io::Error::other)?;
+                    if names::is_internal_artifact_path(&relative) {
+                        continue;
+                    }
+                    if siblings.remove(path.as_str()) {
+                        let consistent = match lookup(&table, &path) {
+                            Some(ObservedEntry::File(file)) => {
+                                e.meta.kind == VfsEntryKind::File
+                                    && e.meta.size == file.size
+                                    && e.meta.mtime_ms == file.mtime_ms
+                                    && e.meta.mode == file.mode
+                                    && file
+                                        .file_system_id
+                                        .as_ref()
+                                        .is_none_or(|id| Some(id) == e.meta.file_id.as_ref())
+                            }
+                            Some(ObservedEntry::Directory(_)) => {
+                                e.meta.kind == VfsEntryKind::Directory
+                            }
+                            Some(ObservedEntry::Symlink(link)) => {
+                                e.meta.kind == VfsEntryKind::Symlink
+                                    && e.meta.mtime_ms == link.mtime_ms
+                            }
+                            None => false,
+                        };
+                        if !consistent {
+                            return Ok(None);
+                        }
+                    } else if match e.meta.kind {
+                        VfsEntryKind::Directory => opt.filter.pass_dir(&path).0,
+                        _ => opt.filter.pass_file(&path),
+                    } {
+                        return Ok(None);
+                    }
+                }
                 continue;
             }
             let path = path_of(e.name.as_str());
@@ -172,6 +232,9 @@ pub(crate) fn refresh(
             }
             removed.push(path);
         }
+    }
+    if !siblings.is_empty() {
+        return Ok(None);
     }
     if !identities.is_empty()
         && table
@@ -224,7 +287,7 @@ pub(crate) fn refresh(
         .into_iter()
         .map(|f| f.into_entry(opt.sampled))
         .collect();
-    if opt.hash {
+    if opt.hash && opt.use_cache {
         // Only invalidate contradicted cache lines. The next full walk owns
         // reconciliation, including excluded and offline files.
         let stale: Vec<_> = removed

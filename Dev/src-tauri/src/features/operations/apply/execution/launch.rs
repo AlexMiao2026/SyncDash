@@ -13,6 +13,7 @@ use crate::features::operations::target::reload_prepared_target;
 pub(super) enum ApplyLaunch {
     Interactive { progress_launch_id: u64 },
     AutoScan,
+    Scheduled,
 }
 
 impl ApplyLaunch {
@@ -62,7 +63,7 @@ pub(super) fn revalidate_retained_before_apply(
         ApplyLaunch::Interactive { progress_launch_id } => {
             command.start_apply_from_progress_launch(progress_launch_id)
         }
-        ApplyLaunch::AutoScan => command.start_run(RunPurpose::Apply),
+        ApplyLaunch::AutoScan | ApplyLaunch::Scheduled => command.start_run(RunPurpose::Apply),
     })
 }
 

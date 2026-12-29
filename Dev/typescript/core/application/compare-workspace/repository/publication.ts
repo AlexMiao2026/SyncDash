@@ -1,4 +1,4 @@
-// Publishing a completed Compare, for manual, AutoScan and restored runs.
+// Publishing a completed Compare, for manual, background and restored runs.
 // The three differ in who authorized them and therefore in what execution authority the resulting
 // workspace carries, so they stay apart — an unattended publication must not inherit a manual
 // one's.
@@ -60,11 +60,10 @@ export function publishManualWorkspace(
   });
 }
 
-export function publishAutoScanWorkspace(
+export function publishBackgroundWorkspace(
   repository: CompareWorkspaceRepository,
   snapshot: CompareWorkspaceSnapshotDto,
-  generation: number,
-  ticketId: number,
+  origin: StagedCompareCandidate['origin'],
   preferences: CompareWorkspacePreferences,
 ): CompareWorkspaceRepository {
   if (!isConsistentComparePublication(snapshot)) return repository;
@@ -76,20 +75,24 @@ export function publishAutoScanWorkspace(
   const published = createCompareWorkspace(plan, preferences);
   const reconciledExecution = reconcileExecutionStatus(current.execution, execution);
   if (reconciledExecution !== execution) return repository;
-  const cursor = current.latestAutoScanPublication;
-  const publicationIsOlder = cursor
-    && (generation < cursor.generation
-      || (generation === cursor.generation && ticketId < cursor.ticketId));
-  const publicationContradictsCursor = cursor
-    && generation === cursor.generation
-    && ticketId === cursor.ticketId
-    && cursor.resultKey !== published.key;
-  if (publicationIsOlder || publicationContradictsCursor) {
-    return reconciledExecution === current.execution
-      ? repository
-      : promoteScope(repository, { ...current, execution: reconciledExecution });
+  let latestAutoScanPublication = current.latestAutoScanPublication;
+  if (origin.kind === 'auto_scan') {
+    const { generation, ticketId } = origin;
+    const cursor = current.latestAutoScanPublication;
+    const publicationIsOlder = cursor
+      && (generation < cursor.generation
+        || (generation === cursor.generation && ticketId < cursor.ticketId));
+    const publicationContradictsCursor = cursor
+      && generation === cursor.generation
+      && ticketId === cursor.ticketId
+      && cursor.resultKey !== published.key;
+    if (publicationIsOlder || publicationContradictsCursor) {
+      return reconciledExecution === current.execution
+        ? repository
+        : promoteScope(repository, { ...current, execution: reconciledExecution });
+    }
+    latestAutoScanPublication = { generation, ticketId, resultKey: published.key };
   }
-  const latestAutoScanPublication = { generation, ticketId, resultKey: published.key };
   if (current.dismissedCandidateKey === published.key) {
     return promoteScope(repository, {
       ...current,
@@ -120,7 +123,7 @@ export function publishAutoScanWorkspace(
     ? { ...current.candidate, workspace: refreshPublishedWorkspace(current.candidate.workspace, published) }
     : {
       workspace: published,
-      origin: { kind: 'auto_scan', generation, ticketId },
+      origin,
     };
   return promoteScope(repository, {
     ...publicationScope,

@@ -131,3 +131,54 @@ fn unreadable_receipts_are_bounded_and_never_pruned_by_browsing() {
         }
     });
 }
+
+#[test]
+fn only_fully_confirmed_rejected_stages_without_a_live_slot_are_candidates() {
+    with_store(|root, local| {
+        let mut writer = local.open_write("media.bin", &Default::default()).unwrap();
+        writer.write(b"chunk").unwrap();
+        let stage = writer.partial_stage().unwrap();
+        writer.seal(false).unwrap();
+        let key = slot_key(local, "a", local, "b", &Side::Source, "media.bin").unwrap();
+        let probe = Probe {
+            source: local,
+            target: local,
+            left: "a".into(),
+            right: "b".into(),
+        };
+        let rejected = root
+            .display_path()
+            .join(format!("rejected-{key}-{}", random_name_token().unwrap()));
+        let active = root.display_path().join(format!("transfer-{key}"));
+        let mut record = Record {
+            version: 2,
+            binding: [2; 32],
+            stage,
+            confirmed: 3,
+            digest: *blake3::hash(b"chu").as_bytes(),
+            description: Some(Description {
+                job: None,
+                job_id: Some("owner".into()),
+                target_index: Some(0),
+                destination: "display".into(),
+                path: RootRelativePath::try_from("media.bin").unwrap(),
+                side: Side::Source,
+                local: true,
+                size: 16,
+            }),
+        };
+        let candidates = |job| abandoned::read(root, &probe, job).unwrap();
+        std::fs::write(&rejected, signed(&key, &record)).unwrap();
+        assert!(candidates("owner").is_empty());
+        record.confirmed = 5;
+        record.digest = *blake3::hash(b"chunk").as_bytes();
+        std::fs::write(&rejected, signed(&key, &record)).unwrap();
+        assert_eq!(candidates("owner").len(), 1);
+        assert!(candidates("another").is_empty());
+        std::fs::write(&active, signed(&key, &record)).unwrap();
+        assert!(candidates("owner").is_empty());
+        std::fs::remove_file(active).unwrap();
+        std::fs::remove_file(rejected).unwrap();
+        drop(writer);
+    });
+}

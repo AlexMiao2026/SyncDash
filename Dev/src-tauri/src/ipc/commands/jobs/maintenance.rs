@@ -96,3 +96,43 @@ pub async fn import_pair(
     require_window_role(&window, WindowRole::Main)?;
     maintenance::import(run_lifecycle.inner().clone(), code, name, host, approval).await
 }
+
+#[tauri::command]
+pub async fn cleanup_policy(
+    window: tauri::WebviewWindow,
+    target: InspectionTarget,
+) -> Result<Option<syncdash::run::undo::retention::CleanupPolicy>, String> {
+    require_window_role(&window, WindowRole::Main)?;
+    inspection::cleanup_policy(target).await
+}
+
+#[tauri::command]
+pub async fn preview_cleanup(
+    window: tauri::WebviewWindow,
+    target: InspectionTarget,
+    policy: syncdash::run::undo::retention::CleanupPolicy,
+) -> Result<syncdash::run::undo::retention::CleanupPreview, String> {
+    require_window_role(&window, WindowRole::Main)?;
+    inspection::preview_cleanup(target, policy).await
+}
+
+#[tauri::command]
+pub async fn apply_cleanup(
+    window: tauri::WebviewWindow,
+    run_lifecycle: tauri::State<'_, Arc<RunLifecycle>>,
+    target: InspectionTarget,
+    policy: syncdash::run::undo::retention::CleanupPolicy,
+    approval: String,
+) -> Result<syncdash::run::undo::retention::CleanupPreview, String> {
+    require_window_role(&window, WindowRole::Main)?;
+    maintenance::apply_cleanup(run_lifecycle.inner().clone(), target, policy, approval).await
+}
+
+#[tauri::command]
+pub async fn disable_cleanup(
+    window: tauri::WebviewWindow,
+    target: InspectionTarget,
+) -> Result<(), String> {
+    require_window_role(&window, WindowRole::Main)?;
+    maintenance::disable_cleanup(target).await
+}

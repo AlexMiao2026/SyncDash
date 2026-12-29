@@ -141,6 +141,21 @@ pub(in crate::features::operations::apply) fn prepare_autoscan_apply(
     if retained_plan.owner.identity != *ticket.compare_identity() {
         return Err("The completed AutoScan ticket no longer owns this Compare result".into());
     }
+    unattended(retained_plan)
+}
+
+pub(in crate::features::operations::apply) fn prepare_scheduled_apply(
+    results: &CompareResultRepository,
+    identity: &CompareIdentity,
+) -> Result<PreparedApply, String> {
+    let retained = load_retained_apply(results, identity)?;
+    if !retained.target.registered_job.autoscan_auto_apply {
+        return Err("Queued sync requires automatic Apply in the saved job.".into());
+    }
+    unattended(retained)
+}
+
+fn unattended(retained_plan: RetainedApplyPlan) -> Result<PreparedApply, String> {
     let reviewed_row_decisions = server_owned_reviewed_row_decisions(&retained_plan.plan.ops)?;
     prepare_retained_apply(retained_plan, reviewed_row_decisions)
 }

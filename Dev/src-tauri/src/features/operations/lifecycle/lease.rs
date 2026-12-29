@@ -28,6 +28,7 @@ impl RunCommandLease {
 impl Drop for RunCommandLease {
     fn drop(&mut self) {
         let mut state = self.lifecycle.state.lock().unwrap();
+        state.background_reserved = false;
         state.commands_in_flight = state
             .commands_in_flight
             .checked_sub(1)

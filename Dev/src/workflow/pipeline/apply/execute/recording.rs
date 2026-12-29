@@ -52,7 +52,7 @@ impl Shared<'_> {
     ) -> io::Result<Option<Op>> {
         use super::file_transaction::evidence_hash;
         use crate::model::digest::{is_blake3_hex, is_sampled_digest};
-        if !self.recording
+        if self.undo.is_none()
             || op.link.is_some()
             || !matches!(op.action, Action::Delete | Action::Move)
             || op.hash.as_deref().is_some_and(is_blake3_hex)
@@ -119,16 +119,15 @@ impl Shared<'_> {
 
     fn append(&self, op: &Op, inverse: Inverse) -> io::Result<()> {
         let path = RootRelativePath::try_from(op.path.as_str()).map_err(io::Error::other)?;
-        self.changes.lock().unwrap().push(Change {
+        self.undo.ok_or_else(missing)?.record(Change {
             side: op.side.clone(),
             path,
             inverse,
-        });
-        Ok(())
+        })
     }
 
     pub(super) fn record_removed(&self, op: &Op, meta: Option<&VMeta>) -> io::Result<()> {
-        if !self.recording {
+        if self.undo.is_none() {
             return Ok(());
         }
         let Some(before) = meta else {
@@ -155,7 +154,7 @@ impl Shared<'_> {
     }
 
     pub(super) fn record_publication(&self, op: &Op, copy: Option<(u64, &str)>) -> io::Result<()> {
-        if !self.recording {
+        if self.undo.is_none() {
             return Ok(());
         }
         let root = self.exec_other(&op.side).0;

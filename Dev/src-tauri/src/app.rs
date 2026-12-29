@@ -10,6 +10,7 @@ use crate::features::compare::export::receipt::CsvExportReceiptRepository;
 use crate::features::operations::authorization::store::OperationAuthorizationStore;
 use crate::features::operations::events::repository::RunEventRepository;
 use crate::features::operations::lifecycle::{progress_window, RunLifecycle};
+use crate::features::operations::queue::Queue;
 use crate::features::settings::authorization::grant::SettingsAuthority;
 use crate::window::{MAIN_WINDOW_LABEL, PROGRESS_WINDOW_LABEL};
 
@@ -51,14 +52,20 @@ pub(crate) fn run() {
         results.clone(),
         authorizations.clone(),
     ));
+    let queue = Arc::new(Queue::open());
     tauri::Builder::default()
+        .manage(queue.clone())
+        .setup(move |app| {
+            queue.start(app.handle().clone());
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == MAIN_WINDOW_LABEL {
                     use tauri::{Emitter, Manager};
 
                     let lifecycle = window.state::<Arc<RunLifecycle>>();
-                    if lifecycle.has_activity() {
+                    if !window.state::<Arc<Queue>>().close_if_idle(&lifecycle) {
                         api.prevent_close();
                         let _ = window.emit(
                             "main-close-blocked",
@@ -107,6 +114,13 @@ pub(crate) fn run() {
             crate::ipc::commands::logs::query::shared_history,
             crate::ipc::commands::logs::query::inspect_storage,
             crate::ipc::commands::jobs::mutation::maintain_history,
+            crate::ipc::commands::jobs::queue::queue_entries,
+            crate::ipc::commands::jobs::queue::schedule_job,
+            crate::ipc::commands::jobs::queue::control_queued_job,
+            crate::ipc::commands::jobs::maintenance::cleanup_policy,
+            crate::ipc::commands::jobs::maintenance::preview_cleanup,
+            crate::ipc::commands::jobs::maintenance::apply_cleanup,
+            crate::ipc::commands::jobs::maintenance::disable_cleanup,
             crate::ipc::commands::jobs::maintenance::undo_runs,
             crate::ipc::commands::jobs::maintenance::preview_undo,
             crate::ipc::commands::jobs::maintenance::apply_undo,

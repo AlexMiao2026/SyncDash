@@ -6,6 +6,7 @@ use crate::run::{e2e, local};
 
 mod recovery;
 mod resolutions;
+mod watch;
 
 struct Hosts {
     a: Arc<MemVfs>,

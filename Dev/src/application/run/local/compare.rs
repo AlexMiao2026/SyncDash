@@ -95,7 +95,7 @@ fn read_capabilities_resolved(
             severity: CapSeverity::Info,
             requested: "switch initiating devices".into(),
             actual: "verified agreement on both roots".into(),
-            effect: "Compare and refresh read every file in full. Apply stores a private file list on both roots".into(),
+            effect: "Compare uses full file hashes. Watched changes recheck affected files on both roots. Apply stores a private file list on both roots".into(),
         });
     }
     if blocks {
@@ -203,6 +203,10 @@ fn compare_once(
     }
     let (mut s, mut t, scoped) = if let Some(update) = update {
         use scan::vfs::incremental::refresh;
+        // A different initiator may have advanced the head while our watcher was idle.
+        if !update.matches(shared.as_ref().map(|view| &view.revision)) {
+            return Ok(None);
+        }
         let (left, right) = schedule_scans(
             same_local_volume,
             || {
@@ -213,6 +217,7 @@ fn compare_once(
                     scan::ScanStage::Source,
                     update.source,
                     &update.paths,
+                    shared.is_some(),
                 )
             },
             || {
@@ -223,6 +228,7 @@ fn compare_once(
                     scan::ScanStage::Target,
                     update.target,
                     &update.paths,
+                    shared.is_some(),
                 )
             },
         )?;

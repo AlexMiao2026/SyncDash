@@ -31,6 +31,28 @@ for design review, generation and verification.
 See [system ownership](../docs/ARCHITECTURE.md), [transport and history](../docs/SYNC_PROTOCOL.md)
 and [recovery](../docs/RECOVERY.md) for the runtime contracts.
 
+## Background synchronization and recovery
+
+```text
+Main window -> queue worker -> lifecycle reservation -> fresh Compare -> retained result
+                                      |                     |
+                                      +-- clean review <----+ -> authorized Apply
+                                                                    |
+                        protected storage <- undo receipts <- completed changes
+```
+
+The desktop queue in `features/operations/queue/` holds one OS lock and saves
+the exact target, revision, priority, due time and pause state. Only the worker
+claims a due job. Pause invalidates its version before requesting cancellation.
+A new process rechecks an interrupted schedule and never reloads live authority.
+Queue results use the retained repository and can be reviewed as candidates
+without replacing active edits.
+
+The core records completed changes inside the two-root lease. A local journal
+survives interruption and shared final receipts still require two copies.
+Recovery cleanup rechecks immutable evidence, the selected policy and both
+folder identities. Its opt-in grant is local to one saved configuration.
+
 ## First-principles structure rules
 
 The tree is organized by reasons to change, not by file size or syntax:
@@ -129,7 +151,7 @@ Dev/src/
 │       ├── peer/           configuration, probe, package, Compare, and guarded Apply
 │       ├── recovery.rs     bind an explicit stage check to both ledger IDs
 │       ├── roots.rs        root-phrase resolution shared by both lanes
-│       ├── undo/           private and mirrored records, selection, protection and recovery
+│       ├── undo/           crash journals, final receipts, protected undo and retention groups
 │       └── watch/          root subscriptions, trigger state machine and per-generation snapshots
 ├── shell/cli/
 │   └── commands/           jobs, snapshots, packages, recovery, history, and system delivery
@@ -185,7 +207,7 @@ Dev/src-tauri/src/
 │   │   ├── projection.rs   operation state projected for delivery
 │   │   └── target/         registered target resolution and revision validation
 │   ├── jobs/               editor readiness, target resolution, and mutation effects
-│   ├── maintenance.rs      idle mutation gate for pairing, baseline creation and undo
+│   ├── maintenance.rs      idle gate for pairing, baseline creation, undo and recovery cleanup
 │   └── settings/           authorization, transactional save, and log selection
 ├── ipc/
 │   ├── commands/

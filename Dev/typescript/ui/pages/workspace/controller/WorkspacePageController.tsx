@@ -390,6 +390,7 @@ export function WorkspacePageController() {
   });
 
   useCompareExecutionStatusSubscription({
+    preferences: workspacePreferences,
     dispatch: dispatchCompareWorkspace,
     setStatus,
   });

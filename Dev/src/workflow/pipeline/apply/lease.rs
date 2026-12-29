@@ -22,22 +22,26 @@ pub(super) fn recovery_store(
     source: &dyn Vfs,
     target: &dyn Vfs,
 ) -> std::io::Result<Option<LocalRoot>> {
-    if ![source, target]
+    let directory = if [source, target]
         .iter()
         .any(|vfs| vfs.caps().protocol == "sftp")
     {
+        "sftp-recovery"
+    } else if source.local_root().is_some() && target.local_root().is_some() {
+        "local-recovery"
+    } else {
         return Ok(None);
-    }
-    let path = crate::foundation::dirs::data_dir().join("sftp-recovery");
+    };
+    let path = crate::foundation::dirs::data_dir().join(directory);
     let ancestor = path
         .ancestors()
         .find(|p| p.exists())
-        .ok_or_else(|| std::io::Error::other("cannot locate the SFTP recovery directory"))?
+        .ok_or_else(|| std::io::Error::other("cannot locate the Apply recovery directory"))?
         .canonicalize()?;
     for local in [source, target].into_iter().filter_map(Vfs::local_root) {
         if ancestor.starts_with(local.display_path().canonicalize()?) {
             return Err(std::io::Error::other(
-                "SFTP recovery storage must be outside the sync roots",
+                "Apply recovery storage must be outside the sync roots",
             ));
         }
     }

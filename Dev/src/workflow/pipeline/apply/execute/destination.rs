@@ -269,7 +269,7 @@ pub(super) fn check_delete(
         // A desktop reversal can turn a metadata-only Copy into a removal.
         // Its measured timestamp must still describe the surviving file.
         if before.kind != VfsEntryKind::File
-            || (sh.recording
+            || (sh.undo.is_some()
                 && !op
                     .hash
                     .as_deref()

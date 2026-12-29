@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-#[derive(serde::Deserialize, ts_rs::TS)]
+#[derive(Clone, Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "export-types", ts(export))]
 #[ts(export_to = "../Dev/typescript/core/types/generated/")]

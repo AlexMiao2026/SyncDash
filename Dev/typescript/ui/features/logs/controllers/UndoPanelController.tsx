@@ -67,7 +67,7 @@ export function UndoPanelController({ target, busy }: { target: LogPanelProps['s
         }}>
           {!selected && <option value="">No complete records</option>}
           {runs.map(item => <option value={item.id} disabled={!item.complete} key={item.id}>
-            {new Date(item.recorded_ms).toLocaleString()} · {formatCount(item.changes)} changes{item.complete ? '' : ' · Incomplete'}
+            {new Date(item.recorded_ms).toLocaleString()} · {formatCount(item.changes)} changes{item.interrupted ? ' · Recovered after interruption' : item.complete ? '' : ' · Incomplete'}
           </option>)}
         </select>
         <input type="text" disabled={pending} aria-label="Relative file or folder" placeholder="Whole run"

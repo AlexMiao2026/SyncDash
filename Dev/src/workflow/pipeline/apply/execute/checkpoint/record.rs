@@ -55,7 +55,11 @@ impl Slot {
         let (exec, other) = sh.exec_other(&op.side);
         let supported =
             |backend: &dyn Vfs| backend.local_root().is_some() || backend.caps().protocol == "sftp";
-        if source.size < 1024 * 1024 || !supported(exec.as_ref()) || !supported(other.as_ref()) {
+        if ![exec, other].iter().any(|v| v.caps().protocol == "sftp")
+            || source.size < 1024 * 1024
+            || !supported(exec.as_ref())
+            || !supported(other.as_ref())
+        {
             return Ok(None);
         }
         let key = slot_key(

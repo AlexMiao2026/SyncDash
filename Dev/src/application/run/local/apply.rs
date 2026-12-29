@@ -243,12 +243,9 @@ pub fn apply_resolved_classified(
     let undo = match super::super::undo::Recorder::for_job(pair, plan, &opts) {
         Ok(writer) => writer,
         Err(reason) => {
-            ctx.log(
-                crate::model::event::LogLevel::Warn,
-                "apply",
-                format!("Undo recording is unavailable for this run. {reason}"),
-            );
-            None
+            let message = format!("Cannot prepare undo storage. {reason}");
+            let out = super::super::refused_by_preflight(ctx, &[message], ops.len());
+            return super::super::ApplyExecution::rejected(out.finish(ctx, t0));
         }
     };
     let (ap, published) = apply::apply_for_job(
@@ -286,6 +283,16 @@ pub fn apply_resolved_classified(
         if !refreshed && !out.cancelled {
             out.errors += 1;
         }
+    }
+    if out.done > 0 && out.errors == 0 && !out.cancelled && out.skipped == 0 && undo.is_some() {
+        if let Err(error) = super::super::undo::retention::after_apply(pair, ctx) {
+            ctx.log(
+                crate::model::event::LogLevel::Warn,
+                "retention",
+                format!("Sync completed. Recovery cleanup stopped. {error}"),
+            );
+        }
+        out.cancelled = ctx.ctl.cancelled();
     }
     super::super::ApplyExecution::started(out.finish(ctx, t0))
 }

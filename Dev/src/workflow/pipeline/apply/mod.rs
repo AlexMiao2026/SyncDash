@@ -192,12 +192,11 @@ pub(crate) fn with_history_leases<T>(
     result
 }
 
-pub(crate) trait UndoWriter {
-    fn save(
-        &self,
-        changes: Vec<crate::model::undo::Change>,
-        verify: &dyn Fn() -> std::io::Result<()>,
-    ) -> std::io::Result<()>;
+pub(crate) trait UndoWriter: Sync {
+    fn begin(&self) -> std::io::Result<()>;
+    fn check(&self) -> std::io::Result<()>;
+    fn record(&self, change: crate::model::undo::Change) -> std::io::Result<()>;
+    fn save(&self, verify: &dyn Fn() -> std::io::Result<()>) -> std::io::Result<()>;
 }
 
 #[derive(Default)]

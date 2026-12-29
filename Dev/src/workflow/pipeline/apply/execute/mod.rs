@@ -56,7 +56,7 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
                 let before = destination::predecessor(sh, exec.as_ref(), op)?
                     .ok_or_else(|| std::io::Error::other("missing chmod predecessor"))?;
                 destination::check_prior(sh, exec.as_ref(), op, &before, false, None, pp)?;
-                if sh.recording {
+                if sh.undo.is_some() {
                     let mut measured = op.clone();
                     let Some(crate::model::plan::PriorEntry::File { mode, .. }) =
                         measured.prior.as_deref_mut()
@@ -68,7 +68,7 @@ pub(super) fn exec_op(sh: &Shared, op: &Op, pp: &PhaseProgress) -> std::io::Resu
                     })?);
                     recorded = Some(measured);
                 }
-            } else if sh.recording {
+            } else if sh.undo.is_some() {
                 return Err(std::io::Error::other("Missing chmod evidence"));
             }
             sh.check_before_mutation()?;

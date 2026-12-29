@@ -21,6 +21,44 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
             target_index,
             apply,
         } => conflicts::execute(&job, target_index, apply.as_deref()),
+        Cmd::Cleanup {
+            job,
+            target_index,
+            days,
+            max_mib,
+            keep_latest,
+            automatic,
+            status,
+            apply,
+        } => {
+            use syncdash::run::undo::retention;
+            let job = syncdash::job::load(&job)?
+                .1
+                .select_target(target_index)
+                .map_err(std::io::Error::other)?;
+            if status {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&retention::current(&job)?)?
+                );
+            } else if apply.as_deref() == Some("disable") {
+                retention::disable(&job)?;
+                println!("Automatic recovery cleanup disabled.");
+            } else {
+                let policy = retention::CleanupPolicy {
+                    days,
+                    max_mib,
+                    keep_latest,
+                    automatic,
+                };
+                let report = match apply {
+                    Some(id) => retention::apply(&job, policy, &id)?,
+                    None => retention::preview(&job, policy)?,
+                };
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            Ok(0)
+        }
         Cmd::Storage {
             job,
             target_index,

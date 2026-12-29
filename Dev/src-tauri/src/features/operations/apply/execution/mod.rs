@@ -4,8 +4,12 @@ mod launch;
 
 use std::sync::Arc;
 
+use super::preparation::{model::PreparedApply, prepare_scheduled_apply};
+use crate::contracts::compare::CompareIdentity;
+use crate::features::operations::lifecycle::lease::{ActiveRunLease, RunCommandLease};
+use crate::features::operations::queue::ActiveJob;
 use syncdash::run;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 use crate::contracts::operations::{ApplyDto, PostRunPowerActionReadyDto};
 use crate::features::autoscan::controller::AutoScanController;
@@ -79,45 +83,8 @@ pub(crate) async fn apply_job(
             }
             .map_err(|error| (error, false))?;
             let run_id = active_run.run_id();
-            let ctl = active_run.control();
-            let mut applied_result = AppliedResultGuard::new(
-                run_app.clone(),
-                results.clone(),
-                &prepared.target.registered_job.job_id,
-                &prepared.target.config_revision,
-            );
-            let ctx = make_ctx(&run_app, events, run_id, ctl, RunEventAudience::Apply);
-            let t0 = std::time::Instant::now();
-            let recorder = syncdash::run::history::Recorder::start(
-                syncdash::run::history::RunSubject::registered(
-                    &prepared.target.job_name,
-                    &prepared.target.registered_job.job_id,
-                    prepared.target.target_index,
-                ),
-                run::apply_run_kind(&prepared.target.target_job),
-                &ctx,
-                &prepared.reviewed_operations,
-            );
-            let execution = run::apply_classified(
-                &prepared.target.job_name,
-                &prepared.target.target_job,
-                &prepared.plan,
-                &prepared.reviewed_operations,
-                None,
-                false,
-                &recorder.ctx,
-            );
-            let writes_started = execution.writes_started();
-            if !writes_started {
-                applied_result.retain_for_safe_rejection();
-            }
-            let outcome = match execution.into_result() {
-                Ok(outcome) => outcome,
-                Err(error) => {
-                    return Err((format_run_io_error(error), true));
-                }
-            };
-            let _ = recorder.finish(&outcome, t0.elapsed().as_millis() as u64);
+            let (outcome, writes_started) = execute_prepared(&run_app, results, events, &active_run, &prepared)
+                .map_err(|error| (error, true))?;
             if matches!(apply_launch, ApplyLaunch::Interactive { .. })
                 && writes_started
                 && !outcome.cancelled
@@ -144,12 +111,7 @@ pub(crate) async fn apply_job(
                     ),
                 }
             }
-            Ok(ApplyDto {
-                done: outcome.done,
-                skipped: outcome.skipped,
-                errors: outcome.errors,
-                cancelled: outcome.cancelled,
-            })
+            Ok(outcome)
         })
         .await;
     let result = match joined {
@@ -190,4 +152,91 @@ pub(crate) async fn apply_job(
             Err(message)
         }
     }
+}
+
+pub(in crate::features::operations) fn scheduled(
+    app: &tauri::AppHandle,
+    command: &RunCommandLease,
+    identity: &CompareIdentity,
+    job: &ActiveJob<'_>,
+) -> Result<ApplyDto, String> {
+    let results = app.state::<Arc<CompareResultRepository>>().inner().clone();
+    let prepared = prepare_scheduled_apply(&results, identity)?;
+    let facts = apply_facts(&prepared)?;
+    require_clean_autoscan_health(&facts)?;
+    if facts
+        .capabilities
+        .items
+        .iter()
+        .any(|item| item.severity != syncdash::pipeline::guard::caps::CapSeverity::Info)
+    {
+        return Err(
+            "Queued sync requires a clean capability review. Open Differences to review this job."
+                .into(),
+        );
+    }
+    let active_run =
+        revalidate_retained_before_apply(&results, &prepared, command, ApplyLaunch::Scheduled)?;
+    job.attach(active_run.control())?;
+    crate::features::operations::queue::Queue::notify(app);
+    let events = app.state::<Arc<RunEventRepository>>().inner().clone();
+    execute_prepared(app, results, events, &active_run, &prepared).map(|(outcome, _)| outcome)
+}
+
+fn execute_prepared(
+    run_app: &tauri::AppHandle,
+    results: Arc<CompareResultRepository>,
+    events: Arc<RunEventRepository>,
+    active_run: &ActiveRunLease,
+    prepared: &PreparedApply,
+) -> Result<(ApplyDto, bool), String> {
+    let run_id = active_run.run_id();
+    let ctl = active_run.control();
+    let mut applied_result = AppliedResultGuard::new(
+        run_app.clone(),
+        results.clone(),
+        &prepared.target.registered_job.job_id,
+        &prepared.target.config_revision,
+    );
+    let ctx = make_ctx(run_app, events, run_id, ctl, RunEventAudience::Apply);
+    let t0 = std::time::Instant::now();
+    let recorder = syncdash::run::history::Recorder::start(
+        syncdash::run::history::RunSubject::registered(
+            &prepared.target.job_name,
+            &prepared.target.registered_job.job_id,
+            prepared.target.target_index,
+        ),
+        run::apply_run_kind(&prepared.target.target_job),
+        &ctx,
+        &prepared.reviewed_operations,
+    );
+    let execution = run::apply_classified(
+        &prepared.target.job_name,
+        &prepared.target.target_job,
+        &prepared.plan,
+        &prepared.reviewed_operations,
+        None,
+        false,
+        &recorder.ctx,
+    );
+    let writes_started = execution.writes_started();
+    if !writes_started {
+        applied_result.retain_for_safe_rejection();
+    }
+    let outcome = match execution.into_result() {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return Err(format_run_io_error(error));
+        }
+    };
+    let _ = recorder.finish(&outcome, t0.elapsed().as_millis() as u64);
+    Ok((
+        ApplyDto {
+            done: outcome.done,
+            skipped: outcome.skipped,
+            errors: outcome.errors,
+            cancelled: outcome.cancelled,
+        },
+        writes_started,
+    ))
 }

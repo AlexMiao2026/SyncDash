@@ -202,6 +202,13 @@
             diagnostic: { state: 'restored', issue: 'channel_closed', elapsed_ms: 1270 } },
         ],
       };
+      case 'cleanup_policy': return null;
+      case 'queue_entries': return [];
+      case 'undo_runs': return [{ id: 'example-interruption', recorded_ms: now, complete: true, interrupted: true, changes: 2 }];
+      case 'preview_cleanup': return {
+        approval: 'cleanup-' + args.policy.days, managed_bytes: 500 * MiB, reclaim_bytes: 128 * MiB,
+        undo_runs: 2, trash_files: 4, versions: 1, stages: 1, protected: 5, limit_reached: false, examples: ['example-run'],
+      };
       case 'inspect_storage': {
         const usage = {
           history_bytes: 62 * MiB, trash_bytes: 200 * MiB, version_bytes: 940 * MiB, stage_count: 0,

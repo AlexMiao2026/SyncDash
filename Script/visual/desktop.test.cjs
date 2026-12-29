@@ -399,14 +399,14 @@ for (const [width, height, theme] of [[1280, 760, 'dark'], [860, 560, 'light']])
     const keep = page.getByLabel('History versions to keep');
     await keep.fill('1');
     assert.ok(await button('Inspect folders').isDisabled());
-    assert.equal(await button('Apply cleanup').count(), 0);
+    assert.equal(await button('Compact history').count(), 0);
     await keep.fill('10');
-    assert.equal(await button('Apply cleanup').count(), 0);
+    assert.equal(await button('Compact history').count(), 0);
     await keep.fill('4');
-    assert.equal(await button('Apply cleanup').count(), 0);
+    assert.equal(await button('Compact history').count(), 0);
     await button('Inspect folders').click();
     await page.getByText(/22 older versions/).waitFor();
-    await button('Apply cleanup').click();
+    await button('Compact history').click();
     await page.getByText(/History maintenance complete/).waitFor();
     const target = { job_id: 'studio-0', config_revision: 'revision-0', target_index: 0 };
     assert.deepEqual(await page.evaluate(() => window.maintenance), [
@@ -451,7 +451,7 @@ test('Verified interruption offers only the reviewed history repair', async t =>
   await button('Storage').click();
   await button('Inspect folders').click();
   await page.getByText('Restore missing history on the target').waitFor();
-  assert.equal(await button('Apply cleanup').count(), 0);
+  assert.equal(await button('Compact history').count(), 0);
   assert.deepEqual(await page.evaluate(() => window.writes), []);
   await checkLayout(page, '.lp-head, .logpanel, .inspection, .storage-preview');
   const grid = page.locator('.storage-grid');
@@ -465,3 +465,62 @@ test('Verified interruption offers only the reviewed history repair', async t =>
   }]);
   assert.equal(await button('Apply history repair').count(), 0);
 });
+
+for (const [width, height, theme] of [[1280, 760, 'dark'], [860, 560, 'light']]) {
+  test('Queue and recovery controls at ' + width + ' in ' + theme, async t => {
+    const page = await open(t, 'index', 'inspection', width, height, theme, `
+      window.requests = [];
+      let entry = null;
+      const invoke = window.__TAURI_INTERNALS__.invoke;
+      window.__TAURI_INTERNALS__.invoke = (command, args) => {
+        if (command === 'queue_entries') return Promise.resolve(entry ? [entry] : []);
+        if (command === 'schedule_job') {
+          window.requests.push([command, args]);
+          entry = { ...args.request, id: 'scheduled', version: 1, status: 'waiting', job_name: 'Studio library',
+            due_ms: Date.now() + 60000, detail: 'Waiting for a fresh Compare.' };
+          return Promise.resolve();
+        }
+        if (command === 'control_queued_job') {
+          window.requests.push([command, args]);
+          entry = { ...entry, version: 2, status: 'paused' };
+          return Promise.resolve();
+        }
+        return invoke(command, args);
+      };`);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await page.locator('.job-select').first().click();
+    await button('Log').click();
+    await button('Queue').click();
+    await page.getByText('No scheduled jobs.').waitFor();
+    assert.ok(await button('Queue Sync').isDisabled());
+    await page.getByLabel('Repeat every').fill('15');
+    await page.getByLabel('Priority').selectOption('high');
+    await button('Queue Compare').click();
+    await button('Pause').click();
+    await button('Resume').waitFor();
+    await checkLayout(page, '.lp-head, .logpanel, .inspection');
+    const calls = await page.evaluate(() => window.requests);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0][1].request, {
+      target: { job_id: 'studio-0', config_revision: 'revision-0', target_index: 0 },
+      action: 'compare', priority: 'high', delay_minutes: 0, repeat_minutes: 15,
+    });
+    assert.deepEqual(calls[1][1], { id: 'scheduled', version: 1, action: { kind: 'pause' } });
+    await button('Undo').click();
+    await button('Read runs').click();
+    await page.locator('option[value="example-interruption"]').waitFor({ state: 'attached' });
+    assert.match(await page.locator('option[value="example-interruption"]').textContent(), /Recovered after interruption/);
+    await button('Storage').click();
+    await page.getByText('Recovery storage', { exact: true }).click();
+    await button('Preview cleanup').click();
+    await page.getByText(/128[.]0 MiB reclaimable/).waitFor();
+    await page.getByLabel('Protect latest').fill('0');
+    assert.ok(await button('Preview cleanup').isDisabled());
+    assert.equal(await button('Apply cleanup').count(), 0);
+    await page.getByLabel('Protect latest').fill('3');
+    await page.getByRole('checkbox', { name: 'Automatic cleanup' }).check();
+    await button('Preview cleanup').click();
+    await button('Apply and enable cleanup').waitFor();
+    await checkLayout(page, '.lp-head, .logpanel, .inspection');
+  });
+}

@@ -249,3 +249,39 @@ fn restore_refuses_an_unsafe_version_selector() {
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn interrupted_reverse_delta_uses_the_durable_recipe_only_when_manifest_is_absent() {
+    let path = test_root("interrupted-recipe");
+    let local = LocalRoot::open(path.clone()).unwrap();
+    let old = vec![7u8; crate::model::chunk::DELTA_MIN_SIZE as usize];
+    let mut new = old.clone();
+    new[10] = 8;
+    std::fs::write(path.join("old"), &old).unwrap();
+    std::fs::write(path.join("replacement"), &new).unwrap();
+    let dest = RootRelativePath::try_from("old").unwrap();
+    let src = RootRelativePath::try_from("replacement").unwrap();
+    let mut writer = VersionWriter::begin(&local, || Ok(())).unwrap();
+    writer
+        .preserve(&dest, Some((&local, &src)), "update", false, || Ok(()))
+        .unwrap();
+    let id = writer.id.clone();
+    drop(writer);
+    local.rename_noreplace(&src, &dest).unwrap();
+    let mut actual = Vec::new();
+    replay_delta(&local, &id, &dest, |bytes| {
+        actual.extend_from_slice(bytes);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(actual.len(), old.len());
+    assert!(actual == old);
+    let manifest = path
+        .join(crate::foundation::names::VERSION_STORE_DIR)
+        .join(id.as_str())
+        .join("manifest.json");
+    std::fs::write(manifest, b"invalid manifest").unwrap();
+    assert!(replay_delta(&local, &id, &dest, |_| Ok(())).is_err());
+    drop(local);
+    std::fs::remove_dir_all(path).unwrap();
+}

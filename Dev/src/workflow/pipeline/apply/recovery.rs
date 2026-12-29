@@ -8,6 +8,9 @@ use crate::fs::vfs::{PartialStage, Vfs, VfsEntryKind};
 use crate::model::plan::Side;
 use std::io::{self, Read};
 
+mod abandoned;
+pub(crate) use abandoned::rejected_stages;
+
 pub(super) const MAX_RECEIPT: u64 = 64 * 1024;
 const PAGE: usize = 40;
 

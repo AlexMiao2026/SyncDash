@@ -4,7 +4,11 @@
   "paths": [
     "Dev/src-tauri/src/features/operations/**",
     "Dev/src-tauri/src/ipc/commands/operations/**",
-    "Dev/typescript/core/application/operations/**"
+    "Dev/typescript/core/application/operations/**",
+    "Dev/src-tauri/src/contracts/queue.rs",
+    "Dev/src-tauri/src/ipc/commands/jobs/queue.rs",
+    "Dev/typescript/core/infrastructure/tauri/commands/queue.ts",
+    "Dev/typescript/ui/features/logs/controllers/QueuePanelController.tsx"
   ],
   "tier": 2,
   "checks": [

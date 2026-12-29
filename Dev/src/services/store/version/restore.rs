@@ -130,7 +130,7 @@ pub(crate) fn replay_delta(
     path: &crate::foundation::path::RootRelativePath,
     consume: impl FnMut(&[u8]) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    let mut entries = load_restore_entries(root, id, &[path.as_str().to_owned()])?;
+    let mut entries = manifest::load_entries(root, id, &[path.as_str().to_owned()], Some(path))?;
     let validated = entries
         .pop()
         .ok_or_else(|| invalid_data("Missing reverse-delta entry"))?;

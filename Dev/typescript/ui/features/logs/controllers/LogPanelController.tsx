@@ -13,6 +13,7 @@ import {
 } from '#core/domain/runs/logs.ts';
 import type { LogArtifactView, LogLevelFilter, LogRow } from '#core/domain/runs/logs.ts';
 import type { LogPanelProps } from '../model/logPanel.ts';
+import { QueuePanelController } from './QueuePanelController.tsx';
 import { StoragePanelController } from './StoragePanelController.tsx';
 import { SharedHistoryPanelController } from './SharedHistoryPanelController.tsx';
 import { ConnectionPanelController } from './ConnectionPanelController.tsx';
@@ -26,7 +27,7 @@ import { RequestFence } from '#core/application/coordination/requestFence.ts';
 const MAX_RENDERED_LOG_ROWS = 3000;
 type RunListLoadState = 'loading' | 'ready' | 'failed';
 
-const VIEWS = ['Run log', 'History', 'Undo', 'Pairing', 'Recovery', 'Storage', 'Connections'] as const;
+const VIEWS = ['Run log', 'History', 'Queue', 'Undo', 'Pairing', 'Recovery', 'Storage', 'Connections'] as const;
 
 export function LogPanelController({ target, sharedTarget, storageTarget, recoveryAction, jobId, onClose, onSettings, onError, reloadKey, busy, onPaired }: LogPanelProps) {
   const [runRecords, setRunRecords] = useState<RunRecord[]>([]);
@@ -270,10 +271,11 @@ export function LogPanelController({ target, sharedTarget, storageTarget, recove
       </div>
       {usesRun && selectionNotice && <div className="log-selection-notice" role="status" aria-live="polite">{selectionNotice}</div>}
       {view === 'History' ? <SharedHistoryPanelController key={owner} target={sharedTarget} />
+        : view === 'Queue' ? <QueuePanelController key={owner} target={storageTarget} />
         : view === 'Undo' ? <UndoPanelController key={owner} target={storageTarget} busy={busy} />
         : view === 'Pairing' ? <PairingPanelController key={owner} target={sharedTarget} busy={busy} onPaired={onPaired} />
         : view === 'Recovery' ? <RecoveryPanelController key={owner} target={target} recoveryAction={recoveryAction} />
-        : view === 'Storage' ? <StoragePanelController key={owner} target={storageTarget} />
+        : view === 'Storage' ? <StoragePanelController key={owner} target={storageTarget} busy={busy} />
         : view === 'Connections' ? <ConnectionPanelController key={owner} target={target}
           run={runListLoadState === 'ready' && loadedJobId.current === jobId ? selectedRun : undefined} />
         : <div className="lp-body" role="region" aria-label="Run log entries" aria-busy={notice === 'Loading…'}>

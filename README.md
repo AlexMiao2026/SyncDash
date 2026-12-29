@@ -222,6 +222,14 @@ syncdash pair-import photos --host ssh://mac < pairing.json
 syncdash pair-import photos --host ssh://mac --apply APPROVAL_FROM_PREVIEW < pairing.json
 ```
 
+### Schedule background jobs
+
+Open **Log → Queue** with a saved job and target selected. Choose a priority, a start delay and a repeat interval in minutes. A repeat interval of zero runs once. **Queue Compare** is read-only. **Queue Sync** authorizes future writes for that saved revision and requires automatic Apply enabled on the job. The queue runs on this device while the desktop is open.
+
+One job runs at a time. Ready jobs run by priority, then due time. **Pause** stops active work at a safe checkpoint and releases the worker for other targets. **Resume** keeps the schedule. **Run now** starts a fresh Compare at the next opportunity. A restart preserves pauses, resumes interrupted work with a new Compare and coalesces missed intervals. A scheduled job waits if AutoScan is watching its target.
+
+A changed job configuration requires a new schedule. Conflicts and unsafe preflight results stop for review. Open Differences to review queued results alongside existing selections. A transient connection failure during Compare schedules a retry in one minute. Review a stopped Apply before running it again.
+
 ### Undo a sync
 
 Open **Log → Undo → Read runs** for the selected job and target. Choose a run, enter an exact relative path such as `Studio/mix.wav` or `Studio`, or leave the path blank for the whole run. **Preview undo** verifies the current files and retained originals. A protected item blocks the selection. Narrow the path and preview again to handle other files. **Apply undo** covers every preview page and stops AutoScan for the job. Run Compare again afterward.
@@ -232,6 +240,8 @@ syncdash undo photos --run RUN_ID --path Studio
 syncdash undo photos --run RUN_ID --path Studio --apply APPROVAL_FROM_PREVIEW
 ```
 
+After an interruption, look for **Recovered after interruption** on the initiating device. SyncDash journals each completed operation before reporting it. A partially written last operation may need manual recovery. Preview verifies the recorded files again.
+
 Only recorded changes from new job runs with local, mounted, SSH or SFTP roots and default retention paths are eligible. Shared pairs keep identical records on both roots and can undo from either device. Ordinary jobs store records on the initiating device. Undo preserves displaced files under `.syncdash/restore/undo-<session>/` and leaves previous agreement history intact. A stopped operation can leave a completed prefix. Preview it again before continuing. See [recovery limits](docs/RECOVERY.md#undo-recorded-changes).
 
 ### Repair shared history and manage storage
@@ -240,11 +250,26 @@ If one device published the last version before the connection broke, Compare ch
 
 To repair only history, or to review disk use, select the saved job and open **Log → Storage → Inspect folders**. **Apply history repair** writes the verified missing metadata. Inspect again before cleanup. Check the source and target totals for history, trash, file versions and unfinished transfers. Local trash covers all jobs. Unmatched stages can belong to another device. They remain in place.
 
-For a shared job, **Keep last** defaults to 10 full versions and accepts a minimum of two. Review the count and estimated bytes, then choose **Apply cleanup** to compact older metadata. Each device retains all version IDs for offline clients. The history page shows the remaining complete versions. Cleanup preserves user files, trash, file versions and transfer stages. It does not reset the generation counter. Run Compare again after maintenance.
+For a shared job, **Keep last** defaults to 10 full versions and accepts a minimum of two. Review the count and estimated bytes, then choose **Compact history** to compact older metadata. Each device retains all version IDs for offline clients. The history page shows the remaining complete versions. Cleanup preserves user files, trash, file versions and transfer stages. It does not reset the generation counter. Run Compare again after maintenance.
 
 ```sh
 syncdash storage photos --keep 10
 syncdash storage photos --keep 10 --apply APPROVAL_FROM_PREVIEW
+```
+
+### Clean up recovery storage
+
+Open **Log → Storage → Recovery storage** after a successful sync. Choose a maximum age, a capacity in MiB and how many recent runs to protect. Zero turns off either limit. Set at least one limit and keep at least one run. The oldest eligible groups go first when either limit is reached. **Preview cleanup** reports managed bytes, estimated savings, affected records and protected groups.
+
+**Apply cleanup** permanently removes the reviewed groups. It also disables a previous automatic policy when the checkbox is clear. **Apply and enable cleanup** opts this device into the same limits after future successful syncs for this job and folder pair. You can turn it off while the remote host is offline. A different configuration or folder identity cannot reuse old consent.
+
+The policy covers verified undo records and their matching trash or indexed local versions, plus fully confirmed rejected SSH stages. Protected data may keep usage over the limit. Shared cleanup removes both copies of an eligible record. Active transfers, unknown files, interrupted journals, successful Compare results and shared agreement history remain protected.
+
+```sh
+syncdash cleanup photos --days 30 --max-mib 2048 --keep-latest 5 --automatic
+syncdash cleanup photos --days 30 --max-mib 2048 --keep-latest 5 --automatic --apply APPROVAL_FROM_PREVIEW
+syncdash cleanup photos --status
+syncdash cleanup photos --apply disable
 ```
 
 ### Changed-block updates
@@ -257,7 +282,7 @@ syncdash storage photos --keep 10 --apply APPROVAL_FROM_PREVIEW
 
 Desktop AutoScan subscribes to both folders before its initial full Compare. It uses FSEvents on macOS, ReadDirectoryChangesW on Windows and inotify on Linux. Windows also checks the USN journal cursor where available. An OpenSSH folder with `|blocks` and a matching CLI can send change notifications over a separate read-only channel. Without a reliable feed, AutoScan polls both folders at the configured interval.
 
-For eligible Quick, Fast and Balanced jobs, changes refresh the affected paths on both sides. A restart, periodic verification, directory change, lost events, uncertain membership or a destructive decision can require a full scan. Standard, Paranoid, shared history and SSH delta jobs retain their full-scan requirements. Automatic Apply always requires fresh verification. Manual Compare keeps its normal job policy.
+For eligible Quick, Fast and Balanced jobs, changes refresh the affected paths on both sides. A restart, periodic verification, directory change, lost events, uncertain membership or a destructive decision can require a full scan. A shared pair can reuse a full-hash baseline only while both folder journals and the agreed history revision remain current. Affected files are hashed again on both sides, including equal-size edits with unchanged timestamps. A new agreement, pending repair or unexpected sibling change forces a fresh walk. Standard, Paranoid and nonshared SSH delta jobs retain their full-scan requirements. Automatic Apply always requires fresh verification. Manual Compare keeps its normal job policy.
 
 For files smaller than 4 MiB, the matching SSH helper verifies groups of up to 128 files and 16 MiB in the same directory. Compare still walks the folders. The helper checks the names against a native listing and reads included files on their owning machine. A matching digest lets the client reuse the indexed hashes for the entire group. A complete, unchanged directory that fits one group needs no per-file name or hash exchange with the helper. Changed groups return fresh file hashes. This catches equal-size edits with an unchanged timestamp.
 

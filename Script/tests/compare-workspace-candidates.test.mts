@@ -193,3 +193,28 @@ test('successful publication requires one exact fresh plan and execution identit
   });
   assert.equal(repository, emptyCompareWorkspaceRepository);
 });
+
+test('queued results preserve an active review and cannot displace a newer verification', () => {
+  const first = plan(owner('job-a', 0, 'rev-a', 1));
+  const second = plan(owner('job-a', 0, 'rev-a', 2));
+  const scopeId = compareScopeFromIdentity(first.owner.identity);
+  let repository = publish(emptyCompareWorkspaceRepository, first, 1);
+  repository = reduceCompareWorkspaces(repository, {
+    type: 'row_inclusion_replaced',
+    resultKey: compareResultKey(first.owner.identity),
+    rowIncluded: [false, false, true],
+  });
+  const before = scopeWorkspace(repository, scopeId)?.active;
+  repository = reduceCompareWorkspaces(repository, {
+    type: 'queue_compare_published', snapshot: snapshot(second, fresh(second, 2)),
+  });
+  const scope = scopeWorkspace(repository, scopeId);
+  assert.equal(scope?.active, before);
+  assert.equal(scope?.candidate?.origin.kind, 'queue');
+  assert.equal(scope?.candidate?.workspace.key, compareResultKey(second.owner.identity));
+  assert.equal(scope?.latestAutoScanPublication, null);
+  const stale = reduceCompareWorkspaces(repository, {
+    type: 'queue_compare_published', snapshot: snapshot(first, fresh(first, 1)),
+  });
+  assert.equal(stale, repository);
+});

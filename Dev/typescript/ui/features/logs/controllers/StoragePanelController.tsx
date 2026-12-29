@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { CleanupPanelController } from './CleanupPanelController.tsx';
 
 import { formatLogCount } from '#core/domain/runs/logs.ts';
 import { inspectStorage, maintainHistory } from '#core/infrastructure/tauri/commands/logs.ts';
@@ -29,7 +30,7 @@ function Usage({ title, folder }: { title: string; folder: FolderUsage }) {
 
 type Preview = { report: StorageReport; keep: number } | { complete: true };
 
-export function StoragePanelController({ target }: { target: LogPanelProps['storageTarget'] }) {
+export function StoragePanelController({ target, busy }: { target: LogPanelProps['storageTarget']; busy: boolean }) {
   const [count, setCount] = useState('10');
   const { data, pending, error, request, clear } = useInspectionRequest<Preview>();
   const keep = Number(count);
@@ -70,7 +71,7 @@ export function StoragePanelController({ target }: { target: LogPanelProps['stor
         : !target ? 'Select a saved job with two directly accessible folders.'
           : !valid ? 'Keep at least two complete versions. Enter a whole number.'
             : data && 'complete' in data ? 'History maintenance complete. Run Compare again before applying file changes.'
-              : target.shared ? 'Only older shared history can be compacted. File versions, trash and unfinished transfers are preserved.'
+              : target.shared ? 'History compaction keeps recovery files and transfers. Manage those separately below.'
                 : 'Inspect both folders for file versions, trash and unfinished transfers.')}</p>
       {report && history && <>
         {target?.shared && <article className="check-result storage-preview" aria-live="polite">
@@ -81,7 +82,7 @@ export function StoragePanelController({ target }: { target: LogPanelProps['stor
               : formatLogCount(history.versions - history.compacted, 'full version') + '. Each compacted version keeps its identifier for offline devices.'}</p>
           </div>
           {approval && <button type="button" className="btn" onClick={apply} disabled={pending}>
-            {repair ? 'Apply history repair' : 'Apply cleanup'}
+            {repair ? 'Apply history repair' : 'Compact history'}
           </button>}
         </article>}
         <div className="storage-grid">
@@ -94,6 +95,7 @@ export function StoragePanelController({ target }: { target: LogPanelProps['stor
           {report.missing_examples.map((path, i) => <code key={i}>{path}</code>)}
         </details>}
       </>}
+      {target && <CleanupPanelController target={target.owner} busy={busy || pending} onApplied={clear} />}
     </div>
   );
 }

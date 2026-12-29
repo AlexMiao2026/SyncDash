@@ -38,7 +38,7 @@ impl PartialStage {
             .map_err(|_| invalid())
     }
 
-    pub(super) fn local_identity(&self) -> VfsResult<(u64, u64)> {
+    pub(crate) fn local_identity(&self) -> VfsResult<(u64, u64)> {
         self.local_identity.ok_or_else(invalid)
     }
 }

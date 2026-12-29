@@ -283,6 +283,29 @@ pub enum Cmd {
         #[arg(long, value_name = "CHOICE_ID")]
         apply: Option<String>,
     },
+    /// Preview job-scoped recovery retention. File removal needs the exact preview ID.
+    Cleanup {
+        job: String,
+        #[arg(long, default_value_t = 0)]
+        target_index: usize,
+        /// Zero disables the age limit.
+        #[arg(long, default_value_t = 30)]
+        days: u32,
+        /// Zero disables the storage limit.
+        #[arg(long, default_value_t = 0)]
+        max_mib: u32,
+        #[arg(long, default_value_t = 5)]
+        keep_latest: u32,
+        /// Also approve cleanup after successful syncs of this saved target.
+        #[arg(long)]
+        automatic: bool,
+        /// Show the local automatic policy without connecting to the folders.
+        #[arg(long, conflicts_with = "apply")]
+        status: bool,
+        /// Apply the exact preview. Use "disable" to revoke automatic cleanup offline.
+        #[arg(long, value_name = "PREVIEW_ID_OR_DISABLE")]
+        apply: Option<String>,
+    },
     /// Inspect storage and preview shared history maintenance without changing files.
     Storage {
         job: String,

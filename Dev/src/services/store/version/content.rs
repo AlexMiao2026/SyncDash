@@ -87,3 +87,16 @@ pub(super) fn parent_directory(path: &RootRelativePath) -> RootRelativeDir {
     RootRelativeDir::try_from(crate::foundation::path::parent(path.as_str()).unwrap_or(""))
         .expect("a validated relative path has a valid parent")
 }
+
+/// One compact recipe per displaced base survives a crash before the final index.
+pub(super) fn recovery_path(
+    id: &crate::foundation::path::EntryName,
+    path: &RootRelativePath,
+) -> std::io::Result<RootRelativePath> {
+    let digest = blake3::hash(path.as_str().as_bytes());
+    relative_path(format!(
+        "{}/{}/recipe-{digest}.json",
+        crate::foundation::names::VERSION_STORE_DIR,
+        id.as_str()
+    ))
+}

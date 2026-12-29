@@ -18,9 +18,8 @@ use crate::obs::progress::{PhaseProgress, RunCtx};
 
 /// Execution environment shared by the worker threads. All counters are atomic and writers sit behind locks — a worker only borrows &Shared.
 pub(in crate::pipeline::apply) struct Shared<'a> {
-    pub(in crate::pipeline::apply) recording: bool,
+    pub(in crate::pipeline::apply) undo: Option<&'a dyn super::super::UndoWriter>,
     pub(in crate::pipeline::apply) retention_ms: u64,
-    pub(in crate::pipeline::apply) changes: Mutex<Vec<crate::model::undo::Change>>,
     pub(in crate::pipeline::apply) budget: super::pacing::Budget,
     pub(in crate::pipeline::apply) published: Option<&'a Mutex<super::super::PublishedCopies>>,
     pub(in crate::pipeline::apply) opt: &'a ApplyOptions,
@@ -83,10 +82,16 @@ impl<'a> Shared<'a> {
         &self,
         pp: &PhaseProgress<'_>,
     ) -> std::io::Result<()> {
+        if let Some(undo) = self.undo {
+            undo.check()?;
+        }
         self.lease.checkpoint(pp)
     }
 
     pub(in crate::pipeline::apply) fn check_before_mutation(&self) -> std::io::Result<()> {
+        if let Some(undo) = self.undo {
+            undo.check()?;
+        }
         self.lease.check_before_mutation()
     }
 

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::WorkCoverage;
 use crate::fs::vfs::Vfs;
 use crate::job::SingleTargetJob;
-use crate::model::table::TableArtifact;
+use crate::model::{plan::HistoryRevision, table::TableArtifact};
 use crate::obs::progress::RunCtx;
 use crate::pipeline::scan::vfs::incremental;
 use crate::run::{resolve_root, CompareOutcome};
@@ -20,15 +20,31 @@ pub struct Snapshots {
 
 struct Baseline {
     binding: (String, String, String),
+    revision: Option<HistoryRevision>,
     source: TableArtifact,
     target: TableArtifact,
     pending: BTreeSet<String>,
 }
 
 pub(in crate::run) struct Update {
+    pub revision: Option<HistoryRevision>,
     pub source: TableArtifact,
     pub target: TableArtifact,
     pub paths: BTreeSet<String>,
+}
+
+fn established(head: &HistoryRevision) -> bool {
+    head.source_ledger.is_some()
+        && head.target_ledger.is_some()
+        && head.source_ledger != head.target_ledger
+        && head.head.is_some()
+        && head.repair.is_none()
+}
+
+impl Update {
+    pub(in crate::run) fn matches(&self, current: Option<&HistoryRevision>) -> bool {
+        current == self.revision.as_ref() && current.is_none_or(established)
+    }
 }
 
 fn binding(root: &Arc<dyn Vfs>) -> String {
@@ -61,7 +77,7 @@ impl Snapshots {
         );
         let opt = crate::run::effective_scan_opts(config, &source, &target);
         let eligible = matches!(config.rigor.as_str(), "fast" | "balanced" | "quick")
-            && (!opt.hash || opt.use_cache);
+            && (config.shared_history || !opt.hash || opt.use_cache);
         let update = match (prior, coverage) {
             (Some(mut base), WorkCoverage::IncrementalEligible { changed_paths })
                 if eligible && base.binding == binding =>
@@ -71,6 +87,7 @@ impl Snapshots {
                 (base.pending.len() <= crate::fs::watch::journal::MAX_PATHS
                     && !base.pending.is_empty())
                 .then_some(Update {
+                    revision: base.revision,
                     source: base.source,
                     target: base.target,
                     paths: base.pending,
@@ -79,7 +96,9 @@ impl Snapshots {
             _ => None,
         };
         let result = crate::run::local::compare_watched(config, &source, &target, ctx, update)?;
+        let revision = result.plan.header.shared_history.as_ref();
         if eligible
+            && (!config.shared_history || revision.is_some_and(established))
             && result
                 .source
                 .entries
@@ -98,6 +117,7 @@ impl Snapshots {
                 .collect();
             self.baseline = Some(Baseline {
                 binding,
+                revision: revision.cloned(),
                 source: result.source.clone(),
                 target: result.target.clone(),
                 pending,

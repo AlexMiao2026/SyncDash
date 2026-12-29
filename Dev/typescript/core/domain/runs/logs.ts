@@ -35,7 +35,7 @@ export interface LogRow {
 }
 
 export function formatLogCount(value: number, unit: 'file' | 'record' | 'interruption' | 'item' | 'error' | 'warning'
-  | 'stage' | 'older version' | 'earlier version' | 'full version') {
+  | 'undo record' | 'trash file' | 'version' | 'rejected stage' | 'stage' | 'older version' | 'earlier version' | 'full version') {
   return formatCount(value) + ' ' + unit + (value === 1 ? '' : 's');
 }
 

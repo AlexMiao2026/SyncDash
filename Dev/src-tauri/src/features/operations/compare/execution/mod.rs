@@ -4,8 +4,11 @@ mod publication;
 
 use std::sync::Arc;
 
+use crate::features::operations::authorization::compare::CompareAuthorization;
+use crate::features::operations::lifecycle::lease::RunCommandLease;
+use crate::features::operations::queue::ActiveJob;
 use syncdash::run;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 use crate::contracts::compare::CompareWorkspaceSnapshotDto;
 use crate::features::autoscan::controller::AutoScanController;
@@ -40,6 +43,61 @@ pub(crate) async fn compare_job(
 ) -> Result<CompareWorkspaceSnapshotDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let authorization = authorizations.consume_compare_authorization(&authorization_token)?;
+        let command = lifecycle.command_lease();
+        Session {
+            app,
+            results,
+            events,
+            authorizations,
+            autoscan,
+        }
+        .execute(authorization, command.as_ref().map_err(Clone::clone), None)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+struct Session {
+    app: tauri::AppHandle,
+    results: Arc<CompareResultRepository>,
+    events: Arc<RunEventRepository>,
+    authorizations: Arc<OperationAuthorizationStore>,
+    autoscan: Arc<AutoScanController>,
+}
+
+pub(in crate::features::operations) fn scheduled(
+    app: &tauri::AppHandle,
+    command: &RunCommandLease,
+    authorization: CompareAuthorization,
+    job: &ActiveJob<'_>,
+) -> Result<CompareWorkspaceSnapshotDto, String> {
+    Session {
+        app: app.clone(),
+        results: app.state::<Arc<CompareResultRepository>>().inner().clone(),
+        events: app.state::<Arc<RunEventRepository>>().inner().clone(),
+        authorizations: app
+            .state::<Arc<OperationAuthorizationStore>>()
+            .inner()
+            .clone(),
+        autoscan: app.state::<Arc<AutoScanController>>().inner().clone(),
+    }
+    .execute(authorization, Ok(command), Some(job))
+}
+
+impl Session {
+    fn execute(
+        self,
+        authorization: CompareAuthorization,
+        admission: Result<&RunCommandLease, String>,
+        queued: Option<&ActiveJob<'_>>,
+    ) -> Result<CompareWorkspaceSnapshotDto, String> {
+        let Self {
+            app,
+            results,
+            events,
+            authorizations,
+            autoscan,
+        } = self;
         let auto_scan_permit = authorization.auto_scan_permit().cloned();
         let mut auto_scan_terminal =
             AutoScanCompareTerminalGuard::new(autoscan.clone(), auto_scan_permit.clone());
@@ -48,7 +106,7 @@ pub(crate) async fn compare_job(
                 let _ = autoscan.terminalize_permitted_verification(permit, terminal);
             }
         };
-        let command = match lifecycle.command_lease() {
+        let command = match admission {
             Ok(command) => command,
             Err(message) => {
                 terminalize_auto_scan(AutoScanVerificationTerminal::Failed(message.clone()));
@@ -65,6 +123,9 @@ pub(crate) async fn compare_job(
         let _capabilities = match run::compare_capabilities(&target.target_job) {
             Ok(capabilities) => capabilities,
             Err(error) => {
+                if let Some(job) = queued {
+                    job.compare_failure(&error);
+                }
                 let terminal = verification_terminal_from_io(&error);
                 let message = format_run_io_error(error);
                 terminalize_auto_scan(terminal);
@@ -96,6 +157,9 @@ pub(crate) async fn compare_job(
                 return Err(message);
             }
         };
+        if let Some(job) = queued {
+            job.attach(active_run.control())?;
+        }
         let run_id = active_run.run_id();
         let execution_scope = CompareScope::new(
             &target.registered_job.job_id,
@@ -151,6 +215,11 @@ pub(crate) async fn compare_job(
         let ts_ms = syncdash::foundation::time::now_ms() as i64;
         let result = match &auto_scan_permit {
             Some(permit) => autoscan.compare(permit, &target.job_name, &target.target_job, &ctx),
+            // A schedule has no continuous watcher cursor. Use the same
+            // uncached verification as an AutoScan bootstrap on every launch.
+            None if queued.is_some() => {
+                run::watch::snapshots::Snapshots::default().compare(&target.target_job, None, &ctx)
+            }
             None => run::compare(&target.job_name, &target.target_job, &ctx),
         };
         syncdash::run::history::compare_summary(
@@ -175,6 +244,9 @@ pub(crate) async fn compare_job(
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => {
+                if let Some(job) = queued {
+                    job.compare_failure(&error);
+                }
                 let terminal = verification_terminal_from_io(&error);
                 let message = format_run_io_error(error);
                 terminalize_failure(terminal, &message);
@@ -228,7 +300,5 @@ pub(crate) async fn compare_job(
             publication.workspace.execution_status.clone(),
         );
         Ok(publication.workspace)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    }
 }

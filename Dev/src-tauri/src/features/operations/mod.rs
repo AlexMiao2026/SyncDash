@@ -8,4 +8,5 @@ pub(crate) mod events;
 pub(crate) mod execution;
 pub(crate) mod lifecycle;
 mod projection;
+pub(crate) mod queue;
 mod target;

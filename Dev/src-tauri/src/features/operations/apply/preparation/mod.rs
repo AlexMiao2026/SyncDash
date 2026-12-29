@@ -7,4 +7,4 @@ mod retained;
 pub(super) use preflight::{
     apply_facts, apply_review_messages, build_apply_review, require_clean_autoscan_health,
 };
-pub(super) use retained::{prepare_apply, prepare_autoscan_apply};
+pub(super) use retained::{prepare_apply, prepare_autoscan_apply, prepare_scheduled_apply};

@@ -115,7 +115,7 @@ export type AutoScanPublicationOrigin = Extract<CompareActivityOrigin, { kind: '
 
 export interface StagedCompareCandidate {
   workspace: CompareWorkspace;
-  origin: AutoScanPublicationOrigin;
+  origin: AutoScanPublicationOrigin | { kind: 'queue' };
 }
 
 export interface AutoScanPublicationCursor {

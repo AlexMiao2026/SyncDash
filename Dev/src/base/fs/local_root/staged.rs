@@ -200,6 +200,16 @@ impl Drop for LocalStagedFile {
 }
 
 impl super::LocalRoot {
+    pub(crate) fn matches_partial(
+        &self,
+        temporary: &crate::foundation::path::RootRelativePath,
+        expected: (u64, u64),
+    ) -> std::io::Result<bool> {
+        let file = self.open_read(temporary)?;
+        let (id, links) = super::identity::file_details(&file)?;
+        Ok((id.device, id.file) == expected && links == 1)
+    }
+
     pub(crate) fn reopen_staged(
         &self,
         destination: &crate::foundation::path::RootRelativePath,

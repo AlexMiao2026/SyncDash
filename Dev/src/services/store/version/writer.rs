@@ -9,7 +9,7 @@
 //! Every write re-checks the lease. A preservation that lands after the lease is gone is writing
 //! into a root another process now owns.
 
-use std::io::Write;
+use std::io::{Read, Write};
 
 use super::content::{
     capability_mtime_ms, file_mtime_ms, hash_local_file, invalid_data, parent_directory,
@@ -30,6 +30,12 @@ pub struct VersionWriter {
     pub(super) entries: Vec<PreservedEntry>,
     pub(super) bytes: u64,
     pub(super) has_unindexed_payload: bool,
+}
+
+fn pending_recipe(entry: &PreservedEntry) -> std::io::Result<Vec<u8>> {
+    let bytes = serde_json::to_vec(entry)?;
+    validate_version_metadata_size(&bytes, "recovery recipe")?;
+    Ok(bytes)
 }
 
 impl VersionWriter {
@@ -186,21 +192,13 @@ impl VersionWriter {
                     "version payload byte count overflowed while preserving a reverse delta",
                 )
             })?;
-            staged.seal(fsync)?;
+            staged.seal(true)?;
             staged.commit_noreplace()?;
             self.has_unindexed_payload = true;
-            checkpoint()?;
-            self.root.remove_open_file(
-                rel,
-                opened_original
-                    .as_ref()
-                    .expect("regular entries retain an opened original"),
-            )?;
             let regular_metadata = regular_metadata.expect("regular metadata was collected above");
             let old_mtime_ms = file_mtime_ms(&regular_metadata)?;
             let old_mode = crate::fs::meta::standard_unix_mode(&regular_metadata);
-            self.bytes = updated_bytes;
-            self.entries.push(PreservedEntry {
+            let entry = PreservedEntry {
                 relative_path: rel.clone(),
                 payload_kind: VersionPayloadKind::ReverseDelta,
                 reason: reason.into(),
@@ -210,7 +208,26 @@ impl VersionWriter {
                 old_mode,
                 new_hash: Some(new_chunks.hash),
                 recipe: Some(recipe),
-            });
+            };
+            // The delta blob alone cannot reconstruct the original after a crash.
+            let recipe_path = super::content::recovery_path(&self.id, rel)?;
+            checkpoint()?;
+            let mut pending = self.root.create_staged(&recipe_path)?;
+            pending.write_all(&pending_recipe(&entry)?)?;
+            pending.seal(true)?;
+            checkpoint()?;
+            pending.commit_noreplace()?;
+            self.root.sync_parent(&blob_path)?;
+            self.root.sync_parent(&recipe_path)?;
+            checkpoint()?;
+            self.root.remove_open_file(
+                rel,
+                opened_original
+                    .as_ref()
+                    .expect("regular entries retain an opened original"),
+            )?;
+            self.bytes = updated_bytes;
+            self.entries.push(entry);
             self.has_unindexed_payload = false;
             if fsync {
                 self.root.sync_parent(rel)?;
@@ -360,6 +377,24 @@ impl VersionWriter {
         index_write.seal(fsync)?;
         checkpoint()?;
         index_write.commit()?;
+        for entry in self
+            .entries
+            .iter()
+            .filter(|e| e.payload_kind == VersionPayloadKind::ReverseDelta)
+        {
+            let path = super::content::recovery_path(&self.id, &entry.relative_path)?;
+            let expected = pending_recipe(entry)?;
+            let file = self.root.open_read(&path)?;
+            let mut observed = Vec::new();
+            (&file)
+                .take(expected.len() as u64 + 1)
+                .read_to_end(&mut observed)?;
+            if observed != expected {
+                return Err(invalid_data("Recovery recipe changed before finalization"));
+            }
+            checkpoint()?;
+            self.root.remove_open_file(&path, &file)?;
+        }
         Ok(Some(self.id.into_string()))
     }
 }

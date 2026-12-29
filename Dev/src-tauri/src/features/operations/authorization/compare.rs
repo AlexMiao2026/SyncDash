@@ -7,6 +7,7 @@ use super::target::JobTargetRevision;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum CompareOrigin {
     Interactive,
+    Scheduled,
     AutoScan(AutoScanComparePermit),
 }
 
@@ -27,7 +28,7 @@ impl CompareAuthorization {
 
     pub(crate) fn auto_scan_permit(&self) -> Option<&AutoScanComparePermit> {
         match &self.origin {
-            CompareOrigin::Interactive => None,
+            CompareOrigin::Interactive | CompareOrigin::Scheduled => None,
             CompareOrigin::AutoScan(permit) => Some(permit),
         }
     }

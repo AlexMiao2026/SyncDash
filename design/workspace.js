@@ -46,12 +46,47 @@ for (const button of panels) button.onclick = () => {
     other.setAttribute('aria-pressed', String(other === button));
     find('#' + other.dataset.inspect).hidden = other !== button;
   }
-  find('#check-inspection').hidden = ['events', 'snapshots', 'storage', 'undo', 'pairing'].includes(button.dataset.inspect);
-  find('#reload-inspection').hidden = ['snapshots', 'storage', 'undo', 'pairing'].includes(button.dataset.inspect);
+  find('#check-inspection').hidden = ['events', 'snapshots', 'storage', 'undo', 'pairing', 'queue'].includes(button.dataset.inspect);
+  find('#reload-inspection').hidden = ['snapshots', 'storage', 'undo', 'pairing', 'queue'].includes(button.dataset.inspect);
   find('#check-inspection').textContent = button.dataset.inspect === 'connections' ? 'Test connection' : 'Check sizes';
   find('.inspection-notice').textContent = '';
 };
 find('#keep-count').oninput = () => { find('#usage').hidden = true; };
+function queueExample(name, priority, kind) {
+  const card = document.createElement('article');
+  card.className = 'check-result storage-preview';
+  const summary = document.createElement('strong');
+  const controls = document.createElement('div');
+  controls.className = 'inspection-actions';
+  const pause = document.createElement('button');
+  const remove = document.createElement('button');
+  pause.className = remove.className = 'btn';
+  let paused = false;
+  function show() {
+    summary.textContent = [name, kind, priority, paused ? 'Paused' : 'Waiting'].join(' · ');
+    pause.textContent = paused ? 'Resume' : 'Pause';
+  }
+  pause.onclick = () => { paused = !paused; show(); };
+  remove.textContent = 'Remove';
+  remove.onclick = () => card.remove();
+  controls.append(pause, remove);
+  card.append(summary, controls);
+  show();
+  find('#queue-items').append(card);
+}
+queueExample('Project files', 'High', 'Compare');
+for (const id of ['queue-add', 'queue-sync']) find('#' + id).onclick = () =>
+  queueExample('Windows studio', find('#queue-priority').value, id === 'queue-add' ? 'Compare' : 'Sync');
+find('#retention-form').oninput = () => { find('#retention-report').hidden = true; };
+find('#retention-preview').onclick = () => {
+  find('#retention-report').hidden = false;
+  find('#retention-confirm').textContent = find('#retention-auto').checked ? 'Apply and enable automatic cleanup' : 'Apply cleanup';
+};
+find('#retention-confirm').onclick = () => {
+  find('#retention-report').hidden = true;
+  find('#retention-status').textContent = find('#retention-auto').checked ? 'Automatic cleanup on' : 'Automatic cleanup off';
+  demo('Cleaned 128 MiB');
+};
 find('#inspect-storage').onclick = () => {
   const keep = find('#keep-count');
   if (!keep.reportValidity() || !keep.value) return;

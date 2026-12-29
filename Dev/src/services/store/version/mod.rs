@@ -16,6 +16,7 @@
 
 mod content;
 mod model;
+mod owned;
 mod restore;
 mod retention;
 mod writer;
@@ -24,7 +25,9 @@ mod writer;
 mod tests;
 
 pub use model::{PreservedEntry, VersionIndexEntry, VersionManifest, VersionPayloadKind};
+pub(crate) use owned::review_owned;
 pub(crate) use restore::replay_delta;
 pub use restore::restore;
+pub(crate) use retention::{index_digest, unlist_verified};
 pub use retention::{list, prune};
 pub use writer::VersionWriter;

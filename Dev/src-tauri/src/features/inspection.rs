@@ -148,3 +148,19 @@ pub(crate) async fn pairing_preview(
     .await
     .map_err(|e| e.to_string())?
 }
+
+pub(crate) async fn cleanup_policy(
+    target: InspectionTarget,
+) -> Result<Option<run::undo::retention::CleanupPolicy>, String> {
+    saved(target, run::undo::retention::current).await
+}
+
+pub(crate) async fn preview_cleanup(
+    target: InspectionTarget,
+    policy: run::undo::retention::CleanupPolicy,
+) -> Result<run::undo::retention::CleanupPreview, String> {
+    saved(target, move |job| {
+        run::undo::retention::preview(job, policy)
+    })
+    .await
+}

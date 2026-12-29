@@ -34,7 +34,7 @@ type CompareWorkspaceRepositoryAction =
   }
   | { type: 'scope_restore_failed'; scopeKey: CompareScopeKey; requestId: number; error: string }
   | {
-    type: 'manual_compare_published';
+    type: 'manual_compare_published' | 'queue_compare_published';
     snapshot: CompareWorkspaceSnapshotDto;
     preferences?: CompareWorkspacePreferences;
   }
@@ -80,7 +80,7 @@ import { createScopeWorkspace, promoteScope, replaceExactWorkspace, replaceExecu
 import { beginExactWorkspaceLookup, completeExactWorkspaceLookup } from './repository/lookup.ts';
 import { expireJobExecution } from './repository/lifecycle.ts';
 import { forgetRetainedResult } from './repository/forget.ts';
-import { completeScopeRestoration, publishAutoScanWorkspace, publishManualWorkspace } from './repository/publication.ts';
+import { completeScopeRestoration, publishBackgroundWorkspace, publishManualWorkspace } from './repository/publication.ts';
 
 export type CompareWorkspaceAction = CompareWorkspaceRepositoryAction | CompareWorkspaceReviewAction;
 
@@ -132,12 +132,14 @@ export function reduceCompareWorkspaces(
         action.snapshot,
         action.preferences ?? defaultCompareWorkspacePreferences,
       );
+    case 'queue_compare_published':
     case 'autoscan_compare_published':
-      return publishAutoScanWorkspace(
+      return publishBackgroundWorkspace(
         repository,
         action.snapshot,
-        action.generation,
-        action.ticketId,
+        action.type === 'autoscan_compare_published'
+          ? { kind: 'auto_scan', generation: action.generation, ticketId: action.ticketId }
+          : { kind: 'queue' },
         action.preferences ?? defaultCompareWorkspacePreferences,
       );
     case 'candidate_adopted':

@@ -264,17 +264,40 @@ pub(super) fn load_restore_entries(
     version: &EntryName,
     files: &[String],
 ) -> std::io::Result<Vec<ValidatedRestoreEntry>> {
+    load_entries(root, version, files, None)
+}
+
+pub(super) fn load_entries(
+    root: &LocalRoot,
+    version: &EntryName,
+    files: &[String],
+    undo_path: Option<&RootRelativePath>,
+) -> std::io::Result<Vec<ValidatedRestoreEntry>> {
     let manifest_path = relative_path(format!(
         "{}/{}/manifest.json",
         crate::foundation::names::VERSION_STORE_DIR,
         version.as_str()
     ))?;
-    let manifest: VersionManifest = serde_json::from_slice(&read_version_metadata(
-        root,
-        &manifest_path,
-        "version manifest",
-    )?)
-    .map_err(|error| invalid_data(format!("invalid version manifest: {error}")))?;
+    let manifest: VersionManifest =
+        match read_version_metadata(root, &manifest_path, "version manifest") {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|error| invalid_data(format!("invalid version manifest: {error}")))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && undo_path.is_some() => {
+                let path = super::super::content::recovery_path(version, undo_path.unwrap())?;
+                let bytes = read_version_metadata(root, &path, "recovery recipe")?;
+                let entry: PreservedEntry = serde_json::from_slice(&bytes)?;
+                if entry.payload_kind != VersionPayloadKind::ReverseDelta {
+                    return Err(invalid_data("Invalid interrupted recovery recipe"));
+                }
+                VersionManifest {
+                    id: version.clone(),
+                    ts_ms: 0,
+                    host: String::new(),
+                    entries: vec![entry],
+                }
+            }
+            Err(error) => return Err(error),
+        };
     if manifest.id != *version {
         return Err(invalid_data(format!(
             "version manifest id {:?} does not match requested version {:?}",

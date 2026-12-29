@@ -218,10 +218,25 @@ pub(super) fn execute(
         None
     };
 
+    if let Some(writer) = undo {
+        if let Err(error) = lease_guard
+            .check_before_mutation()
+            .and_then(|_| writer.begin())
+        {
+            pp.error("", "start-undo", "", &error.to_string());
+            crate::log_error!("apply", "Cannot start the undo journal: {error}");
+            let errors = 1 + lease_guard.finish(&pp);
+            pp.fail();
+            return ApplyOutcome {
+                skipped: ops.len() as u64,
+                errors,
+                ..Default::default()
+            };
+        }
+    }
     let retention_ms = crate::foundation::time::now_ms();
     let sh = Shared {
-        recording: undo.is_some(),
-        changes: Mutex::default(),
+        undo,
         retention_ms,
         budget: super::execute::pacing::Budget::new(source.as_ref(), target.as_ref()),
         published,
@@ -385,9 +400,8 @@ pub(super) fn execute(
     );
     let done = acc.done.load(Ordering::Relaxed);
     if let Some(undo) = undo {
-        let changes = sh.changes.into_inner().unwrap();
-        if !changes.is_empty() && lease_healthy_for_wrapup {
-            if let Err(error) = undo.save(changes, &|| lease_guard.check_before_mutation()) {
+        if lease_healthy_for_wrapup {
+            if let Err(error) = undo.save(&|| lease_guard.check_before_mutation()) {
                 pp.error("", "save-undo", "", &error.to_string());
                 crate::log_error!("apply", "Could not save the run's undo record: {error}");
                 acc.errors.fetch_add(1, Ordering::Relaxed);

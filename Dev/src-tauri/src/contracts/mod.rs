@@ -5,4 +5,5 @@ pub(crate) mod events;
 pub(crate) mod jobs;
 pub(crate) mod operations;
 pub(crate) mod paths;
+pub(crate) mod queue;
 pub(crate) mod settings;

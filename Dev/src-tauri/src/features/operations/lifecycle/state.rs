@@ -20,6 +20,7 @@ pub(super) struct LifecycleState {
     pub(super) pending_progress_launch: Option<PendingProgressLaunch>,
     pub(super) progress_window_closing: bool,
     pub(super) commands_in_flight: u64,
+    pub(super) background_reserved: bool,
     pub(super) registry_mutation_in_progress: bool,
     pub(super) post_run_power_action_grant: Option<u64>,
     pub(super) next_run_id: u64,
