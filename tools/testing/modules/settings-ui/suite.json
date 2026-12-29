@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "settings-ui",
+  "paths": [
+    "Dev/typescript/ui/features/settings/**"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-settings-authority"
+  ],
+  "also": [
+    "desktop:features::settings::",
+    "core:store::settings::"
+  ]
+}

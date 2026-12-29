@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "adapter",
+  "paths": [
+    "tools/builder/src/**",
+    "tools/builder/cleanup.toml",
+    "tools/builder/project.toml",
+    "builder.command",
+    "builder.bat"
+  ],
+  "tier": 1,
+  "checks": [
+    "review",
+    "adapter"
+  ],
+  "also": [],
+  "separate": [
+    "delivery"
+  ]
+}

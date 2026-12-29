@@ -1,9 +1,23 @@
 {
   "version": 1,
   "project": "syncdash",
-  "defaultTarget": {"macos": "dist", "windows": "dist"},
+  "defaultTarget": {
+    "macos": "dist",
+    "windows": "dist"
+  },
   "test": {
-    "node": {"type": "choice", "values": ["edit", "commit", "push"], "default": "edit"},
-    "paths": {"type": "strings", "allowEmpty": false}
+    "node": {
+      "type": "choice",
+      "values": [
+        "edit",
+        "commit",
+        "push"
+      ],
+      "default": "edit"
+    },
+    "paths": {
+      "type": "strings",
+      "allowEmpty": false
+    }
   }
 }

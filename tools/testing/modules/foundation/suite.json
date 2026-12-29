@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "foundation",
+  "paths": [
+    "Dev/src/base/foundation/**"
+  ],
+  "tier": 1,
+  "checks": [
+    "core-foundation"
+  ],
+  "also": [
+    "core:fs::local_root::",
+    "core:run::local::"
+  ]
+}

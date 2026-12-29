@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "id": "maintenance",
+  "paths": [
+    "Dev/src/application/run/undo/**",
+    "Dev/src/base/model/undo.rs",
+    "Dev/src/application/run/archive/shared/pairing/**",
+    "Dev/src/shell/cli/commands/history/maintenance.rs",
+    "Dev/src-tauri/src/features/maintenance.rs",
+    "Dev/src-tauri/src/ipc/commands/jobs/maintenance.rs",
+    "Dev/typescript/core/infrastructure/tauri/commands/maintenance.ts",
+    "Dev/typescript/ui/features/logs/controllers/UndoPanelController.tsx",
+    "Dev/typescript/ui/features/logs/controllers/PairingPanelController.tsx"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-run-undo",
+    "core-run-archive-shared",
+    "cli"
+  ],
+  "also": [
+    "desktop:ipc::tests::",
+    "desktop:features::operations::lifecycle::",
+    "ui:execution-safety",
+    "ui:request-fence",
+    "audit:ipc-capabilities",
+    "typecheck"
+  ],
+  "separate": [
+    "native-window",
+    "live-sftp"
+  ]
+}

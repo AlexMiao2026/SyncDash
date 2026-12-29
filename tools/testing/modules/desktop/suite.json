@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "desktop",
+  "paths": [
+    "Dev/src-tauri/src/app.rs",
+    "Dev/src-tauri/src/main.rs",
+    "Dev/src-tauri/src/window.rs",
+    "Dev/src-tauri/src/features/mod.rs",
+    "Dev/src-tauri/src/secure_random.rs",
+    "Dev/src-tauri/tauri.conf.json"
+  ],
+  "tier": 2,
+  "checks": [
+    "desktop-ipc-tests",
+    "desktop-secure_random-tests",
+    "audit-ipc-capabilities"
+  ],
+  "also": [
+    "desktop:features::operations::lifecycle::",
+    "ui:operation-protocol",
+    "ui:execution-safety"
+  ],
+  "separate": [
+    "native-window"
+  ]
+}

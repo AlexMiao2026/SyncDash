@@ -73,7 +73,7 @@ appending the relevant paths from `Script/tests/`. Check that the selected cases
 | Area | Focused checks | Expected behavior |
 | --- | --- | --- |
 | Jobs and roots | `job-registry.test.mts`, `root-editor.test.mts` | Selection follows stable identity. Failed saves preserve drafts. |
-| Compare and review | `compare-workspace.test.mts`, `run-scope.test.mts`, `virtual-geometry.test.mts` | Each target retains its review. Filters fail closed. View order leaves execution order intact. |
+| Compare and review | `compare-workspace*.test.mts`, `run-scope.test.mts`, `virtual-geometry.test.mts` | Each target retains its review. Filters fail closed. View order leaves execution order intact. |
 | AutoScan and Apply | `autoscan.test.mts`, `execution-safety.test.mts`, `operation-protocol.test.mts` | Stale events and unapproved writes are rejected. |
 | Progress | `progress.test.mts`, `post-run-power-action.test.mts` | Replay preserves phase boundaries, active SSH transfers and retry state. Resumed bytes never inflate transfer rates. Hidden graphs stop drawing and refresh on return. Power actions need a grant for the completed run. |
 | Retained evidence | `cargo test -p syncdash-desktop compare::evidence::repository::tests` | Expiry preserves evidence. Forget affects only the exact result. |

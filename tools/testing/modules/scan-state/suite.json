@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "scan-state",
+  "paths": [
+    "Dev/src/services/store/hashcache.rs",
+    "Dev/src/services/store/localid/**",
+    "Dev/src/services/store/mtimefix.rs",
+    "Dev/src/services/store/scan_state/**"
+  ],
+  "tier": 1,
+  "checks": [
+    "core-store-hashcache",
+    "core-store-localid",
+    "core-store-mtimefix",
+    "core-store-scan_state"
+  ],
+  "also": [
+    "core:pipeline::scan::",
+    "core:run::local::"
+  ]
+}

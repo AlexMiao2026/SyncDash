@@ -126,3 +126,36 @@ test('frontend publication checks the generated webviews even when dist was forg
   }
   assert.ok(!select(matrix, { stage: 'iterate', paths: [logs] }).checks.includes('audit:frontend-dist'));
 });
+
+test('workspace consumers retain all behavior groups and a changed child still selects itself', () => {
+  const files = ['candidates', 'execution', 'filters', 'lookup'];
+  const selectors = ['ui:compare-workspace', ...files.map(name => 'ui:compare-workspace-' + name)];
+  for (const path of ['Script/tests/compare-workspace.test.mts', 'Script/tests/compareWorkspaceFixtures.mts', scope]) {
+    const { checks } = select(matrix, { paths: [path], stage: 'handoff' });
+    for (const selector of selectors) assert.ok(checks.includes(selector), path + ' requires ' + selector);
+  }
+  for (const name of files) {
+    const paths = ['Script/tests/compare-workspace-' + name + '.test.mts'];
+    assert.deepEqual(select(matrix, { paths, stage: 'iterate' }).checks, ['ui:compare-workspace-' + name]);
+  }
+  const invalid = structuredClone(matrix);
+  invalid.nodeGroups = { 'ui:compare-workspace': ['ui:compare-workspace'] };
+  assert.throws(() => parseMatrix(invalid), /Invalid Node group/);
+});
+
+test('Apply fixtures keep the integration floor and history still selects only the ledger', () => {
+  const apply = select(matrix, { paths: ['tests/apply_ops/move_failures.rs'], stage: 'handoff' });
+  assert.equal(apply.level, 2);
+  assert.ok(apply.checks.includes('integration:apply_ops'));
+  const history = select(matrix, { paths: ['Dev/src/application/run/history/migration.rs'], stage: 'handoff' });
+  assert.ok(history.checks.includes('integration:apply_ops#ledger_'));
+  assert.ok(!history.checks.includes('integration:apply_ops'));
+});
+
+test('suite changes require review and preserve the previous acceptance examples', () => {
+  const paths = ['tools/testing/modules/testing/suite.json'];
+  const plan = checkpoint(matrix, { ...changes, paths, previousMatrix: matrix }, options([]));
+  assert.ok(plan.required.some(reason => reason.includes('--reviewed')));
+  assert.ok(plan.checks.includes('audit:testing-policy'));
+  assert.ok(plan.checks.includes('typecheck'));
+});

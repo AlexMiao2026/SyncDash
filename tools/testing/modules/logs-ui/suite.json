@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "logs-ui",
+  "paths": [
+    "Dev/typescript/ui/features/logs/**",
+    "Dev/typescript/core/domain/runs/logs.ts",
+    "Dev/typescript/core/domain/runs/connections.ts"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-log-parsing"
+  ],
+  "also": [
+    "core:run::history::",
+    "core:obs::logging::",
+    "ui:request-fence"
+  ]
+}

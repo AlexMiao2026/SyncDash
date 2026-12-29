@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "visual",
+  "paths": [
+    "design/**",
+    "Script/visual/**"
+  ],
+  "tier": 0,
+  "checks": [
+    "review"
+  ],
+  "also": [],
+  "separate": [
+    "visual"
+  ]
+}

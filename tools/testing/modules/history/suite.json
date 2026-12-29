@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "history",
+  "paths": [
+    "Dev/src/application/run/history/**",
+    "Dev/src/services/obs/logging.rs",
+    "Dev/src/shell/cli/commands/history/**",
+    "Dev/src-tauri/src/ipc/commands/logs/**",
+    "Dev/src-tauri/src/features/inspection.rs"
+  ],
+  "tier": 1,
+  "checks": [
+    "core-run-history",
+    "core-obs-logging"
+  ],
+  "also": [
+    "ui:log-parsing",
+    "integration:apply_ops#ledger_",
+    "desktop:features::operations::events::"
+  ]
+}

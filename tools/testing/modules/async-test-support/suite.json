@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "async-test-support",
+  "paths": [
+    "Script/tests/asyncSettlement.mts"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-status-authority",
+    "ui-zoom-preference"
+  ],
+  "also": []
+}

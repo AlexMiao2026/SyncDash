@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "id": "local-files",
+  "paths": [
+    "Dev/src/base/fs/local_root/**",
+    "Dev/src/base/fs/staged.rs",
+    "Dev/src/base/fs/meta.rs",
+    "Dev/src/base/fs/vfs/local/**",
+    "Dev/src/services/store/atomic.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-fs-local_root",
+    "core-fs-staged",
+    "core-fs-vfs-local"
+  ],
+  "also": [
+    "core:fs::vfs::conformance::",
+    "integration:apply_ops",
+    "integration:version_restore",
+    "core:job::persistence::"
+  ]
+}

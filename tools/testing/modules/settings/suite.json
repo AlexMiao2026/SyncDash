@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "settings",
+  "paths": [
+    "Dev/src/services/store/settings.rs",
+    "Dev/src-tauri/src/features/settings/**",
+    "Dev/src-tauri/src/ipc/commands/settings/**"
+  ],
+  "tier": 1,
+  "checks": [
+    "core-store-settings",
+    "desktop-features-settings",
+    "ui-settings-authority"
+  ],
+  "also": [
+    "ui:job-registry",
+    "ui:autoscan",
+    "ui:progress-preferences"
+  ]
+}

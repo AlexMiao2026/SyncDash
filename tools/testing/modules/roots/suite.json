@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "id": "roots",
+  "paths": [
+    "Dev/typescript/core/domain/paths/**",
+    "Dev/typescript/core/infrastructure/preferences/pathHistory.ts",
+    "Dev/typescript/core/application/jobs/rootEditor.ts",
+    "Dev/typescript/ui/features/roots/**",
+    "Dev/typescript/ui/pages/workspace/runtime/roots/**"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-root-editor",
+    "ui-path-history",
+    "ui-endpoint-readiness"
+  ],
+  "also": [
+    "core:job::policy::",
+    "core:fs::vfs::spec::",
+    "core:run::tests::",
+    "desktop:features::operations::target::"
+  ]
+}

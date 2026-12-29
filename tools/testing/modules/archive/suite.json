@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "archive",
+  "paths": [
+    "Dev/src/application/run/archive/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-run-archive",
+    "core-run-e2e-archive_tier"
+  ],
+  "also": [
+    "core:pipeline::compare::tests::sync_matrix::",
+    "core:run::local::",
+    "core:run::e2e::lanes::",
+    "integration:apply_ops"
+  ]
+}

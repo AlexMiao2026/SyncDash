@@ -48,7 +48,8 @@ SyncDash/
 ├── design/                     interactive HTML previews with synthetic data
 ├── Script/                     generators, tests, visual checks, performance fixtures and audits
 ├── tests/                      Rust integration tests
-├── tools/builder/              cross-platform project Builder adapter
+├── tools/builder/              cross-platform project Builder adapter and test runner
+├── tools/testing/              test modules, selection policy and test parameters
 └── dist/                       committed frontend output embedded by Tauri
 ```
 

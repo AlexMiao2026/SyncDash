@@ -37,7 +37,7 @@ def dispatch(project, entry, args, *, receipt=False, repository=None):
             except subprocess.CalledProcessError as error:
                 raise ValueError("Cannot resolve the linked Git worktree.") from error
             repo = Path(common.rstrip("\r\n")).parent
-        apps = repo.parent.parent / "Rust_Tauri" if project == "comsolrunner" else repo.parent
+        apps = repo.parent.parent / "Rust_Tauri" if project in {"comsolrunner", "lidglow"} else repo.parent
         helper = apps / "builder_app/tools/project_queue.py"
     if not helper.is_file():
         if linked or configured:

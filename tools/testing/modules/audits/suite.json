@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "audits",
+  "paths": [
+    "Script/audits/tree.mts"
+  ],
+  "tier": 1,
+  "checks": [
+    "audit-source-tree",
+    "audit-rust-boundaries",
+    "audit-ipc-capabilities",
+    "audit-frontend-contracts"
+  ],
+  "also": []
+}

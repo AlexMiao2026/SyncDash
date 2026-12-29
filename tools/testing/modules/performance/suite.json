@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "performance",
+  "paths": [
+    "Script/performance/**",
+    "Dev/src/workflow/pipeline/compare/tests/performance.rs",
+    "Dev/src-tauri/src/features/compare/evidence/repository/tests/durability/performance.rs"
+  ],
+  "tier": 0,
+  "checks": [
+    "review"
+  ],
+  "also": [],
+  "separate": [
+    "performance"
+  ]
+}

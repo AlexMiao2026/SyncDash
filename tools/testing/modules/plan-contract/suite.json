@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "id": "plan-contract",
+  "paths": [
+    "Dev/src/base/model/plan.rs",
+    "Dev/src/workflow/pipeline/compare/evidence.rs",
+    "Dev/src/workflow/pipeline/compare/tests/rule_vectors.rs",
+    "Dev/typescript/core/domain/compare/plan.ts"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-model-plan",
+    "core-pipeline-compare-tests-evidence",
+    "ui-compare-plan-rules",
+    "ui-compare-mtime-window",
+    "bindings",
+    "typecheck"
+  ],
+  "also": [
+    "core:pipeline::compare::tests::recorded::",
+    "desktop:features::operations::decisions::",
+    "ui:recorded-compare",
+    "ui:run-scope",
+    "ui:apply-review-share",
+    "core:pipeline::apply::tests::stale::"
+  ]
+}

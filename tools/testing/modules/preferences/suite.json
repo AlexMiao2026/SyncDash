@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "preferences",
+  "paths": [
+    "Dev/typescript/core/infrastructure/preferences/**",
+    "Dev/typescript/core/application/zoom/**",
+    "Dev/typescript/ui/pages/workspace/runtime/preferences/**"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-zoom-preference",
+    "ui-path-history",
+    "ui-run-scope",
+    "ui-progress-preferences"
+  ],
+  "also": [
+    "ui:settings-authority",
+    "ui:compare-workspace"
+  ]
+}

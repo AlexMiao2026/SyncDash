@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "review",
+  "paths": [
+    "AGENTS.md",
+    "README.md",
+    "Dev/ARCHITECTURE.md",
+    "docs/**",
+    "dev_note/**",
+    ".gitignore",
+    ".gitattributes"
+  ],
+  "tier": 0,
+  "checks": [
+    "review"
+  ],
+  "also": []
+}

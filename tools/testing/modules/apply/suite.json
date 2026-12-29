@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "apply",
+  "paths": [
+    "Dev/src/workflow/pipeline/apply/**",
+    "tests/apply_ops.rs",
+    "tests/apply_ops/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-pipeline-apply",
+    "integration-apply_ops"
+  ],
+  "also": [
+    "core:pipeline::guard::",
+    "core:run::local::",
+    "core:run::e2e::guards::",
+    "desktop:features::operations::apply::"
+  ]
+}

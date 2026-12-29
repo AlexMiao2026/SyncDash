@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "leases",
+  "paths": [
+    "Dev/src/base/fs/lock/**",
+    "Dev/src/workflow/pipeline/apply/lease.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-fs-lock"
+  ],
+  "also": [
+    "core:pipeline::apply::",
+    "core:run::e2e::lanes::",
+    "core:fs::vfs::sftp::",
+    "integration:apply_ops"
+  ]
+}

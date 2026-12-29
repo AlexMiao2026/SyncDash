@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "id": "autoscan",
+  "paths": [
+    "Dev/src-tauri/src/features/autoscan/**",
+    "Dev/src-tauri/src/ipc/commands/autoscan.rs",
+    "Dev/typescript/core/application/autoscan/**",
+    "Dev/typescript/ui/pages/workspace/runtime/autoscan/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "desktop-features-autoscan",
+    "ui-autoscan"
+  ],
+  "also": [
+    "ui:compare-forget",
+    "ui:execution-safety",
+    "ui:compare-workspace",
+    "desktop:features::operations::lifecycle::",
+    "core:run::watch::"
+  ]
+}

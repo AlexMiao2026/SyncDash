@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "filters",
+  "paths": [
+    "Dev/src/workflow/pipeline/filter.rs",
+    "Dev/typescript/ui/features/compare-filters/**",
+    "Dev/typescript/core/application/compare-workspace/compareWorkspaceFilters.ts"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-pipeline-filter",
+    "ui-advanced-filter-transaction",
+    "ui-run-scope"
+  ],
+  "also": [
+    "core:pipeline::scan::",
+    "ui:execution-safety",
+    "ui:recorded-compare"
+  ]
+}

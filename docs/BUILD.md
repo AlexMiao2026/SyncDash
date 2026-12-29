@@ -5,8 +5,12 @@ On Windows use `.\builder.cmd`. Check the selected host and the `syncdash` targe
 Preview the exact request, for example `./builder plan build syncdash dist --json`.
 Use the matching Builder command to execute it.
 
-[Project parameters](../tools/builder/parameters.json) declare the default
-`dist` build on both platforms. The Advanced tests section accepts the
+[Target declarations](../tools/builder/config/targets.json) select `dist` by default
+on both platforms. [Test controls](../tools/testing/parameters.json) define the
+options exposed to Builder. After editing either source, run
+`node --experimental-strip-types tools/builder/generate.mts` from the project root.
+Commit the [generated parameters](../tools/builder/parameters.json) with their inputs.
+The test policy audit compares them and rejects drift. The Advanced tests section accepts the
 `edit`, `commit` and `push` checkpoints and a list of repository-relative paths.
 Omitting the fields preserves the selector's own defaults. Builder schedules
 the task and applies the host's resource budget. Use the project's separately

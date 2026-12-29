@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "jobs",
+  "paths": [
+    "Dev/src/application/job/**",
+    "Dev/src/shell/cli/commands/jobs/**"
+  ],
+  "tier": 1,
+  "checks": [
+    "core-job"
+  ],
+  "also": [
+    "core:run::tests::",
+    "core:fs::vfs::spec::",
+    "desktop:features::jobs::",
+    "desktop:features::operations::target::",
+    "ui:job-fields",
+    "ui:job-registry"
+  ]
+}

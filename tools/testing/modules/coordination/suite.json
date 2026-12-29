@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "coordination",
+  "paths": [
+    "Dev/typescript/core/application/coordination/**"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-request-fence",
+    "ui-serial-request-queue"
+  ],
+  "also": [
+    "ui:job-registry",
+    "ui:compare-workspace",
+    "ui:log-parsing"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "packages",
+  "paths": [
+    "Dev/src/workflow/transfer/**",
+    "Dev/src/base/fs/chunk.rs",
+    "Dev/src/base/model/chunk.rs",
+    "Dev/src/shell/cli/commands/packages/**",
+    "tests/pack_roundtrip.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "integration-pack_roundtrip",
+    "core-fs-chunk"
+  ],
+  "also": [
+    "core:run::peer::",
+    "core:transfer::peer::",
+    "cli"
+  ]
+}

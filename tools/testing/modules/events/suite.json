@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "id": "events",
+  "paths": [
+    "Dev/src/base/model/event.rs",
+    "Dev/src/services/obs/progress.rs",
+    "Dev/src/services/obs/progress/**",
+    "Dev/src/services/obs/mod.rs",
+    "Dev/src-tauri/src/features/operations/events/**",
+    "Dev/src/workflow/pipeline/apply/execute/ledger.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-obs-progress",
+    "desktop-features-operations-events",
+    "ui-progress"
+  ],
+  "also": [
+    "ui:operation-protocol",
+    "core:obs::logging::",
+    "integration:apply_ops#ledger_"
+  ]
+}

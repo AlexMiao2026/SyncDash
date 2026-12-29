@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "guards",
+  "paths": [
+    "Dev/src/workflow/pipeline/guard/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-pipeline-guard"
+  ],
+  "also": [
+    "core:run::e2e::guards::",
+    "desktop:features::operations::apply::",
+    "ui:apply-review-deletion-share",
+    "integration:apply_ops"
+  ]
+}

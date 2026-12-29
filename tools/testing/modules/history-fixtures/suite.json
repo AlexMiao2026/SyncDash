@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "id": "history-fixtures",
+  "paths": [
+    "Script/fixtures/history.py",
+    "tests/fixtures/recorded/windows-history.ndjson",
+    "tests/fixtures/recorded/macos-legacy.ndjson",
+    "Dev/src/application/run/history/tests/recorded.rs"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-recorded-privacy",
+    "core-run-history-tests-recorded"
+  ],
+  "also": [
+    "core:run::history::",
+    "ui:log-parsing"
+  ]
+}

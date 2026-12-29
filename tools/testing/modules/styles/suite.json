@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "styles",
+  "paths": [
+    "Dev/typescript/styles/**",
+    "Dev/typescript/styles.css"
+  ],
+  "tier": 0,
+  "checks": [
+    "review"
+  ],
+  "also": [],
+  "separate": [
+    "visual"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "presentation",
+  "paths": [
+    "Dev/typescript/core/shared/**",
+    "Dev/typescript/ui/shared/**",
+    "Dev/typescript/ui/pages/workspace/**",
+    "Dev/typescript/ui/windows/main/**",
+    "index.html"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-accessibility",
+    "ui-interaction-layers",
+    "ui-status-authority",
+    "ui-byte-size-format",
+    "ui-display-path"
+  ],
+  "also": [
+    "ui:virtual-geometry",
+    "ui:zoom-preference",
+    "ui:compare-workspace",
+    "ui:progress"
+  ]
+}

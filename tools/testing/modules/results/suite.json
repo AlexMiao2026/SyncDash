@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "results",
+  "paths": [
+    "Dev/typescript/ui/features/compare-results/**",
+    "Dev/typescript/core/domain/compare/grouping.ts",
+    "Dev/typescript/core/domain/compare/folders.ts"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-grouping",
+    "ui-virtual-geometry",
+    "ui-display-path",
+    "ui-recorded-compare"
+  ],
+  "also": [
+    "ui:run-scope",
+    "ui:compare-workspace",
+    "ui:compare-mtime-window"
+  ]
+}

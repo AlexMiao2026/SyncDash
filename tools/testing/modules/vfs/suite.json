@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "vfs",
+  "paths": [
+    "Dev/src/base/fs/vfs/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-fs-vfs"
+  ],
+  "also": [
+    "core:run::e2e::lanes::",
+    "core:pipeline::guard::caps::",
+    "core:pipeline::scan::",
+    "core:pipeline::apply::"
+  ]
+}

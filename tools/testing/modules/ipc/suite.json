@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "id": "ipc",
+  "paths": [
+    "Dev/src-tauri/src/ipc/**",
+    "Dev/src-tauri/src/contracts/**",
+    "Dev/src-tauri/build.rs",
+    "Dev/src-tauri/permissions/**",
+    "Dev/src-tauri/capabilities/**",
+    "Dev/typescript/core/infrastructure/tauri/**",
+    "Dev/typescript/core/types/generated/**",
+    "Script/gen-types.mjs"
+  ],
+  "tier": 2,
+  "checks": [
+    "desktop-ipc-tests",
+    "audit-ipc-capabilities",
+    "typecheck"
+  ],
+  "also": [
+    "bindings",
+    "audit:rust-boundaries",
+    "audit:frontend-contracts",
+    "ui:operation-protocol",
+    "ui:execution-safety"
+  ]
+}

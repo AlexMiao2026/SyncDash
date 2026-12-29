@@ -1,0 +1,15 @@
+{
+  "node": {
+    "type": "choice",
+    "values": [
+      "edit",
+      "commit",
+      "push"
+    ],
+    "default": "edit"
+  },
+  "paths": {
+    "type": "strings",
+    "allowEmpty": false
+  }
+}

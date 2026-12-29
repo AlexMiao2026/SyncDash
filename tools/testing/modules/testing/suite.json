@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "id": "testing",
+  "paths": [
+    "Script/testing/**",
+    "tools/builder/testing/**",
+    "tools/builder/test.py",
+    "tools/builder/queue_entry.py",
+    "tools/builder/parameters.json",
+    "tools/builder/config/**",
+    "tools/builder/generate.mts",
+    "tools/testing/modules/**",
+    "tools/testing/policy.json",
+    "tools/testing/parameters.json"
+  ],
+  "tier": 2,
+  "checks": [
+    "ui-test-selection",
+    "ui-test-changes",
+    "ui-test-rust",
+    "ui-test-node",
+    "ui-test-runner"
+  ],
+  "also": [
+    "audit:testing-policy",
+    "typecheck"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "id": "run-scope",
+  "paths": [
+    "Dev/typescript/core/domain/compare/runScope.ts",
+    "Dev/typescript/ui/pages/workspace/runtime/results/**",
+    "Dev/typescript/ui/pages/workspace/view-model/**",
+    "Dev/typescript/ui/features/compare-results/components/RunScopePanel.tsx"
+  ],
+  "tier": 2,
+  "checks": [
+    "ui-run-scope",
+    "ui-advanced-filter-transaction",
+    "ui-recorded-compare"
+  ],
+  "also": [
+    "ui:compare-workspace",
+    "ui:grouping",
+    "ui:operation-review",
+    "ui:execution-safety",
+    "desktop:features::operations::decisions::"
+  ]
+}

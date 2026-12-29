@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "scan",
+  "paths": [
+    "Dev/src/workflow/pipeline/scan/**",
+    "Dev/src/shell/cli/commands/snapshots/scan.rs"
+  ],
+  "tier": 1,
+  "checks": [
+    "core-pipeline-scan"
+  ],
+  "also": [
+    "core:model::table::",
+    "core:pipeline::compare::tests::unread::",
+    "core:run::local::",
+    "core:run::e2e::lanes::"
+  ]
+}

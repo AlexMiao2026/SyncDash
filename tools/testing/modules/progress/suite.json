@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "id": "progress",
+  "paths": [
+    "Dev/typescript/ui/pages/progress/**",
+    "Dev/typescript/ui/windows/progress/**",
+    "Dev/typescript/core/application/progress/**",
+    "Dev/typescript/core/domain/runs/runEvents.ts",
+    "Dev/typescript/core/domain/compare/compareProgress.ts",
+    "Dev/typescript/core/infrastructure/preferences/progressPreferences.ts",
+    "progress.html"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-progress",
+    "ui-progress-preferences",
+    "ui-post-run-power-action"
+  ],
+  "also": [
+    "ui:operation-protocol",
+    "desktop:features::operations::events::",
+    "core:obs::progress::"
+  ]
+}

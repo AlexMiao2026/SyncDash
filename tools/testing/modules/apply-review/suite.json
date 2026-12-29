@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "apply-review",
+  "paths": [
+    "Dev/typescript/core/application/apply/**",
+    "Dev/typescript/core/application/safety/**",
+    "Dev/typescript/core/application/operations/operationReview.ts",
+    "Dev/typescript/ui/features/apply-review/**",
+    "Dev/typescript/ui/features/operation-review/**",
+    "Dev/typescript/ui/pages/workspace/runtime/apply/**",
+    "Dev/typescript/ui/pages/workspace/runtime/reviews/**",
+    "Dev/src-tauri/src/features/operations/decisions.rs",
+    "Dev/src-tauri/src/features/operations/authorization/**",
+    "Dev/src-tauri/src/features/operations/apply/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "ui-apply-review-share",
+    "ui-apply-review-deletion-share",
+    "ui-execution-safety",
+    "ui-operation-review",
+    "desktop-features-operations-decisions",
+    "desktop-features-operations-authorization"
+  ],
+  "also": [
+    "desktop:features::operations::apply::",
+    "ui:recorded-compare",
+    "ui:operation-protocol",
+    "core:pipeline::guard::",
+    "ui:run-scope"
+  ]
+}

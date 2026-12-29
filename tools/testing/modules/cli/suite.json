@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "id": "cli",
+  "paths": [
+    "Dev/src/shell/**",
+    "Dev/src/main.rs"
+  ],
+  "tier": 1,
+  "checks": [
+    "cli"
+  ],
+  "also": [
+    "core:run::local::",
+    "core:run::peer::",
+    "core:job::policy::"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "id": "shared",
+  "paths": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "Dev/src-tauri/Cargo.toml",
+    "package.json",
+    "package-lock.json",
+    ".cargo/config.toml",
+    "Dev/src/lib.rs",
+    "Dev/src/base/fs/mod.rs",
+    "Dev/src/base/model/mod.rs",
+    "Dev/src/services/store/mod.rs",
+    "Dev/src/workflow/pipeline/mod.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "audit-rust-boundaries",
+    "audit-source-tree",
+    "audit-frontend-contracts"
+  ],
+  "also": [
+    "typecheck",
+    "bindings"
+  ]
+}

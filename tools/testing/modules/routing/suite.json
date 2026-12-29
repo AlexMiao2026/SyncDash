@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "routing",
+  "paths": [
+    "Dev/src/base/fs/vfs/spec.rs",
+    "Dev/src/application/run/roots.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-fs-vfs-spec",
+    "core-run-tests"
+  ],
+  "also": [
+    "core:run::peer::",
+    "core:run::local::",
+    "core:job::policy::",
+    "ui:endpoint-readiness",
+    "ui:root-editor"
+  ]
+}

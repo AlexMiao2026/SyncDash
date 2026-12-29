@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "snapshot-contract",
+  "paths": [
+    "Dev/src/base/model/table/**",
+    "Dev/src/base/model/digest.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-model-table",
+    "core-model-digest"
+  ],
+  "also": [
+    "core:pipeline::scan::",
+    "core:pipeline::compare::",
+    "core:run::archive::",
+    "core:run::e2e::archive_tier::",
+    "desktop:features::compare::evidence::"
+  ]
+}

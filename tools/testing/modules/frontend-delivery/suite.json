@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "id": "frontend-delivery",
+  "paths": [
+    "dist/**",
+    "vite.config.js",
+    "tsconfig.json",
+    "tools/builder/frontend.mjs"
+  ],
+  "tier": 2,
+  "checks": [
+    "typecheck",
+    "audit-frontend-contracts",
+    "audit-frontend-dist"
+  ],
+  "also": [
+    "audit:source-tree"
+  ],
+  "separate": [
+    "delivery"
+  ]
+}

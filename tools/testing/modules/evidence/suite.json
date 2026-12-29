@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "evidence",
+  "paths": [
+    "Dev/src-tauri/src/features/compare/**",
+    "Dev/src-tauri/src/features/operations/compare/**",
+    "Dev/src-tauri/src/ipc/commands/compare/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "desktop-features-compare-evidence",
+    "desktop-features-compare-workspace"
+  ],
+  "also": [
+    "desktop:features::operations::authorization::",
+    "ui:compare-forget",
+    "ui:compare-workspace",
+    "core:pipeline::compare::tests::recorded::"
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "ssh-inspection",
+  "paths": [
+    "Dev/src/application/run/diagnostics.rs",
+    "Dev/src/application/run/storage.rs",
+    "Dev/src/application/run/recovery.rs",
+    "Dev/src/workflow/pipeline/apply/recovery.rs",
+    "Dev/src/workflow/pipeline/apply/recovery/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-run-diagnostics",
+    "core-run-storage",
+    "core-pipeline-apply-execute-checkpoint",
+    "core-pipeline-apply-recovery"
+  ],
+  "also": [
+    "ui:log-parsing",
+    "core:run::history::connections::",
+    "core:fs::vfs::sftp::"
+  ],
+  "separate": [
+    "live-sftp"
+  ]
+}

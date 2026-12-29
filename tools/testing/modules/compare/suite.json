@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "compare",
+  "paths": [
+    "Dev/src/workflow/pipeline/compare/**",
+    "Dev/src/shell/cli/commands/snapshots/compare.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-pipeline-compare"
+  ],
+  "also": [
+    "core:run::local::",
+    "core:run::archive::",
+    "core:pipeline::guard::stats::",
+    "desktop:features::compare::evidence::",
+    "ui:recorded-compare",
+    "ui:compare-plan-rules"
+  ]
+}

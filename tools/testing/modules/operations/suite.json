@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "operations",
+  "paths": [
+    "Dev/src-tauri/src/features/operations/**",
+    "Dev/src-tauri/src/ipc/commands/operations/**",
+    "Dev/typescript/core/application/operations/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "desktop-features-operations",
+    "ui-operation-protocol"
+  ],
+  "also": [
+    "ui:execution-safety",
+    "ui:operation-review",
+    "ui:progress",
+    "desktop:features::autoscan::"
+  ]
+}

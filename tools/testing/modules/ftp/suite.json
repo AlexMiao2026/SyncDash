@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "id": "ftp",
+  "paths": [
+    "Dev/src/base/fs/vfs/ftp/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-fs-vfs-ftp"
+  ],
+  "also": [
+    "core:run::e2e::lanes::",
+    "core:pipeline::guard::caps::"
+  ],
+  "separate": [
+    "live-ftp",
+    "live-ftps"
+  ]
+}

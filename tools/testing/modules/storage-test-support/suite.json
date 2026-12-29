@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "storage-test-support",
+  "paths": [
+    "Script/tests/preferenceStorageDouble.mts"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-progress-preferences",
+    "ui-run-scope",
+    "ui-path-history",
+    "ui-zoom-preference"
+  ],
+  "also": []
+}

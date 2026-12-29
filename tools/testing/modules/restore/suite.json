@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "restore",
+  "paths": [
+    "Dev/src/services/store/trash.rs",
+    "Dev/src/services/store/version/**",
+    "Dev/src/shell/cli/commands/recovery/**",
+    "tests/version_restore.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-store-version",
+    "core-store-trash",
+    "integration-version_restore"
+  ],
+  "also": [
+    "core:pipeline::apply::",
+    "integration:apply_ops",
+    "core:fs::lock::"
+  ]
+}

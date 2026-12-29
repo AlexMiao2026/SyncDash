@@ -33,6 +33,7 @@ export interface Matrix {
   schema: number;
   requires_impact_review: string[];
   rules: Record<string, Rule>;
+  nodeGroups?: Record<string, string[]>;
   additive_checks: (Overlay & { paths: string[] })[];
   flags: Record<string, Overlay>;
   examples: Example[];
@@ -75,6 +76,13 @@ export function parseMatrix(raw: unknown): Matrix {
   const matrix = raw as Matrix;
   if (matrix?.schema !== 1 || !Array.isArray(matrix.examples) || !matrix.examples.length ||
       !Array.isArray(matrix.additive_checks)) throw new Error('Invalid testing matrix');
+  for (const [name, members] of Object.entries(matrix.nodeGroups ?? {})) {
+    strings(members, name);
+    if (!members.length || [name, ...members].some(s => !/^ui:[\w-]+$/.test(s)) ||
+        members.some(s => Object.hasOwn(matrix.nodeGroups!, s)) || new Set(members).size !== members.length) {
+      throw new Error('Invalid Node group ' + name);
+    }
+  }
   const paths = new Set<string>();
   for (const [key, rule] of Object.entries(matrix.rules)) {
     if (!/^[a-z][\w-]*$/.test(key)) throw new Error('Invalid owner ' + key);
@@ -168,7 +176,10 @@ export function select(matrix: Matrix, input: Selection) {
       if (matrix.requires_impact_review.includes(key)) impact.add(key);
       for (const v of [rule, ...overlays]) for (const lane of v.separate ?? []) separate.add(lane);
     }
-    for (const s of local) checks.add(s);
+    for (const s of local) {
+      for (const member of matrix.nodeGroups?.[s] ?? []) local.add(member);
+      checks.add(s);
+    }
     rows.push({ path, owner: key, floor, level: selected, checks: [...local] });
   }
 

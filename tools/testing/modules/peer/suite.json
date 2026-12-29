@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "peer",
+  "paths": [
+    "Dev/src/application/run/peer/**",
+    "Dev/src/workflow/transfer/peer.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-run-peer",
+    "core-transfer-peer"
+  ],
+  "also": [
+    "core:fs::chunk::",
+    "integration:pack_roundtrip",
+    "cli"
+  ]
+}

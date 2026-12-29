@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "compare-fixtures",
+  "paths": [
+    "tests/fixtures/recorded/**",
+    "Dev/src-tauri/src/features/compare/evidence/persistence/recorded.rs",
+    "Dev/src-tauri/src/features/compare/evidence/persistence/recorded/**",
+    "Dev/src/workflow/pipeline/compare/tests/recorded.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "ui-recorded-privacy",
+    "core-pipeline-compare-tests-recorded",
+    "desktop-features-compare-evidence-persistence-recorded",
+    "ui-recorded-compare"
+  ],
+  "also": [
+    "ui:run-scope",
+    "ui:compare-plan-rules"
+  ]
+}

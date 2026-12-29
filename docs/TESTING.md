@@ -1,6 +1,6 @@
 # SyncDash test selection
 
-Use the [matrix](../tools/builder/testing/matrix.json) to match a change to business behavior. The
+Use the [generated matrix](../tools/builder/testing/matrix.json) to match a change to business behavior. The
 [planner and runner](../tools/builder/testing/) use the same rules. Run from the Git checkout
 root with the dependencies in [package.json](../package.json) and the local Rust toolchain.
 Plans and lists never compile or run tests. Execution uses local dependencies and
@@ -250,15 +250,32 @@ the lifecycle against isolated inputs and a disposable host directory.
 | Resource-sensitive changes | Run the [relevant benchmark](PERFORMANCE_GUIDE.md) alone on a stable host before and after. Hold fixture, profile and observation window constant. | Reserve exclusive time, record actual CPU, memory and elapsed time |
 | Shipped assets or packaging | Check both frontend entry points and their generated diff. For registered builds check Builder catalog and use the selected Builder workflow. Track release work independently. | Seconds for assets, potentially minutes for builds and packaging |
 
-The [read-only Apply fixture](../tests/apply_ops.rs) sets the intended Unix mode
+The [read-only Apply fixture](../tests/apply_ops/retention.rs) sets the intended Unix mode
 explicitly. It checks that both deleted and replaced originals retain mode `0444`
 even under a restrictive creation mask.
 
 ## Maintaining the rules
 
-1. Edit the smallest owning rule and add direct consumers to `also`. Pair a new
-   boundary with an acceptance example. Update the affected caller tests in the same change.
+The native runner reads a complete snapshot so Git can replay earlier acceptance examples.
+The [generator](../tools/builder/generate.mts) also assembles [Builder parameters](BUILD.md).
+Plans covering changed declarations and the policy audit reject stale snapshots.
+
+```text
+tools/testing/modules/<id>/suite.json --+
+tools/testing/policy.json --------------+--> tools/builder/testing/matrix.json --> selector
+```
+
+1. Edit the [owning suite](../tools/testing/modules/) and add consumers to `also`.
+   Use exact paths or a directory ending in `/**`. The `tier` becomes the risk floor.
+   The local `checks` use stable IDs such as `core-pipeline-apply` for `core:pipeline::apply::`,
+   `integration-apply_ops` for `integration:apply_ops` and `ui-log-parsing` for `ui:log-parsing`.
+   Keep native selectors in `also` and separate host requirements in `separate`.
+   Add acceptance examples, overlays and intent flags to [policy](../tools/testing/policy.json).
+   Run `node --experimental-strip-types tools/builder/generate.mts` after editing these sources.
 2. Give Node files a simple stem and use top-level `test('literal title', ...)` calls.
+   The workspace group keeps the original selector and its consumers connected to the
+   candidate, execution, filter and lookup files. Each child can also run independently.
+   Apply keeps the two `ledger_` names at the integration root for history selection.
    Register new Cargo targets in [Rust discovery](../tools/builder/testing/rust.mts) and the full inventory.
 3. Run `npm run test:changed -- --stage iterate --module testing`. The
    [policy audit](../Script/audits/testing-policy.audit.mts) also runs at handoff for

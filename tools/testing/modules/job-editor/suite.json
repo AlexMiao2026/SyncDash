@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "id": "job-editor",
+  "paths": [
+    "Dev/typescript/core/domain/jobs/**",
+    "Dev/typescript/core/application/jobs/**",
+    "Dev/typescript/ui/features/jobs/**",
+    "Dev/typescript/ui/pages/workspace/runtime/jobs/**",
+    "Dev/typescript/ui/pages/workspace/runtime/session/**"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-job-fields",
+    "ui-config-pills",
+    "ui-job-registry",
+    "ui-root-editor"
+  ],
+  "also": [
+    "desktop:features::jobs::",
+    "core:job::policy::",
+    "ui:compare-workspace"
+  ]
+}

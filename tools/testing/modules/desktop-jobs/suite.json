@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "desktop-jobs",
+  "paths": [
+    "Dev/src-tauri/src/features/jobs/**",
+    "Dev/src-tauri/src/ipc/commands/jobs/**",
+    "Dev/src-tauri/src/ipc/commands/job_editor.rs"
+  ],
+  "tier": 1,
+  "checks": [
+    "desktop-features-jobs",
+    "desktop-features-operations-target"
+  ],
+  "also": [
+    "core:job::persistence::",
+    "ui:job-fields",
+    "ui:job-registry",
+    "ui:root-editor",
+    "ui:execution-safety"
+  ]
+}

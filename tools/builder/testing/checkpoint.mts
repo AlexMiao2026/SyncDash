@@ -1,3 +1,4 @@
+import { assertCurrent, compileParameters, compilePolicy } from './catalog.mts';
 import { parseArgs } from 'node:util';
 import type { readChanges } from './changes.mts';
 import { parseMatrix, policyFile, replayExamples, select, type Matrix } from './selection.mts';
@@ -57,8 +58,14 @@ function decisions(entries: string[] = []) {
 }
 
 export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
-  const policyChanged = changes.paths.includes(policyFile);
+  const policyChanged = changes.paths.some(path => path === policyFile ||
+    path === 'tools/testing/policy.json' || path.startsWith('tools/testing/modules/'));
+  if (changes.paths.some(path => path.startsWith('tools/builder/config/') ||
+      ['tools/builder/parameters.json', 'tools/testing/parameters.json'].includes(path))) {
+    assertCurrent('tools/builder/parameters.json', compileParameters());
+  }
   if (policyChanged) {
+    assertCurrent(policyFile, compilePolicy());
     replayExamples(matrix);
     if (changes.previousMatrix) replayExamples(matrix, parseMatrix(changes.previousMatrix).examples);
   }

@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { assertCurrent, compileParameters, compilePolicy } from '../../tools/builder/testing/catalog.mts';
 import { readChanges } from '../../tools/builder/testing/changes.mts';
-import { directSelector, owner, readMatrix, replayExamples, select } from '../../tools/builder/testing/selection.mts';
+import { directSelector, owner, policyFile, readMatrix, replayExamples, select } from '../../tools/builder/testing/selection.mts';
 import { repositoryRoot } from './tree.mts';
 
 const matrix = readMatrix();
 const { files, tracked, exportSources } = readChanges({ cwd: repositoryRoot });
 const rules = Object.values(matrix.rules);
+
+test('generated Builder parameters and native matrix match their source declarations', () => {
+  assertCurrent('tools/builder/parameters.json', compileParameters());
+  assertCurrent(policyFile, compilePolicy());
+});
 
 test('the test matrix assigns an owner to every tracked path in scope', () => {
   assert.ok(tracked.length > 0);
@@ -32,6 +38,7 @@ test('named Node selectors refer to existing tests and audits, and each file sel
     assert.ok(plan.checks.includes(selector), path);
   }
   const checks = [
+    ...Object.entries(matrix.nodeGroups ?? {}).flatMap(([name, members]) => [name, ...members]),
     ...rules.flatMap(rule => [...rule.own, ...rule.also]),
     ...[...matrix.additive_checks, ...Object.values(matrix.flags)].flatMap(rule => rule.add ?? []),
     ...matrix.examples.flatMap(example => [...(example.require ?? []), ...(example.exclude ?? [])]),

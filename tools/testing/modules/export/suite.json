@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "export",
+  "paths": [
+    "Dev/src-tauri/src/features/compare/export/**",
+    "Dev/src-tauri/src/features/compare/reveal.rs",
+    "Dev/src-tauri/src/ipc/commands/compare/export.rs",
+    "Dev/src-tauri/src/ipc/commands/compare/reveal.rs",
+    "Dev/typescript/ui/pages/workspace/runtime/results/useCsvExport.ts"
+  ],
+  "tier": 1,
+  "checks": [
+    "desktop-features-compare-export",
+    "desktop-features-compare-reveal"
+  ],
+  "also": [
+    "desktop:features::compare::evidence::repository::",
+    "ui:display-path",
+    "ui:run-scope"
+  ]
+}

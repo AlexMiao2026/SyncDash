@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "id": "smb",
+  "paths": [
+    "Dev/src/base/fs/vfs/smb/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-fs-vfs-smb"
+  ],
+  "also": [
+    "core:fs::vfs::conformance::",
+    "core:pipeline::guard::caps::",
+    "integration:apply_ops"
+  ],
+  "separate": [
+    "live-smb"
+  ]
+}

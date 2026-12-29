@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "id": "delivery",
+  "paths": [
+    "Dev/src-tauri/icons/**",
+    "tools/builder/**",
+    ".github/workflows/**",
+    "Script/check-cross.mjs"
+  ],
+  "tier": 0,
+  "checks": [
+    "review"
+  ],
+  "also": [],
+  "separate": [
+    "delivery"
+  ]
+}

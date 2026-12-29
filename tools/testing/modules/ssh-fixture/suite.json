@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "ssh-fixture",
+  "paths": [
+    "Script/performance/ssh-files.mjs",
+    "Script/performance/ssh-files.py"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-test-runner"
+  ],
+  "also": [],
+  "separate": []
+}

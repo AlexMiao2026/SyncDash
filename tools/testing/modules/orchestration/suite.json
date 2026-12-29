@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "orchestration",
+  "paths": [
+    "Dev/src/application/run/**",
+    "Dev/src/application/boot.rs",
+    "Dev/src/application/run/e2e/**"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-run-local",
+    "core-run-tests",
+    "core-run-e2e"
+  ],
+  "also": [
+    "core:run::peer::",
+    "desktop:features::operations::",
+    "cli"
+  ]
+}

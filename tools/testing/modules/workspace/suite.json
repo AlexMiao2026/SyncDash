@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "workspace",
+  "paths": [
+    "Dev/typescript/core/application/compare-workspace/**",
+    "Dev/typescript/core/infrastructure/preferences/compareWorkspacePreferences.ts",
+    "Dev/typescript/ui/features/compare-workspace/**",
+    "Dev/typescript/ui/features/compare-run/**",
+    "Dev/typescript/ui/pages/workspace/runtime/compare/**",
+    "Dev/typescript/ui/pages/workspace/runtime/results/useForgetCompareResult.ts",
+    "Script/tests/compareWorkspaceFixtures.mts"
+  ],
+  "tier": 1,
+  "checks": [
+    "ui-compare-workspace",
+    "ui-compare-forget",
+    "ui-advanced-filter-transaction"
+  ],
+  "also": [
+    "ui:execution-safety",
+    "ui:run-scope",
+    "ui:operation-review",
+    "desktop:features::compare::workspace::"
+  ]
+}

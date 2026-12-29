@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "id": "path-safety",
+  "paths": [
+    "Dev/src/base/foundation/path.rs",
+    "Dev/src/base/foundation/names.rs",
+    "Dev/src/base/foundation/text.rs",
+    "Dev/src/workflow/pipeline/name_safety.rs"
+  ],
+  "tier": 2,
+  "checks": [
+    "core-foundation-path",
+    "core-foundation-names",
+    "core-foundation-text",
+    "core-pipeline-name_safety"
+  ],
+  "also": [
+    "core:pipeline::filter::",
+    "core:pipeline::compare::tests::names::",
+    "core:fs::local_root::",
+    "integration:apply_ops"
+  ]
+}
