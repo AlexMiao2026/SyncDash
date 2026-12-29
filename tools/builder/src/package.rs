@@ -51,7 +51,15 @@ impl Package {
     }
 
     pub(crate) fn environment(self, runtime: &Runtime) -> Vec<(String, Option<String>)> {
-        cargo_environment(runtime, &self.tier().release_environment(runtime.host()))
+        let mut environment =
+            cargo_environment(runtime, &self.tier().release_environment(runtime.host()));
+        // A tiered package may run over SSH. Tauri's image layout script
+        // otherwise asks Finder for automation access in a non-GUI session.
+        if matches!(self, Self::Installer(_)) && runtime.host() == Host::Macos {
+            environment.push(("CI".into(), Some("true".into())));
+            environment.push(("TAURI_BUNDLER_DMG_IGNORE_CI".into(), None));
+        }
+        environment
     }
 
     pub(crate) fn build(self, runtime: &Runtime, bundles: &str) -> BuildResult<()> {

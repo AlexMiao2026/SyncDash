@@ -153,6 +153,10 @@ fn package_log_and_tauri_environment_use_the_selected_desktop_tier() {
                     "CARGO_TARGET_DIR".into(),
                     Some(runtime.path("target").display().to_string()),
                 ));
+                if host == Host::Macos && command[0] == "build" {
+                    expected.push(("CI".into(), Some("true".into())));
+                    expected.push(("TAURI_BUNDLER_DMG_IGNORE_CI".into(), None));
+                }
                 assert_eq!(package.environment(&runtime), expected);
             }
         }
