@@ -140,18 +140,29 @@ export class Run {
   #directories;
   #parent = process.env.RUN_HISTORY_PARENT_ID;
   #start = performance.now();
+  #marker;
 
   constructor(root, project, { kind = "test", ...fields } = {}) {
     if (!id(project) || !kindOfRun(kind)) throw new Error("Invalid run project or kind");
-    const source = process.env.RUN_HISTORY_SOURCE ?? "cli";
+    const source = process.env.RUN_HISTORY_SOURCE;
+    if (!sources.has(source) || source === "unknown") {
+      throw new Error("Set RUN_HISTORY_SOURCE to codex, claude, cli, desktop, hook, ci or builder");
+    }
     const startedAt = new Date().toISOString();
     this.#data = {
       schemaVersion: 1, runId: "run-" + randomUUID().replaceAll("-", ""),
       parentRunId: id(this.#parent) ? this.#parent : null, project, kind, startedAt,
       host: ({ darwin: "macos", win32: "windows", linux: "linux" })[process.platform] ?? "other",
-      source: sources.has(source) ? source : "unknown", ownerPid: process.pid,
+      source, ownerPid: process.pid,
       status: "running", durationMs: null, steps: [], ...metadata(fields),
     };
+    const { BUILDER_QUEUE_RUN_ID: queue, BUILDER_QUEUE_TASK_ID: task } = process.env;
+    if (id(queue)) {
+      this.#data.queueRunId = queue;
+      if (id(task)) this.#data.queueTaskId = task;
+    } else if (queue === undefined && process.env.BUILDER_QUEUE_WORKER !== "1") {
+      this.#data.queueRunId = null;
+    }
     const month = startedAt.slice(0, 7);
     this.#directories = [
       join(realpathSync(root), "tools", kind === "test" ? "testing" : "builder", "running-history", month),
@@ -159,7 +170,21 @@ export class Run {
     ];
     const [local, mirror] = this.#directories.map(directory => ensureDirectory(directory));
     if (sameFile(local, mirror)) throw new Error("Host and project history must be separate");
-    this.#publish(true);
+    // A long-running Node test can go an hour without another step. A zero-byte
+    // hint lets Activity find it without opening every completed JSON snapshot.
+    const path = join(this.#directories[1], this.runId + ".live");
+    const handle = openSync(path, "wx", 0o600);
+    try {
+      this.#marker = fstatSync(handle, { bigint: true });
+    } finally {
+      closeSync(handle);
+    }
+    try {
+      this.#publish(true);
+    } catch (error) {
+      discard(path, this.#marker, 0n);
+      throw error;
+    }
     process.env.RUN_HISTORY_PARENT_ID = this.runId;
   }
 
@@ -211,6 +236,7 @@ export class Run {
     try {
       this.#publish();
     } finally {
+      discard(join(this.#directories[1], this.runId + ".live"), this.#marker, 0n);
       if (this.#parent === undefined) delete process.env.RUN_HISTORY_PARENT_ID;
       else process.env.RUN_HISTORY_PARENT_ID = this.#parent;
     }

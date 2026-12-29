@@ -37,7 +37,7 @@ function main() {
   }
   const preview = mode === 'plan' || opts.stage === 'classify';
   if (mode === 'changed' && !preview && !process.env.CI && process.env.BUILDER_QUEUE_WORKER !== '1'
-    && existsSync('../builder_app/tools/project_queue.py')) {
+    && existsSync('tools/builder/test.py')) {
     const [python, ...flags] = process.platform === 'win32' ? ['py', '-3'] : ['python3'];
     const result = spawnSync(python, [...flags, '-B', 'tools/builder/test.py', 'run', ...args], { stdio: 'inherit' });
     if (result.error) throw result.error;

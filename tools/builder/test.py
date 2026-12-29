@@ -1,19 +1,17 @@
 """Forward Builder's path list to the project selector without invoking a shell."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
 def main(args):
     classify = "--stage=classify" in args or ("--stage", "classify") in zip(args, args[1:])
     if args[:1] in (["run"], ["changed"]) and "--help" not in args and not classify:
-        from runpy import run_path
-        helper = Path(__file__).resolve().parents[2].parent / "builder_app" / "tools/project_queue.py"
-        helper = Path(os.environ.get("BUILDER_QUEUE_BRIDGE", helper))
-        if helper.is_file():
-            run_path(str(helper))["submit"]("syncdash", __file__, args[1:])
+        from queue_entry import dispatch
+        dispatch("syncdash", __file__, args[1:])
     command = ["node", "--experimental-strip-types", "tools/builder/testing/cli.mts"]
     paths = False
     expecting = False
