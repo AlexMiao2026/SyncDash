@@ -6,6 +6,7 @@ import { parseMatrix, policyFile, replayExamples, select, type Matrix } from './
 export const help = [
   'npm run test:plan -- [options]     Preview selected checks and missing requirements',
   'npm run test:changed -- [options]  Run the selected local checks',
+  '  --mode quick|standard|direct   --reason debug|toolchain|offline|other (optional)',
   '  --path FILE (repeatable)   --node edit|commit|push|release',
   '  --stage classify|iterate|handoff|publish|milestone (default handoff)',
   '  --base REF (default HEAD)   --staged (implied by publish)',
@@ -24,8 +25,12 @@ export function options(args: string[]) {
     module: { type: 'string', multiple: true }, flag: { type: 'string', multiple: true },
     reviewed: { type: 'boolean' }, 'tooling-only': { type: 'string' }, 'allow-full': { type: 'boolean' },
     verified: { type: 'string', multiple: true }, omit: { type: 'string', multiple: true },
+    mode: { type: 'string' }, reason: { type: 'string' },
     json: { type: 'boolean' }, task: { type: 'string' },
   } });
+  if (values.mode !== undefined && !['quick', 'standard', 'direct'].includes(values.mode)) {
+    throw new Error('Invalid execution mode');
+  }
   if (!/^[0-3]$/.test(values.level)) throw new Error('Expected --level 0 through 3');
   if (!['edit', 'commit', 'push', 'release'].includes(values.node)) throw new Error('Unknown checkpoint node');
   if (values.node === 'release') {
@@ -97,5 +102,21 @@ export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
     if (status === 'UNVERIFIED') unverified.push(lane);
     return { lane, status, evidence: verified.get(lane) ?? omitted.get(lane) };
   });
-  return { ...plan, required, lanes, unverified };
+  // Only the declared local checks qualify. Consumers, risk overlays and pending work stay queued.
+  const quick = plan.level === 1 && plan.pending === 1 && plan.rows.length > 0 &&
+    !plan.blocked.length && !required.length && !lanes.length && !opts.flags.length &&
+    plan.rows.every(row => {
+      const rule = matrix.rules[row.owner];
+      const preference = rule?.execution ?? matrix.nodeExecution?.[row.owner];
+      const local = rule?.own ?? [row.owner];
+      return preference?.preferredMode === 'quick' && row.checks.length > 0 &&
+        row.checks.every(check => local.includes(check) && /^(ui|audit):/.test(check));
+    });
+  const execution = decision(quick ? 'quick' : 'standard', opts);
+  return { ...plan, required, lanes, unverified, execution };
+}
+
+export function decision(preferredMode: 'quick' | 'standard', opts: Options) {
+  const reason = opts.reason && ['debug', 'toolchain', 'offline'].includes(opts.reason) ? opts.reason : 'other';
+  return { preferredMode, executionMode: opts.mode ?? preferredMode, ...(opts.reason ? { reason } : {}) };
 }

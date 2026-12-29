@@ -1,8 +1,13 @@
 {
   "schema": 1,
+  "nodeExecution": {
+    "ui:byte-size-format": { "preferredMode": "quick" },
+    "ui:test-node": { "preferredMode": "quick" }
+  },
   "example_counts_at": "9c1de05",
   "requires_impact_review": ["adapter", "shared", "delivery", "frontend-delivery"],
   "additive_checks": [
+    {"paths": ["Script/check-cross.mjs"], "floor": 1, "add": ["ui:test-runner"]},
     {"paths": ["Dev/src/base/fs/vfs/sftp/openssh.rs", "Dev/src/base/fs/vfs/sftp/connection.rs"], "floor": 2, "add": [], "separate": ["native-host"]},
     {"paths": ["Dev/src/application/run/e2e/lanes.rs", "Dev/src/application/run/e2e/unicode.rs"], "floor": 2, "add": ["core:fs::vfs::conformance::"], "separate": ["live-sftp"]},
     {"paths": ["Dev/src/base/fs/lock/owner.rs", "Dev/src/base/fs/vfs/partial.rs", "Dev/src/workflow/pipeline/apply/execute/checkpoint/", "Dev/src/workflow/pipeline/apply/execute/operations/copy_file/", "Dev/src/application/run/e2e/openssh/"], "floor": 3, "add": [], "separate": ["loopback-ssh", "live-sftp"]},

@@ -4,13 +4,13 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { hostname, release } from 'node:os';
 import { join } from 'node:path';
 import type { Changes } from './checkpoint.mts';
-import { run, type execute } from './runner.mts';
+import type { Run, execute } from './runner.mts';
 
 export function digest(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-export function environment(rust: boolean) {
+export function environment(rust: boolean, run: Run) {
   return {
     host: process.platform + '-' + process.arch, os: release(), node: process.version,
     npm: process.env.npm_config_user_agent?.split(' ')[0],
@@ -26,7 +26,7 @@ export function unchanged(before: Changes, after: Changes, staged: boolean) {
 }
 
 // Reuse is explicit and bounded to the same task, checkout and local toolchain. Persist only a
-// fingerprint and verified totals. Paths, command output and user-supplied reasons stay in memory.
+// fingerprint, source run ID and verified totals. Paths, command output and user-supplied reasons stay in memory.
 export function receipt(task: string, inputs: unknown) {
   const dir = join(execFileSync('git', ['rev-parse', '--absolute-git-dir'], { encoding: 'utf8' }).trim(),
     'syncdash-tests');
@@ -39,19 +39,20 @@ export function receipt(task: string, inputs: unknown) {
   const key = digest([inputs, hostname(), process.cwd(), process.umask(), settings,
     existsSync(dependencies) ? readFileSync(dependencies, 'utf8') : null]);
   return {
-    read(count: number): ReturnType<typeof execute> | undefined {
+    read(count: number) {
       if (!existsSync(path) || !lstatSync(path).isFile()) return;
       const record = JSON.parse(readFileSync(path, 'utf8'));
+      if (typeof record.runId !== 'string' || !/^run-[a-f0-9]{32}$/.test(record.runId)) return;
       const age = Date.now() - record.at;
       if (record.key !== key || !(age >= 0 && age < 8 * 3600_000) || record.result?.passed !== count) return;
       const { passed, bindings, ignored, adapterPassed } = record.result;
       if ([passed, bindings, ignored, adapterPassed].every(v => Number.isSafeInteger(v) && v >= 0)) {
-        return { passed, bindings, ignored, adapterPassed };
+        return { passed, bindings, ignored, adapterPassed, reusedFrom: record.runId as string };
       }
     },
-    store(result: ReturnType<typeof execute>) {
+    store(result: ReturnType<typeof execute>, runId: string) {
       const temp = join(dir, randomUUID());
-      writeFileSync(temp, JSON.stringify({ key, result, at: Date.now() }), { flag: 'wx', mode: 0o600 });
+      writeFileSync(temp, JSON.stringify({ key, runId, result, at: Date.now() }), { flag: 'wx', mode: 0o600 });
       renameSync(temp, path);
     },
   };

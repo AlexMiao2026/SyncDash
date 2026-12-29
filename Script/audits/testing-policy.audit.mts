@@ -38,6 +38,7 @@ test('named Node selectors refer to existing tests and audits, and each file sel
     assert.ok(plan.checks.includes(selector), path);
   }
   const checks = [
+    ...Object.keys(matrix.nodeExecution ?? {}),
     ...Object.entries(matrix.nodeGroups ?? {}).flatMap(([name, members]) => [name, ...members]),
     ...rules.flatMap(rule => [...rule.own, ...rule.also]),
     ...[...matrix.additive_checks, ...Object.values(matrix.flags)].flatMap(rule => rule.add ?? []),

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { readChanges } from '../../tools/builder/testing/changes.mts';
+import { nativeRunner, NativeFailure } from '../../tools/builder/testing/diagnostics.mts';
 import { unchanged } from '../../tools/builder/testing/evidence.mts';
 import { discover, execute, verifyFull } from '../../tools/builder/testing/runner.mts';
 import { removeScratch, scratch } from '../testing/scratch.mjs';
@@ -181,13 +182,19 @@ test('history follows the verification result independently of receipts and prev
   const body = (code: string) => writeFileSync(input, `import test from 'node:test';
     import { appendFileSync } from 'node:fs';
     test('private case', () => { ${code} });`);
-  body('');
+  body("console.warn('private warning'); console.log('private stdout');");
   const first = invoke('changed', '--task', 'private');
   assert.equal(first.report.status, 'PASS');
   assert.equal(first.record.status, 'passed');
   assert.equal(first.record.results.passed, 1);
   assert.deepEqual(first.record.modules, ['ui:example']);
+  const transcript = (record: {diagnosticRef: string}) =>
+    readFileSync(join(mirror, 'syncdash-diagnostics', record.diagnosticRef), 'utf8');
+  assert.match(transcript(first.record), /private warning/);
+  assert.match(transcript(first.record), /private stdout/);
   const second = invoke('changed', '--task', 'private');
+  assert.equal(second.record.reusedFrom, first.record.runId);
+  assert.equal(second.report.reusedFrom, first.record.runId);
   assert.equal(second.report.reused, true);
   assert.equal(second.record.status, 'reused');
   assert.deepEqual(second.record.results, { reusedCases: 1 });
@@ -198,11 +205,20 @@ test('history follows the verification result independently of receipts and prev
   const stale = invoke('changed', '--task', 'private');
   assert.equal(stale.report.status, 'BLOCKED');
   assert.equal(stale.record.status, 'stale');
-  body("throw new Error('private failure')");
+  writeFileSync(input, `import test from 'node:test';
+    import assert from 'node:assert/strict';
+    test('first failure', () => assert.equal('actual-中', 'expected-中'));
+    test('last failure', () => { console.error('x'.repeat(9000)); throw new Error('private failure'); });`);
   const failure = invoke('changed');
   assert.equal(failure.report.status, 'FAIL');
   assert.equal(failure.record.status, 'failed');
   assert.equal(failure.record.steps.at(-1).status, 'failed');
+  const details = transcript(failure.record);
+  for (const marker of ['actual-中', 'expected-中', 'example.test.mts:3:', 'private failure', 'x'.repeat(9000)]) {
+    assert.ok(details.includes(marker), marker.slice(0, 40));
+  }
+  assert.equal(failure.report.diagnosticRef, failure.record.diagnosticRef);
+  assert.equal(failure.report.canContinue, false);
 });
 
 test('named paths keep commit and push focused and defer Rust discovery even at release', () => {
@@ -381,4 +397,76 @@ test('native adapter verification rejects empty or zero-case runs', () => {
   assert.ok(verified);
   assert.equal(result.adapterPassed, 11);
   assert.equal(result.passed, 0);
+});
+
+test('native output survives parser overflow and abnormal termination', () => {
+  const chunks: Buffer[] = [];
+  const run = nativeRunner({ ref: 'fixture.log', write: chunk => chunks.push(Buffer.from(chunk)) }, 8192);
+  const output = () => Buffer.concat(chunks).toString('utf8');
+  assert.throws(() => run(process.execPath, ['-e', "console.log('early' + '中'.repeat(30000) + 'late')"]),
+    /parser limit/);
+  assert.ok(output().includes('early' + '中'.repeat(30000) + 'late'));
+  assert.throws(() => run(process.execPath, ['-e', "console.error('warning'); process.exitCode = 7"]),
+    (e: unknown) => e instanceof NativeFailure && e.exitCode === 7 && !e.signal);
+  assert.match(output(), /warning/);
+  for (const code of [130, 143, 0xC000013A, -1073741510]) {
+    const error = new NativeFailure('interrupted', code, null);
+    assert.ok(error.cancelled);
+    assert.equal(error.signal, undefined);
+    assert.equal(error.exitCode, code);
+  }
+  assert.equal(new NativeFailure('failed', 7, null).cancelled, false);
+  if (process.platform !== 'win32') {
+    assert.throws(() => run(process.execPath, ['-e', "process.kill(process.pid, 'SIGTERM')"]),
+      (e: unknown) => e instanceof NativeFailure && e.cancelled && e.exitCode === -15 && e.signal === 15);
+  }
+});
+
+test('cross-target gaps are partial and a compiler failure takes priority', t => {
+  const root = scratch('SyncDash', 'cross-history-');
+  t.after(() => removeScratch(root));
+  const mirror = join(root, 'mirror');
+  const entry = 'tools/builder/testing/npm-test.mjs';
+  for (const dir of ['tools/builder/testing', 'Script/testing']) mkdirSync(join(root, dir), { recursive: true });
+  for (const file of [entry, 'tools/builder/testing/suites.mts', 'Script/testing/test-alias.mjs',
+    'Script/testing/run-history.mjs']) copyFileSync(file, join(root, file));
+  writeFileSync(join(root, 'Script/check-cross.mjs'), `
+    import child from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    child.spawnSync = command => {
+      if (command === 'rustc') return { stdout: 'host: aarch64-apple-darwin', status: 0 };
+      if (command === 'rustup') return { stdout: 'x86_64-pc-windows-msvc', status: 0 };
+      if (command === 'cargo') return { status: 1, stderr: process.env.FAKE_ERROR };
+      throw new Error('Unexpected command');
+    };
+    syncBuiltinESMExports();
+    await import(${JSON.stringify(new URL('../check-cross.mjs', import.meta.url).href)});
+  `);
+  for (const [error, code, status] of [['failed to find tool', 2, 'partial'], ['compile error', 1, 'failed']] as const) {
+    const result = spawnSync(process.execPath, ['--experimental-strip-types', entry], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, npm_execpath: 'fixture', npm_lifecycle_event: 'check:cross',
+        FAKE_ERROR: error, RUN_HISTORY_DIR: mirror },
+    });
+    assert.equal(result.status, code, result.stderr);
+    assert.match(result.stderr, /UNVERIFIED/);
+    assert.ok(result.stderr.includes(error));
+    const records = readdirSync(mirror, { recursive: true, encoding: 'utf8' })
+      .filter(file => file.endsWith('.json')).map(file => JSON.parse(readFileSync(join(mirror, file), 'utf8')));
+    const record = records.find(r => r.exitCode === code);
+    assert.equal(record.status, status);
+    assert.equal(record.steps[0].status, status);
+  }
+});
+
+test('all project routes reject missing callers even after an earlier classify flag', () => {
+  const [python, ...flags] = process.platform === 'win32' ? ['py', '-3'] : ['python3'];
+  for (const mode of ['quick', 'standard', 'direct']) {
+    for (const source of [undefined, 'unknown']) {
+      const child = spawnSync(python, [...flags, '-B', 'tools/builder/test.py', 'run',
+        '--stage=classify', '--stage', 'iterate', '--mode', mode, '--paths', 'Script/tests/byte-size-format.test.mts',
+        '--json'], { encoding: 'utf8', env: { ...process.env, RUN_HISTORY_SOURCE: source } });
+      assert.equal(child.status, 2, child.stderr);
+      assert.match(JSON.parse(child.stdout).error, /RUN_HISTORY_SOURCE/);
+    }
+  }
 });

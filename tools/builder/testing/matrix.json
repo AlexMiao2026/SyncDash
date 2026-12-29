@@ -1,5 +1,13 @@
 {
   "schema": 1,
+  "nodeExecution": {
+    "ui:byte-size-format": {
+      "preferredMode": "quick"
+    },
+    "ui:test-node": {
+      "preferredMode": "quick"
+    }
+  },
   "example_counts_at": "9c1de05",
   "requires_impact_review": [
     "adapter",
@@ -8,6 +16,15 @@
     "frontend-delivery"
   ],
   "additive_checks": [
+    {
+      "paths": [
+        "Script/check-cross.mjs"
+      ],
+      "floor": 1,
+      "add": [
+        "ui:test-runner"
+      ]
+    },
     {
       "paths": [
         "Dev/src/base/fs/vfs/sftp/openssh.rs",
@@ -1193,7 +1210,10 @@
         "core:run::history::",
         "core:obs::logging::",
         "ui:request-fence"
-      ]
+      ],
+      "execution": {
+        "preferredMode": "quick"
+      }
     },
     "maintenance": {
       "paths": [

@@ -8,6 +8,7 @@ discovers exact cases after authorization, with Cargo offline. The registered bu
 recipe lives in [tools/builder/src](../tools/builder/src/main.rs). Use Builder App for product builds.
 
 ```sh
+export RUN_HISTORY_SOURCE=cli  # Use codex or claude for the corresponding agent.
 python3 -B tools/builder/test.py list --json
 python3 -B tools/builder/test.py plan --paths Dev/typescript/styles/results.css --node commit --json
 python3 -B tools/builder/test.py run --paths Script/tests/test-selection.test.mts --json
@@ -23,6 +24,34 @@ commands use the testing rules. Frontend scripts use delivery checks. Dependenci
 and other package changes keep the shared checks. Builder recipes require delivery
 review and skip product Clippy. Settings UI changes reach Rust with
 `--flag boundary` or a contract change. On Windows use `py -3` in place of `python3`.
+
+## Execution modes
+
+```text
+test.py / npm test:changed -> selector -> Quick or Direct ----+-> native checks
+                                       -> Standard -> Builder +-> project and host records
+```
+
+Use `plan` and then `run` with the same options. A small example is
+`python3 -B tools/builder/test.py plan --paths Script/tests/byte-size-format.test.mts --json`.
+Add `--mode standard` to queue it or `--mode direct --reason debug` for local diagnosis.
+The optional reason is one of `debug`, `toolchain`, `offline` and `other`. Other text is
+recorded as `other`. Set `RUN_HISTORY_SOURCE` explicitly before executing.
+
+- **Quick** runs independently when every selected owner declares a local Quick check.
+  The logs-ui module is eligible for its own Node check. A source change that adds
+  typechecking returns to Standard. Unknown paths still block verification.
+- **Standard** is the default for mixed checks, undeclared owners and broader work.
+  A Builder worker executes once. CI and a standalone checkout without the bridge
+  record independent execution as Direct.
+- **Direct** runs locally without the queue. Any explicit mode preserves the selected cases,
+  risk floor, review, host evidence and authorization requirements. Treat `execution.preferredMode`
+  as guidance and `execution.executionMode` in a run as the actual route.
+
+`list --json` shows each module and declared direct Node selector under `modules`.
+Declare `"execution": { "preferredMode": "quick" }` in the owning suite or use
+`nodeExecution` in the policy for files selected directly. A nonnegative integer
+`expectedDurationMs` is an optional estimate for display. It never stops a run.
 
 ## Quick start
 
@@ -185,13 +214,14 @@ Discover Rust cases only for the selected target and host with libtest `--list`,
 
 Exit code 0 covers a successful plan, an explicit no-change result or a successful run.
 Only an execution result marked PASS clears its selected checkpoint. Iteration is
-preliminary. Exit code 1 means verification failed. Exit code 2 indicates a blocked
-or unverified checkpoint. Resolve the reason before relying on the result.
+preliminary. A native failure preserves its exit code, or 128 plus its signal. The selector
+uses 1 for verification errors and 2 for blocked or unverified checkpoints. Check
+`verification` and `canContinue` in the run report, including when an iteration exits zero. Resolve the reason before relying on the result.
 
 [Task evidence](../tools/builder/testing/evidence.mts) is opt-in. The runner fingerprints the
 revision, base, all in-scope worktree files, selection, toolchain, host, relevant environment
 and dependency lock data. A matching receipt can replace a repeated run for up to eight
-hours. Receipts under the Git directory contain a digest, timestamp and totals only.
+hours. Receipts under the Git directory contain a digest, timestamp, source run ID and totals. A cache hit reports `reusedFrom`.
 The runner rereads the inputs before accepting either fresh or reused results. Reassess
 external evidence separately. Leave off `--task` to force fresh execution, including
 after changing installed dependencies or other inputs outside the checkout.
@@ -219,11 +249,11 @@ neither copy.
 `test:frontend:audit`, `test:all`, `typecheck`, `gen:types`, `gen:types:check` and
 `check:cross` scripts also record executions. Each invocation runs the shared
 [commands](../tools/builder/testing/suites.mts) with a single record. For cross-checks
-inspect any UNVERIFIED targets even on exit zero. Arguments after npm's `--` reach
+an UNVERIFIED target returns 2 and records partial. A compile failure takes precedence and returns 1. Arguments after npm's `--` reach
 the last command. Use `--plan` to show steps without executing them. Explicit Rust
 case discovery with `npm run test:rust -- -- --list` invokes Cargo and can compile.
-With `test:rust` or `test:integration`, Cargo's `--no-run` compiles tests and records a
-build under `tools/builder/running-history/`.
+With `test:rust` or `test:integration`, Cargo discovery and `--no-run` both record
+a build under `tools/builder/running-history/`. The npm alias prints its run ID to stderr.
 Set `RUN_HISTORY_SOURCE=codex` or `claude` for agent runs. Wrap uncovered direct checks
 once with the shared `0_devControl/test_support/run_history.py` recorder.
 Standalone `npm run build` and `npm run dev` record frontend runs. Under Builder they
@@ -237,6 +267,15 @@ History cannot authorize a checkpoint or replace a task receipt. A no-change or 
 request is `skipped`. Reused receipts report `reusedCases` separately from fresh passes.
 A higher pending floor or unverified lane makes coverage `partial`. Changed inputs make
 it `stale`. The CLI still owns the exit code, diagnostic details and JSON report.
+Native stdout and stderr, including Node test messages, assertion causes and stack frames,
+are captured separately per command. The CLI prints a short stderr excerpt after each
+command and keeps stdout available for JSON. For the full report, open
+`syncdash-diagnostics/<diagnosticRef>` under the executor's host history directory
+(on macOS, `~/Library/Application Support/Builder General/run-history` by default).
+The private log stays on the executor. Older logs are removed after seven days when a
+new one opens. A command stdout larger than 32 MiB blocks parsing after capture.
+Keep raw diagnostics private and share only reviewed excerpts.
+
 Run `python3 -B tools/builder/test.py run --paths Script/tests/test-runner.test.mts` to check
 the lifecycle against isolated inputs and a disposable host directory.
 
@@ -245,7 +284,7 @@ the lifecycle against isolated inputs and a disposable host directory.
 | Trigger | Procedure and acceptance | Planning cost |
 | --- | --- | --- |
 | Changed UI behavior or layout | Follow [visual checks](local-development.md#design-and-visual-checks). Check the affected page at both sizes and themes. Use existing Playwright against refreshed assets where available. | About 10 s for the existing 24 browser cases, minutes for manual states |
-| Host-specific filesystem, watcher, window or permission changes | Use the affected native host and disposable roots. Verify revision and local edits. Inspect each [cross-check](../Script/check-cross.mjs) result, including UNVERIFIED, even on exit zero. | Minutes per affected host, compiler and app resources |
+| Host-specific filesystem, watcher, window or permission changes | Use the affected native host and disposable roots. Verify revision and local edits. Inspect each [cross-check](../Script/check-cross.mjs) result, including UNVERIFIED (exit 2). | Minutes per affected host, compiler and app resources |
 | Backend-specific live behavior | Select an individual authorized loopback, credential, volume or share case. Never use a blanket ignored-test run. Keep default sync dry-run. | Endpoint dependent, may touch local or remote state |
 | Resource-sensitive changes | Run the [relevant benchmark](PERFORMANCE_GUIDE.md) alone on a stable host before and after. Hold fixture, profile and observation window constant. | Reserve exclusive time, record actual CPU, memory and elapsed time |
 | Shipped assets or packaging | Check both frontend entry points and their generated diff. For registered builds check Builder catalog and use the selected Builder workflow. Track release work independently. | Seconds for assets, potentially minutes for builds and packaging |

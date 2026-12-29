@@ -31,6 +31,7 @@ function suite(id: string) {
     return path;
   });
   return { paths, floor: data.tier, own: data.checks.map(selector), also: data.also,
+    ...(data.execution === undefined ? {} : { execution: data.execution }),
     ...(data.separate === undefined ? {} : { separate: data.separate }) };
 }
 

@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { readChanges } from './changes.mts';
-import { checkpoint, help, options } from './checkpoint.mts';
+import { checkpoint, decision, help, options } from './checkpoint.mts';
+import { NativeFailure, nativeRunner, type Transcript } from './diagnostics.mts';
 import { digest, environment, receipt, unchanged } from './evidence.mts';
 import { Run, type Step } from '../../../Script/testing/run-history.mjs';
 import { discover, execute } from './runner.mts';
@@ -30,13 +31,16 @@ function main() {
   const opts = options(args);
   const matrix = readMatrix();
   if (mode === 'list') {
-    const modules = Object.keys(matrix.rules).sort();
-    if (json) console.log(JSON.stringify(modules));
-    else console.log(modules.join('\n'));
+    const modules = Object.entries(matrix.rules).map(([id, rule]) => [id, rule.execution] as const);
+    const entries = [...modules, ...Object.entries(matrix.nodeExecution ?? {})].sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, preference]) => [id, { execution: { ...preference,
+        ...decision(preference?.preferredMode ?? 'standard', opts) } }] as const);
+    if (json) console.log(JSON.stringify({ modules: Object.fromEntries(entries) }));
+    else for (const [id, item] of entries) console.log(id + ' · ' + item.execution.executionMode);
     return;
   }
   const preview = mode === 'plan' || opts.stage === 'classify';
-  if (mode === 'changed' && !preview && !process.env.CI && process.env.BUILDER_QUEUE_WORKER !== '1'
+  if (mode === 'changed' && !preview && process.env.BUILDER_QUEUE_WORKER !== '1'
     && existsSync('tools/builder/test.py')) {
     const [python, ...flags] = process.platform === 'win32' ? ['py', '-3'] : ['python3'];
     const result = spawnSync(python, [...flags, '-B', 'tools/builder/test.py', 'run', ...args], { stdio: 'inherit' });
@@ -47,17 +51,28 @@ function main() {
   const receiptPath = preview ? undefined : process.env.BUILDER_TEST_RECEIPT;
   delete process.env.BUILDER_TEST_RECEIPT;
   function publish(status: string) {
+    report.verification = status;
+    report.canContinue = ['passed', 'reused', 'skipped'].includes(status);
     if (receiptPath) writeFileSync(receiptPath, JSON.stringify({
-      status, runId: report.runId, canContinue: ['passed', 'reused', 'skipped'].includes(status),
+      status, runId: report.runId, canContinue: report.canContinue,
     }), { flag: 'wx' });
   }
   const changes = readChanges(opts);
   const plan = checkpoint(matrix, changes, opts);
+  const actual = process.env.SYNCDASH_TEST_EXECUTION;
+  delete process.env.SYNCDASH_TEST_EXECUTION;
+  if (!preview) {
+    if (process.env.BUILDER_QUEUE_WORKER === '1') plan.execution.executionMode = 'standard';
+    else if (actual === 'quick') {
+      if (plan.execution.executionMode !== 'quick') throw new Error('Selection changed before Quick execution. Replan.');
+    } else plan.execution.executionMode = 'direct';
+  }
   const { head, base, digest: inputs } = changes;
   const policy = digest(matrix);
   const { checks, level, pending, rows, blocked, required, unverified, lanes } = plan;
   Object.assign(report, { head, base, inputs, policy, node: opts.node, stage: opts.stage, staged: opts.staged,
     flags: opts.flags, ...plan, cost: costs[level] });
+  log('Execution ' + plan.execution.executionMode + ' · preferred ' + plan.execution.preferredMode);
   log(opts.stage + ' · L' + level + ' ' + levels[level] + ' · ' + costs[level]);
   log('Revision ' + head.slice(0, 10) + ' · inputs ' + inputs.slice(0, 12));
   for (const row of rows) {
@@ -73,7 +88,7 @@ function main() {
   }
   const startHistory = () => {
     const run = new Run(process.cwd(), 'syncdash', {
-      stage: opts.stage, tier: 'L' + level,
+      ...plan.execution, stage: opts.stage, tier: 'L' + level,
       modules: [...new Set(rows.filter(row => Object.hasOwn(matrix.rules, row.owner) || directSelector(row.path))
         .map(row => row.owner))],
       revision: { commit: head, inputFingerprint: inputs, dirty: changes.dirty },
@@ -95,6 +110,7 @@ function main() {
   if (preview) return finish('PLAN', 0, 'Case discovery and toolchain checks deferred to execution');
   const history = startHistory();
   let preparing = true;
+  let diagnostics: Transcript | undefined;
   const steps: Step[] = [];
   function check<T>(name: string, action: () => T) {
     const step: Step = { name, status: 'running' };
@@ -114,10 +130,14 @@ function main() {
   }
 
   try {
+    diagnostics = history.openDiagnostics();
+    report.diagnosticRef = diagnostics.ref;
+    log('Diagnostics ' + diagnostics.ref);
+    const invoke = nativeRunner(diagnostics);
     const { inventory, host } = check('Inventory and toolchain', () => {
-      const inventory = discover(checks, changes.files, matrix);
+      const inventory = discover(checks, changes.files, matrix, invoke);
       const host = environment(!!inventory.rust.length || checks.some(c =>
-        c === 'adapter' || c === 'bindings' || c === 'format' || c.startsWith('lint:')));
+        c === 'adapter' || c === 'bindings' || c === 'format' || c.startsWith('lint:')), invoke);
       return { inventory, host };
     });
     Object.assign(report, { inventory, host });
@@ -131,7 +151,7 @@ function main() {
     preparing = false;
     const prepared = steps.length;
     if (prior) steps.push({ name: 'Task receipt', status: 'reused' });
-    const result = prior ?? execute(checks, inventory, undefined, check);
+    const result = prior ?? execute(checks, inventory, invoke, check);
     if (checks.includes('adapter') !== (result.adapterPassed > 0)) throw new Error('Missing or unexpected adapter evidence');
     if (result.passed !== inventory.count) throw new Error('Incomplete verification');
     if (!unchanged(changes, readChanges(opts), opts.staged)) {
@@ -143,7 +163,7 @@ function main() {
     if (result.adapterPassed) log(result.adapterPassed + ' Builder adapter tests passed');
     if (result.passed || !result.adapterPassed) log(result.passed + ' passed · ' + result.bindings + ' generated types checked' +
       (checks.includes('full') ? ' · ' + result.ignored + ' opt-in cases ignored' : ''));
-    if (!prior) cache?.store(result);
+    if (!prior) cache?.store(result, history.runId);
     const partial = unverified.length > 0 || pending > level;
     const outcome = partial ? 'partial' : prior ? 'reused' : steps.length > prepared ? 'passed' : 'skipped';
     for (const lane of lanes) {
@@ -152,7 +172,7 @@ function main() {
         : lane.status === 'UNVERIFIED' ? 'pending' : 'skipped' });
     }
     const { passed, bindings, ignored, adapterPassed } = result;
-    history.finish(outcome, { steps, exitCode: unverified.length ? 2 : 0,
+    history.finish(outcome, { steps, ...(prior ? { reusedFrom: prior.reusedFrom } : {}), exitCode: unverified.length ? 2 : 0,
       results: prior ? { reusedCases: passed + adapterPassed }
         : { passed, bindings, ignored, ...(adapterPassed ? { adapterPassed } : {}) } });
     publish(outcome);
@@ -160,10 +180,22 @@ function main() {
     if (opts.stage === 'iterate') return finish('PASS', 0, 'Preliminary only, handoff floor L' + pending);
     return finish('PASS');
   } catch (error) {
-    const code = preparing ? 2 : 1;
-    history.finish(preparing ? 'blocked' : 'failed', { steps, exitCode: code });
-    publish(preparing ? 'blocked' : 'failed');
-    finish(preparing ? 'BLOCKED' : 'FAIL', code, error instanceof Error ? error.message : String(error));
+    const native = error instanceof NativeFailure ? error : undefined;
+    const signal = native?.signal;
+    const cancelled = native?.cancelled;
+    const status = cancelled ? 'cancelled' : preparing ? 'blocked' : 'failed';
+    const exitCode = native?.exitCode ?? (preparing ? 2 : 1);
+    const detail = error instanceof Error ? error.message : String(error);
+    if (cancelled && steps.length) steps.at(-1)!.status = 'cancelled';
+    if (native) Object.assign(report, { exitCode, signal });
+    try {
+      diagnostics?.write('\n' + (error instanceof Error ? error.stack : detail) + '\n');
+    } catch (failure) {
+      console.error('Failed to append diagnostics:', failure);
+    }
+    history.finish(status, { steps, exitCode, ...(signal ? { signal } : {}) });
+    publish(status);
+    finish(cancelled ? 'CANCELLED' : preparing ? 'BLOCKED' : 'FAIL', signal ? 128 + signal : exitCode, detail);
   }
 }
 

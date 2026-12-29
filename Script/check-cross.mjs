@@ -6,7 +6,7 @@
 //   PASS        cargo check completed — our code type-checks for that host.
 //   FAIL        our workspace code failed to compile — exit 1, fix before handoff.
 //   UNVERIFIED  a dependency's build script needs a cross C toolchain (ring and blake3 compile
-//               native code) that this machine lacks — reported loudly, not silently skipped.
+//               native code) that this machine lacks — exit 2 unless another target fails.
 //               Installing LLVM clang usually unblocks the Linux target; the authoritative gate
 //               for unverified targets remains a native `cargo check --workspace --all-targets`
 //               on the other machine, as AGENTS.md requires for platform-seam changes.
@@ -66,6 +66,8 @@ for (const target of foreign) {
     "--target",
     target.triple,
   ]);
+  if (check.stdout) process.stdout.write(check.stdout);
+  if (check.stderr) process.stderr.write(check.stderr);
   if (check.status === 0) {
     console.error(`check:cross: ${target.triple} PASS`);
     continue;
@@ -83,7 +85,6 @@ for (const target of foreign) {
     );
   } else {
     failed = true;
-    console.error(stderr);
     console.error(`check:cross: ${target.triple} FAIL — workspace code does not compile`);
   }
 }
@@ -92,6 +93,7 @@ if (failed) {
   process.exit(1);
 }
 if (unverified.length > 0) {
+  process.exitCode = 2;
   console.error(
     `check:cross: UNVERIFIED targets remain (${unverified.join(", ")}); ` +
       "the native check on the other machine stays authoritative",

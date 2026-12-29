@@ -159,3 +159,27 @@ test('suite changes require review and preserve the previous acceptance examples
   assert.ok(plan.checks.includes('audit:testing-policy'));
   assert.ok(plan.checks.includes('typecheck'));
 });
+
+test('Quick requires only declared checks and overrides never narrow a checkpoint', () => {
+  const quick = 'Script/tests/byte-size-format.test.mts';
+  const stage = (paths: string[], ...args: string[]) => checkpoint(matrix, { ...changes, paths }, options(args));
+  assert.equal(stage([quick, 'Script/tests/test-node.test.mts']).execution.executionMode, 'quick');
+  assert.equal(stage([], '--module', 'logs-ui').execution.executionMode, 'quick');
+  assert.equal(stage([quick, logs]).execution.executionMode, 'standard');
+  assert.equal(stage([quick, 'unknown/path']).execution.executionMode, 'standard');
+  assert.equal(stage([quick], '--level', '2').execution.executionMode, 'standard');
+  assert.equal(stage([quick], '--flag', 'platform').execution.executionMode, 'standard');
+  assert.deepEqual(stage([quick], '--mode', 'direct', '--reason', 'private text').execution,
+    { executionMode: 'direct', preferredMode: 'quick', reason: 'other' });
+  const { execution, ...overridden } = stage([logs], '--mode=quick');
+  assert.deepEqual(execution, { preferredMode: 'standard', executionMode: 'quick' });
+  assert.deepEqual({ ...overridden, execution: stage([logs]).execution }, stage([logs]));
+  assert.throws(() => options(['--mode=invalid']));
+  for (const preference of [{ preferredMode: 'direct' }, { expectedDurationMs: -1 },
+    { expectedDurationMs: true }, { bogus: 1 }, null]) {
+    assert.throws(() => parseMatrix({ ...matrix, nodeExecution: { 'ui:a': preference } }));
+  }
+  const changed = structuredClone(matrix);
+  changed.rules['logs-ui'].execution = { preferredMode: 'quick', expectedDurationMs: 2300 };
+  assert.equal(checkpoint(parseMatrix(changed), changes, options(['--module', 'logs-ui'])).execution.executionMode, 'quick');
+});

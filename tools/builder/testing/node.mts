@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { relative } from 'node:path';
+import { inspect } from 'node:util';
 import type { TestEvent } from 'node:test/reporters';
 import type { Node } from 'typescript';
 import { directSelector } from './selection.mts';
@@ -90,13 +91,21 @@ export function resolveNode(selectors: readonly string[]): NodeGroup[] {
 // Unlike a TAP total, each native result carries the declaring file as well as the title.
 export default async function* report(events: AsyncIterable<TestEvent>) {
   for await (const event of events) {
+    // stdout is the reconciliation channel. Keep native test output separate from its JSON rows.
+    if (event.type === 'test:stdout' || event.type === 'test:stderr' || event.type === 'test:diagnostic') {
+      process.stderr.write('[' + event.type + '] ' + event.data.message +
+        (event.data.message.endsWith('\n') ? '' : '\n'));
+      continue;
+    }
     if (event.type !== 'test:pass' && event.type !== 'test:fail') continue;
     const { file, name, nesting, skip, todo } = event.data;
     yield JSON.stringify({
       file: file && relative(process.cwd(), file).replaceAll('\\', '/'),
       name,
       passed: event.type === 'test:pass' && nesting === 0 && skip === undefined && todo === undefined,
-      error: event.type === 'test:fail' ? event.data.details.error.stack : undefined,
+      line: event.data.line, column: event.data.column, nesting, skip, todo,
+      error: event.type === 'test:fail' ? inspect(event.data.details.error,
+        { depth: null, maxArrayLength: null, maxStringLength: null, customInspect: false }) : undefined,
     }) + '\n';
   }
 }

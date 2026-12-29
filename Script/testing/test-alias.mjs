@@ -6,7 +6,7 @@ import { Run } from "./run-history.mjs";
 
 const previews = new Set(["--help", "-h", "--version", "-V", "--plan", "--preview", "--dry-run", "--list", "--no-run"]);
 
-async function execute(program, args) {
+async function execute(program, args, termination = {}) {
   const child = spawn(program, args, { stdio: "inherit" });
   const interrupt = () => child.kill("SIGINT");
   const terminate = () => child.kill("SIGTERM");
@@ -14,7 +14,9 @@ async function execute(program, args) {
   process.on("SIGTERM", terminate);
   try {
     const [code, signal] = await once(child, "exit");
-    return signal ? 128 + constants.signals[signal] : code;
+    if (!signal) return code;
+    termination.signal = constants.signals[signal];
+    return 128 + termination.signal;
   } catch (error) {
     console.error(error.message);
     return error.code === "ENOENT" ? 127 : 126;
@@ -40,25 +42,28 @@ function preview(commands, extra) {
       if (vitest) return execute(program, [...args, flag, ...filters.filter(arg => arg === "--expand-help")]);
       return execute(program, program === "cargo" ? [...args, flag] : [flag]);
     }
-    const separator = extra.indexOf("--");
-    if (program === "cargo" && separator >= 0 && extra.indexOf("--list") > separator) {
-      return execute(program, [...args, ...extra]);
-    }
   }
   for (const [name] of commands) console.log(name);
   return 0;
 }
 
-export async function runAlias(root, project, alias, commands) {
+export async function runAlias(root, project, alias, commands, { partialExitCode } = {}) {
   const extra = process.argv.slice(2);
-  const noRun = extra.indexOf("--no-run");
   const separator = extra.indexOf("--");
-  const compile = commands.length === 1 && commands[0][1] === "cargo" && noRun >= 0
-    && (separator < 0 || noRun < separator);
-  const plan = preview(commands, compile ? extra.filter(arg => arg !== "--no-run") : extra);
+  // Cargo builds the test binary before libtest can list its cases.
+  const cargo = commands.length === 1 && commands[0][1] === "cargo";
+  const options = cargo ? extra.filter((arg, index) => {
+    if (separator < 0 || index < separator) return arg !== "--no-run";
+    return arg !== "--list";
+  }) : extra;
+  const compile = options.length !== extra.length;
+  const plan = preview(commands, options);
   if (plan !== undefined) return plan;
   const steps = [];
-  const run = new Run(root, project, { stage: alias, kind: compile ? "build" : "test" });
+  const run = new Run(root, project, {
+    stage: alias, kind: compile ? "build" : "test", preferredMode: "standard", executionMode: "direct",
+  });
+  console.error("Run " + run.runId);
   try {
     for (const [name, program, ...args] of commands) {
       const step = { name, status: "running" };
@@ -66,11 +71,13 @@ export async function runAlias(root, project, alias, commands) {
       run.update({ steps });
       const start = performance.now();
       if (steps.length === commands.length) args.push(...extra);
-      const code = await execute(program, args);
+      const termination = {};
+      const code = await execute(program, args, termination);
       step.durationMs = Math.floor(performance.now() - start);
       step.status = code === 0 ? "passed" : [130, 143].includes(code) ? "cancelled" : "failed";
+      if (code !== 0 && !termination.signal && code === partialExitCode) step.status = "partial";
       if (code !== 0) {
-        run.finish(step.status, { steps, exitCode: code });
+        run.finish(step.status, { steps, ...termination, exitCode: termination.signal ? -termination.signal : code });
         return code;
       }
     }

@@ -1,23 +1,9 @@
 import { suites } from './suites.mts';
-import { spawnSync } from 'node:child_process';
 import { executeNode, resolveNode, type NodeGroup } from './node.mts';
 import { executeRust, parseRustSelector, resolveRust, rustTargets, type RustGroup } from './rust.mts';
 import { directSelector, sideChecks, type Matrix } from './selection.mts';
 
 export type Run = (program: string, args: string[]) => string;
-
-export const run: Run = (program, args) => {
-  const child = spawnSync(program, args, {
-    encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: undefined, CARGO_NET_OFFLINE: 'true' },
-  });
-  if (child.error) throw child.error;
-  if (child.status !== 0) {
-    const detail = [child.stdout, child.stderr].join('\n').trim().slice(-5000);
-    throw new Error(program + ' exited ' + (child.signal ?? child.status) + '\n' + detail);
-  }
-  return child.stdout;
-};
 
 function nodeCheck(check: string) {
   return check.startsWith('ui:') || check.startsWith('audit:');
@@ -27,7 +13,7 @@ function rustCheck(check: string) {
   return !sideChecks.includes(check) && !nodeCheck(check);
 }
 
-export function discover(checks: string[], files: string[], matrix: Matrix, invoke: Run = run) {
+export function discover(checks: string[], files: string[], matrix: Matrix, invoke: Run) {
   const full = checks.includes('full');
   const nodes = full ? files.map(directSelector).filter((s): s is string => !!s) : checks.filter(nodeCheck);
   const node = resolveNode(nodes);
@@ -100,7 +86,7 @@ export function verifyFull(output: string, inventory: Inventory) {
 
 type Check = <T>(name: string, action: () => T) => T;
 
-export function execute(checks: string[], inventory: Inventory, invoke: Run = run,
+export function execute(checks: string[], inventory: Inventory, invoke: Run,
   check: Check = (_, action) => action()) {
   let adapterPassed = 0;
   for (const s of checks) {

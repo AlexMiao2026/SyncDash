@@ -1,7 +1,8 @@
 // Standalone Node 22+ recorder. Source: 0_devControl/test_support/run-history.mjs.
 import { randomUUID } from "node:crypto";
 import {
-  closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, unlinkSync, writeFileSync,
+  closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync,
+  realpathSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, parse, sep } from "node:path";
@@ -41,9 +42,23 @@ function valid(key, value) {
   }
 }
 
-function metadata(fields) {
+function metadata(fields, { runId, executionMode, terminal = false } = {}) {
   const copy = structuredClone(fields);
-  if (!entries(copy, valid)) throw new Error("Invalid run history metadata");
+  const accepted = entries(copy, (key, value) => {
+    switch (key) {
+      case "preferredMode": return !runId && ["quick", "standard"].includes(value);
+      case "executionMode": return !runId && ["quick", "standard", "direct"].includes(value);
+      case "diagnosticRef": return !!runId && value === runId + ".log";
+      case "signal": return terminal && count(value) && value > 0 && copy.exitCode === -value;
+      case "reason":
+        if (executionMode) return false;
+        if (copy.executionMode) return ["debug", "toolchain", "offline", "other"].includes(value);
+    }
+    return valid(key, value);
+  });
+  if (!accepted || Object.hasOwn(copy, "executionMode") !== Object.hasOwn(copy, "preferredMode")) {
+    throw new Error("Invalid run history metadata");
+  }
   return copy;
 }
 
@@ -107,6 +122,21 @@ function discard(path, created, size) {
   }
 }
 
+function openTranscript(directory, ref) {
+  const info = ensureDirectory(directory);
+  if (process.platform !== "win32" && (info.uid !== BigInt(process.getuid()) || (info.mode & 0o077n))) {
+    throw new Error("Expected a private run diagnostics directory");
+  }
+  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  for (const name of readdirSync(directory)) {
+    if (!/^run-[a-f0-9]{32}\.log$/.test(name)) continue;
+    const path = join(directory, name);
+    const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (file?.isFile() && file.mtimeMs < cutoff) discard(path, file, file.size);
+  }
+  return openSync(join(directory, ref), "wx", 0o600);
+}
+
 function write(directory, runId, payload, initial = false) {
   ensureDirectory(directory);
   const path = join(directory, runId + ".json");
@@ -141,6 +171,8 @@ export class Run {
   #parent = process.env.RUN_HISTORY_PARENT_ID;
   #start = performance.now();
   #marker;
+  #transcript;
+  #savedQueue = {};
 
   constructor(root, project, { kind = "test", ...fields } = {}) {
     if (!id(project) || !kindOfRun(kind)) throw new Error("Invalid run project or kind");
@@ -157,10 +189,15 @@ export class Run {
       status: "running", durationMs: null, steps: [], ...metadata(fields),
     };
     const { BUILDER_QUEUE_RUN_ID: queue, BUILDER_QUEUE_TASK_ID: task } = process.env;
-    if (id(queue)) {
+    const worker = process.env.BUILDER_QUEUE_WORKER === "1";
+    if (worker && this.#data.executionMode) this.#data.executionMode = "standard";
+    const independent = ["quick", "direct"].includes(this.#data.executionMode);
+    if (independent) {
+      this.#data.queueRunId = null;
+    } else if (id(queue)) {
       this.#data.queueRunId = queue;
       if (id(task)) this.#data.queueTaskId = task;
-    } else if (queue === undefined && process.env.BUILDER_QUEUE_WORKER !== "1") {
+    } else if (queue === undefined && !worker) {
       this.#data.queueRunId = null;
     }
     const month = startedAt.slice(0, 7);
@@ -184,6 +221,12 @@ export class Run {
     } catch (error) {
       discard(path, this.#marker, 0n);
       throw error;
+    }
+    if (independent) {
+      for (const key of ["BUILDER_QUEUE_RUN_ID", "BUILDER_QUEUE_TASK_ID", "BUILDER_TEST_RECEIPT"]) {
+        if (Object.hasOwn(process.env, key)) this.#savedQueue[key] = process.env[key];
+        delete process.env[key];
+      }
     }
     process.env.RUN_HISTORY_PARENT_ID = this.runId;
   }
@@ -212,11 +255,34 @@ export class Run {
     }
   }
 
-  #apply(fields) {
+  #checkActive() {
     if (this.#data.status !== "running" || process.env.RUN_HISTORY_PARENT_ID !== this.runId) {
       throw new Error("Run is not the active scope");
     }
-    Object.assign(this.#data, metadata(fields));
+  }
+
+  // Raw output stays on this host. The two snapshots share only its opaque basename.
+  openDiagnostics() {
+    this.#checkActive();
+    if (this.#transcript !== undefined) throw new Error("Run diagnostics already open");
+    const ref = this.runId + ".log";
+    const directory = join(dirname(this.#directories[1]), this.#data.project + "-diagnostics");
+    this.#transcript = openTranscript(directory, ref);
+    this.update({ diagnosticRef: ref });
+    return {
+      ref,
+      write: chunk => {
+        this.#checkActive();
+        writeFileSync(this.#transcript, chunk);
+      },
+    };
+  }
+
+  #apply(fields, terminal = false) {
+    this.#checkActive();
+    Object.assign(this.#data, metadata(fields, {
+      runId: this.runId, executionMode: this.#data.executionMode, terminal,
+    }));
   }
 
   update(fields) {
@@ -226,7 +292,7 @@ export class Run {
 
   finish(status, fields = {}) {
     if (!statuses.has(status) || status === "running") throw new Error("Invalid terminal run status");
-    this.#apply(fields);
+    this.#apply(fields, true);
     this.#data.status = status;
     this.#data.durationMs = Math.floor(performance.now() - this.#start);
     delete this.#data.ownerPid;
@@ -237,8 +303,16 @@ export class Run {
       this.#publish();
     } finally {
       discard(join(this.#directories[1], this.runId + ".live"), this.#marker, 0n);
+      Object.assign(process.env, this.#savedQueue);
       if (this.#parent === undefined) delete process.env.RUN_HISTORY_PARENT_ID;
       else process.env.RUN_HISTORY_PARENT_ID = this.#parent;
+      if (this.#transcript !== undefined) {
+        try {
+          closeSync(this.#transcript);
+        } catch (error) {
+          console.error("Run diagnostics close failed: " + error.message);
+        }
+      }
     }
   }
 }

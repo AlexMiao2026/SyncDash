@@ -10,7 +10,12 @@ interface Requirement {
   floor: number;
   separate?: string[];
 }
+export interface Preference {
+  preferredMode?: 'quick' | 'standard';
+  expectedDurationMs?: number;
+}
 interface Rule extends Requirement {
+  execution?: Preference;
   paths: string[];
   own: string[];
   also: string[];
@@ -33,6 +38,7 @@ export interface Matrix {
   schema: number;
   requires_impact_review: string[];
   rules: Record<string, Rule>;
+  nodeExecution?: Record<string, Preference>;
   nodeGroups?: Record<string, string[]>;
   additive_checks: (Overlay & { paths: string[] })[];
   flags: Record<string, Overlay>;
@@ -72,10 +78,29 @@ function strings(values: unknown, label: string): asserts values is string[] {
   }
 }
 
+function validatePreference(value: Preference) {
+  const duration = value?.expectedDurationMs;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => !['preferredMode', 'expectedDurationMs'].includes(key)) ||
+      (value.preferredMode !== undefined && !['quick', 'standard'].includes(value.preferredMode)) ||
+      (duration !== undefined && (!Number.isSafeInteger(duration) || duration < 0))) {
+    throw new Error('Invalid execution preference');
+  }
+}
+
 export function parseMatrix(raw: unknown): Matrix {
   const matrix = raw as Matrix;
   if (matrix?.schema !== 1 || !Array.isArray(matrix.examples) || !matrix.examples.length ||
       !Array.isArray(matrix.additive_checks)) throw new Error('Invalid testing matrix');
+  if (matrix.nodeExecution !== undefined) {
+    if (!matrix.nodeExecution || typeof matrix.nodeExecution !== 'object' || Array.isArray(matrix.nodeExecution)) {
+      throw new Error('Invalid Node execution preferences');
+    }
+    for (const [name, value] of Object.entries(matrix.nodeExecution)) {
+      if (!/^(ui|audit):[\w-]+$/.test(name)) throw new Error('Invalid Node selector ' + name);
+      validatePreference(value);
+    }
+  }
   for (const [name, members] of Object.entries(matrix.nodeGroups ?? {})) {
     strings(members, name);
     if (!members.length || [name, ...members].some(s => !/^ui:[\w-]+$/.test(s)) ||
@@ -86,6 +111,7 @@ export function parseMatrix(raw: unknown): Matrix {
   const paths = new Set<string>();
   for (const [key, rule] of Object.entries(matrix.rules)) {
     if (!/^[a-z][\w-]*$/.test(key)) throw new Error('Invalid owner ' + key);
+    if (rule.execution !== undefined) validatePreference(rule.execution);
     strings(rule.own, key);
     strings(rule.also, key);
     if (!rule.own.length) throw new Error('Empty owner ' + key);
