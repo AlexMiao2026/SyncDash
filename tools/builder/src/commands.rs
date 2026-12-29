@@ -42,6 +42,9 @@ pub(crate) fn command_requires_operation_lock(command: &[String]) -> bool {
 pub(crate) fn command_requires_adopted_outputs(command: &[String]) -> bool {
     match command {
         [action] => action == "clean",
+        [action, target, tier] => {
+            action == "build" && target == "installer" && Tier::parse(tier).is_ok()
+        }
         [action, value] => match action.as_str() {
             "clean" => CleanLevel::parse(value).is_ok_and(|level| level != CleanLevel::Purge),
             // `build installer` adopts first so an old same-name setup can
@@ -96,8 +99,12 @@ pub(crate) fn info(runtime: &Runtime) -> BuildResult<()> {
             detail: "only CLI build path; never part of numbered tiers",
         },
         InfoLine {
-            suffix: "app-self",
-            detail: "macOS: build, verify, and install the self-use app",
+            suffix: "build installer [tier]",
+            detail: "package one desktop tier without installing it (default Release)",
+        },
+        InfoLine {
+            suffix: "app-self [tier]",
+            detail: "macOS: build, verify, and install the self-use app (default Max)",
         },
         InfoLine {
             suffix: "clean [build|deep|purge]",
@@ -148,13 +155,14 @@ pub(crate) fn print_help() {
         "SyncDash builder\n\n\
          Commands:\n\
            dev\n\
-           build dist|max|release|12|13|23|123|installer  Desktop tiers\n\
+           build dist|max|release|12|13|23|123  Desktop tiers\n\
+           build installer [dist|max|release]   Package only (default Release)\n\
            build desktop                 legacy alias for Dist\n\
            build cli                     standalone CLI only, Dist policy\n\
            run dev|dist|max|release\n\
            run desktop                   legacy alias for Dist\n\
            kill | unlock | clean [build|deep|purge] | doctor | info\n\
-           app-self                      macOS only\n\
+           app-self [dist|max|release]   macOS install and launch (default Max)\n\
            reveal\n\n\
          Global flags:\n\
            --dry-run\n\

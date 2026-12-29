@@ -208,6 +208,33 @@ pub(crate) fn require_cleanup_blockers_stopped(
     )))
 }
 
+/// Explicit packaging must not close a running app to reclaim an output.
+pub(crate) fn require_package_outputs_idle(runtime: &Runtime) -> BuildResult<()> {
+    if runtime.dry_run() {
+        runtime.print_dry_run("refuse to package over running SyncDash outputs");
+        return Ok(());
+    }
+    let host = runtime.host();
+    let source = desktop_binary(runtime);
+    let normalize = |path: &Path| normalize_process_path(&path.to_string_lossy(), host);
+    let desktop = normalize(&source);
+    let bundle = normalize(&release_dir(runtime).join("bundle"));
+    let installers = normalize(&published_root(runtime)?.join("installers"));
+    for process in runtime.processes()? {
+        let executable = normalize_process_path(&process.executable, host);
+        if executable == desktop
+            || Path::new(&executable).starts_with(&bundle)
+            || Path::new(&executable).starts_with(&installers)
+        {
+            return Err(BuildError::new(format!(
+                "SyncDash packaging output in use by {} (PID {}), close it and retry",
+                process.executable, process.pid
+            )));
+        }
+    }
+    runtime.wait_unlocked(&source)
+}
+
 pub(crate) fn require_installer_processes_stopped(runtime: &Runtime) -> BuildResult<()> {
     if runtime.dry_run() {
         runtime.print_dry_run("verify scoped SyncDash installer processes are stopped");

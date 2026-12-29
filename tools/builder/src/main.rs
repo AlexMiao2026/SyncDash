@@ -4,6 +4,7 @@ mod cleanup;
 mod commands;
 mod legacy;
 mod macos;
+mod package;
 mod processes;
 mod project;
 #[cfg(test)]
@@ -18,6 +19,7 @@ use crate::commands::{
 };
 use crate::legacy::adopt_legacy_windows_outputs;
 use crate::macos::build_app_self;
+use crate::package::Package;
 use crate::processes::{kill_and_unlock, kill_only};
 use crate::project::PROJECT_ID;
 use builder_core::{
@@ -46,6 +48,7 @@ fn run() -> BuildResult<()> {
     } else {
         normalize_command(&args.command)
     };
+    let package = Package::parse(&command, runtime.host())?;
     let _operation_lock = if command_requires_operation_lock(&command) {
         Some(runtime.acquire_operation_lock()?)
     } else {
@@ -55,11 +58,17 @@ fn run() -> BuildResult<()> {
         adopt_legacy_windows_outputs(&runtime)?;
     }
 
+    if let Some(package) = package {
+        return match package {
+            Package::AppSelf(_) => build_app_self(&runtime, package),
+            Package::LegacyInstaller | Package::Installer(_) => build_installer(&runtime, package),
+        };
+    }
+
     match command.as_slice() {
         [action] if action == "quit" => Ok(()),
         [action] if action == "dev" => dev(&runtime),
         [action, target] if action == "build" && target == "cli" => build_cli(&runtime),
-        [action, target] if action == "build" && target == "installer" => build_installer(&runtime),
         [action, selection] if action == "build" => {
             build_tiers(&runtime, &parse_tier_selection(selection)?)
         }
@@ -68,7 +77,6 @@ fn run() -> BuildResult<()> {
         [action] if action == "unlock" => kill_and_unlock(&runtime),
         [action] if action == "clean" => clean(&runtime, CleanLevel::Build),
         [action, level] if action == "clean" => clean(&runtime, CleanLevel::parse(level)?),
-        [action] if action == "app-self" => build_app_self(&runtime),
         [action] if action == "reveal" => reveal(&runtime),
         [action] if action == "doctor" => doctor(&runtime),
         [action] if action == "info" => info(&runtime),

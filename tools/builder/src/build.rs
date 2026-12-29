@@ -1,8 +1,9 @@
 use crate::artifacts::require_committed_dist;
 use crate::macos::build_macos_installer;
+use crate::package::Package;
 use crate::processes::{
     free_cli, free_desktop, free_exact_executable, require_installer_disk_images_unmounted,
-    require_installer_processes_stopped,
+    require_installer_processes_stopped, require_package_outputs_idle,
 };
 use crate::project::{
     cargo_environment, cli_binary, cli_store_relative, desktop_binary, parent_directory,
@@ -198,18 +199,17 @@ fn pack_desktop_tier(runtime: &Runtime, tier: Tier) -> BuildResult<(u64, bool)> 
     Ok((desktop_mb, displaced))
 }
 
-pub(crate) fn build_installer(runtime: &Runtime) -> BuildResult<()> {
+pub(crate) fn build_installer(runtime: &Runtime, package: Package) -> BuildResult<()> {
     runtime.ensure_node_modules(runtime.root())?;
     require_installer_processes_stopped(runtime)?;
     require_installer_disk_images_unmounted(runtime)?;
-    // The installer relinks only the release desktop binary; running packaged
-    // tier copies never block it and stay up.
-    free_exact_executable(runtime, &desktop_binary(runtime), "syncdash-desktop source")?;
-    let environment = Tier::Release.release_environment(runtime.host());
-    let environment = cargo_environment(runtime, &environment);
-    let tauri_root = runtime.path("Dev");
+    if package == Package::LegacyInstaller {
+        free_exact_executable(runtime, &desktop_binary(runtime), "syncdash-desktop source")?;
+    } else {
+        require_package_outputs_idle(runtime)?;
+    }
     match runtime.host() {
-        Host::Windows => build_windows_installer(runtime, &tauri_root, &environment),
-        Host::Macos => build_macos_installer(runtime, &tauri_root, &environment),
+        Host::Windows => build_windows_installer(runtime, package),
+        Host::Macos => build_macos_installer(runtime, package),
     }
 }

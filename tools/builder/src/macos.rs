@@ -1,33 +1,20 @@
 use crate::artifacts::{installer_version, require_fresh_file, require_real_entry};
+use crate::package::Package;
 use crate::processes::{
     free_desktop, free_exact_executable, require_installer_disk_images_unmounted,
-    require_installer_processes_stopped,
+    require_installer_processes_stopped, require_package_outputs_idle,
 };
 use crate::project::PROJECT_NAME;
-use crate::project::{cargo_environment, desktop_binary, release_dir, BUNDLE_ID, PROJECT_ID};
-use builder_core::{
-    ArtifactBundleEntry, ArtifactSourceKind, BuildError, BuildResult, BuildTier as Tier, Host,
-    Runtime,
-};
+use crate::project::{desktop_binary, release_dir, BUNDLE_ID, PROJECT_ID};
+use builder_core::{ArtifactBundleEntry, ArtifactSourceKind, BuildError, BuildResult, Runtime};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-pub(crate) fn build_macos_installer(
-    runtime: &Runtime,
-    tauri_root: &Path,
-    environment: &[(String, Option<String>)],
-) -> BuildResult<()> {
+pub(crate) fn build_macos_installer(runtime: &Runtime, package: Package) -> BuildResult<()> {
     runtime.total(|| {
         runtime.capture("xcode-select", ["-p"], runtime.root(), &[])?;
         let start = SystemTime::now();
-        runtime.phase("INSTALLER - tauri build (.app + .dmg)", || {
-            runtime.run(
-                "npx",
-                ["tauri", "build", "--bundles", "app,dmg", "--", "--locked"],
-                tauri_root,
-                environment,
-            )
-        })?;
+        package.build(runtime, "app,dmg")?;
         let bundle = release_dir(runtime).join("bundle");
         let version = if runtime.dry_run() {
             "<version>".to_owned()
@@ -61,7 +48,11 @@ pub(crate) fn build_macos_installer(
         })?;
         require_installer_processes_stopped(runtime)?;
         require_installer_disk_images_unmounted(runtime)?;
-        free_desktop(runtime)?;
+        if package == Package::LegacyInstaller {
+            free_desktop(runtime)?;
+        } else {
+            require_package_outputs_idle(runtime)?;
+        }
         let installer_relative = Path::new("installers");
         let app_entry = PathBuf::from(app_name);
         let dmg_entry = PathBuf::from(dmg_name);
@@ -88,28 +79,19 @@ pub(crate) fn build_macos_installer(
         )?;
         let published_dmg = published_installer.join(dmg_entry);
         runtime.print_artifact(&published_dmg, "INSTALLER SUCCESS")?;
-        runtime.reveal(&published_dmg)
+        if package == Package::LegacyInstaller {
+            runtime.reveal(&published_dmg)?;
+        }
+        Ok(())
     })
 }
-pub(crate) fn build_app_self(runtime: &Runtime) -> BuildResult<()> {
-    if runtime.host() != Host::Macos {
-        return Err(BuildError::new("app-self is available only on macOS"));
-    }
+
+pub(crate) fn build_app_self(runtime: &Runtime, package: Package) -> BuildResult<()> {
     runtime.ensure_node_modules(runtime.root())?;
     free_exact_executable(runtime, &desktop_binary(runtime), "syncdash-desktop source")?;
-    let environment = Tier::Max.release_environment(runtime.host());
-    let environment = cargo_environment(runtime, &environment);
-    let tauri_root = runtime.path("Dev");
     runtime.total(|| {
         let start = SystemTime::now();
-        runtime.phase("SELF-USE APP - tauri build (.app)", || {
-            runtime.run(
-                "npx",
-                ["tauri", "build", "--bundles", "app", "--", "--locked"],
-                &tauri_root,
-                &environment,
-            )
-        })?;
+        package.build(runtime, "app")?;
         let version = if runtime.dry_run() {
             "<version>".to_owned()
         } else {

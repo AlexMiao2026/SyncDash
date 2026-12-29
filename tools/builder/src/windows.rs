@@ -1,4 +1,5 @@
 use crate::artifacts::{installer_version, require_fresh_file, require_real_entry};
+use crate::package::Package;
 use crate::processes::require_installer_processes_stopped;
 use crate::project::{parent_directory, release_dir, windows_installer_home, PROJECT_NAME};
 use builder_core::{ArtifactSourceKind, BuildError, BuildResult, Runtime};
@@ -6,21 +7,10 @@ use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
 
-pub(crate) fn build_windows_installer(
-    runtime: &Runtime,
-    tauri_root: &Path,
-    environment: &[(String, Option<String>)],
-) -> BuildResult<()> {
+pub(crate) fn build_windows_installer(runtime: &Runtime, package: Package) -> BuildResult<()> {
     runtime.total(|| {
         let start = SystemTime::now();
-        runtime.phase("INSTALLER - Vite bundle + exe + NSIS setup", || {
-            runtime.run(
-                "npx",
-                ["tauri", "build", "--bundles", "nsis", "--", "--locked"],
-                tauri_root,
-                environment,
-            )
-        })?;
+        package.build(runtime, "nsis")?;
         let dir = release_dir(runtime).join("bundle/nsis");
         // Builder records this lookup for its install receipt. Keep the same validation
         // for a package requested on its own, when no receipt is being captured.
@@ -43,7 +33,10 @@ pub(crate) fn build_windows_installer(
         runtime.create_directory(parent_directory(&destination)?)?;
         publish_file(runtime, &setup, &destination)?;
         runtime.print_artifact(&destination, "INSTALLER SUCCESS")?;
-        runtime.reveal(&destination)
+        if package == Package::LegacyInstaller {
+            runtime.reveal(&destination)?;
+        }
+        Ok(())
     })
 }
 

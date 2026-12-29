@@ -5,8 +5,9 @@ use crate::artifacts::{
 use crate::commands::{
     command_requires_adopted_outputs, command_requires_operation_lock, normalize_command,
 };
+use crate::package::Package;
 use crate::processes::is_syncdash_desktop_process;
-use builder_core::ArtifactSourceKind;
+use builder_core::{ArtifactSourceKind, BuildTier as Tier, CommonArgs, Host, Runtime};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -70,6 +71,92 @@ fn menu_aliases_map_to_stable_commands() {
         normalize_command(&["CLEAN".to_owned(), "PURGE".to_owned()]),
         ["clean", "purge"]
     );
+}
+
+#[test]
+fn packages_keep_legacy_defaults_and_require_exactly_one_named_tier_when_supplied() {
+    for host in [Host::Macos, Host::Windows] {
+        let installer = Package::parse(&normalize_command(&["4".into()]), host).unwrap();
+        assert_eq!(installer, Some(Package::LegacyInstaller));
+        assert_eq!(installer.unwrap().tier(), Tier::Release);
+        assert!(Package::parse(&["build".into(), "123".into()], host)
+            .unwrap()
+            .is_none());
+    }
+    let app = normalize_command(&["a".into()]);
+    assert_eq!(
+        Package::parse(&app, Host::Macos).unwrap(),
+        Some(Package::AppSelf(Tier::Max))
+    );
+    assert!(Package::parse(&app, Host::Windows).is_err());
+    assert!(Package::parse(&["app-self".into(), "max".into()], Host::Windows).is_err());
+    for prefix in ["app-self", "build installer"] {
+        for suffix in [
+            "dev",
+            "1",
+            "123",
+            "dist,max",
+            "dist max",
+            "cli",
+            "installer",
+        ] {
+            let args = format!("{prefix} {suffix}")
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            assert!(Package::parse(&args, Host::Macos).is_err(), "{args:?}");
+            assert!(!command_requires_adopted_outputs(&args));
+        }
+    }
+}
+
+#[test]
+fn package_log_and_tauri_environment_use_the_selected_desktop_tier() {
+    for host in [Host::Macos, Host::Windows] {
+        let runtime = Runtime::new(
+            std::env::current_dir().unwrap(),
+            &CommonArgs {
+                host,
+                dry_run: true,
+                yes: false,
+                command: vec![],
+            },
+        )
+        .unwrap();
+        for tier in crate::project::PACKAGED_TIERS {
+            let mut commands = vec![vec![
+                "build".to_owned(),
+                "installer".to_owned(),
+                tier.key().to_owned(),
+            ]];
+            if host == Host::Macos {
+                commands.push(vec!["app-self".to_owned(), tier.key().to_owned()]);
+            }
+            for command in commands {
+                let package = Package::parse(&command, host).unwrap().unwrap();
+                assert!(command_requires_operation_lock(&command));
+                assert_eq!(
+                    command_requires_adopted_outputs(&command),
+                    command[0] == "build"
+                );
+                assert_eq!(
+                    package,
+                    if command[0] == "build" {
+                        Package::Installer(tier)
+                    } else {
+                        Package::AppSelf(tier)
+                    }
+                );
+                assert!(package.phase("test").contains(tier.output_label()));
+                let mut expected = tier.release_environment(host);
+                expected.push((
+                    "CARGO_TARGET_DIR".into(),
+                    Some(runtime.path("target").display().to_string()),
+                ));
+                assert_eq!(package.environment(&runtime), expected);
+            }
+        }
+    }
 }
 
 #[test]

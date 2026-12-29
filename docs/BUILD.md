@@ -6,7 +6,8 @@ Preview the exact request, for example `./builder plan build syncdash dist --jso
 Use the matching Builder command to execute it.
 
 [Target declarations](../tools/builder/config/targets.json) select `dist` by default
-on both platforms. [Test controls](../tools/testing/parameters.json) define the
+on both platforms. Each desktop target marked `installTier` contributes its name to the
+generated `installTiers` for its supported platforms. [Test controls](../tools/testing/parameters.json) define the
 options exposed to Builder. After editing either source, run
 `node --experimental-strip-types tools/builder/generate.mts` from the project root.
 Commit the [generated parameters](../tools/builder/parameters.json) with their inputs.
@@ -42,8 +43,25 @@ Local Mac packages use Tauri’s ad hoc signing identity. The signature seals th
 app bundle, including the property list and resources. Builder checks the signature
 before publication. This local signing mode does not provide Developer ID notarization.
 
-## Project commands
+## Packaging one tier
 
+From the Builder App checkout, preview `./builder plan build syncdash dist --build-option syncdash.package=true --json` to package without installing. For a local installation, preview `./builder plan build syncdash dist --install syncdash --json` instead. Run an installation only with authorization. The Mac installation replaces the local app and launches it. Windows opens the verified setup wizard.
+
+The following commands describe the internal adapter calls made by Builder. The project recipe accepts one of `dist`, `max` or `release`. It passes that tier’s
+Cargo release settings to Tauri and prints its name in the build phase. Numbered
+selections and combinations are only valid for desktop builds.
+
+| Recipe command | Behavior |
+|---|---|
+| `build installer <tier>` | Package and verify the macOS app and DMG or Windows NSIS setup. Publish without installing, launching or revealing the result. Stop if a required output is in use. |
+| `build installer` | Keep the original Release build, process handling and output reveal. |
+| `app-self [tier]` | On macOS, verify, install and launch the app. Omitting the tier keeps the Max default. |
+
+All tiers use the existing installer locations. A later package can replace a previous
+tier’s output. Both packaging paths need Node and npm, restore locked dependencies as
+needed and run the frontend build, which may refresh tracked files in `dist/`.
+
+## Project commands
 
 Use the repository Builder for project builds, development launches, optimized artifacts, installers, and running built artifacts. Before any Builder or maintenance action, read `../../Rust_Tauri/builder_app/engine/skills/builder-workflow/SKILL.md` on macOS or Windows.
 

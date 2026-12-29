@@ -5,6 +5,18 @@
     "macos": "dist",
     "windows": "dist"
   },
+  "installTiers": {
+    "macos": [
+      "dist",
+      "max",
+      "release"
+    ],
+    "windows": [
+      "dist",
+      "max",
+      "release"
+    ]
+  },
   "test": {
     "node": {
       "type": "choice",
