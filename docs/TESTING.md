@@ -324,3 +324,11 @@ tools/testing/policy.json --------------+--> tools/builder/testing/matrix.json -
 4. If a regression escapes a focused check, reproduce it and update the selector or
    consumer list. Use [direct commands](local-development.md#module-checks) while investigating.
    Report missed coverage and measure selection overhead before expanding the default scope.
+
+## Builder job defaults
+
+[Task classes](../tools/builder/config/workloads.json) cover this project's modules and checks. `logs-ui` uses one job and `apply` uses two. Keep single-file, sequential and unknown work at one. Use two for ordinary parallel work and four only for substantial independent compilation or tests. A long runtime alone does not justify more jobs. A grouped run shares one grant.
+
+Users and agents can raise or lower a queued request. From the Builder checkout, use `./builder workflow syncdash run --project-cores syncdash=1 --paths <files>` after previewing the same selection. On Windows use `.\builder.cmd`. From the project entry, set `BUILDER_TASK_CORES` for that invocation only in Standard mode. A fixed request above the machine budget waits for an idle Builder queue and runs alone, limited by available logical processors. Keep tighter tool limits. Quick and Direct do not reserve queue capacity. Leave shared settings unchanged.
+
+Update the class declaration with new modules and checks. Check coverage with `./builder project validate syncdash --json` from the Builder checkout.
