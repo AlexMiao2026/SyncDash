@@ -1,6 +1,9 @@
 # SyncDash contributor guide
 
-Use English and en-US spelling for code, comments, documentation, product text and replies, including replies to Chinese instructions. Leave the user's personal `.docs/0 dev note.md` untouched.
+- **Conversation.** Match the user's language in replies, progress updates and questions unless the user requests another language. Reply in Chinese when the user writes in Chinese.
+- **Project content.** Use US English for code, comments, documentation, product text and commit messages regardless of the language of the user's instructions.
+
+Leave the user's personal `.docs/0 dev note.md` untouched.
 
 ## Start here
 
