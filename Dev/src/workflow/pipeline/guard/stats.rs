@@ -1,5 +1,3 @@
-//! A plan reduced to the per-side totals the space and ratio gates judge.
-
 use crate::model::plan::{Action, Op, Side};
 
 #[derive(Default, Clone, Debug)]

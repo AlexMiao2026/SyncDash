@@ -47,10 +47,7 @@ function localTicketMatches(active: AutoScanTicket | null, ticket: AutoScanTicke
     && active.targetIndex === ticket.targetIndex;
 }
 
-/**
- * Reconcile snapshots, events, and command responses without allowing an older worker generation
- * or ticket cursor to resurrect or regress the monitor shown in the toolbar.
- */
+/** Reject stale generations and ticket cursors across events, snapshots and command replies. */
 export function reconcileAutoScanStatus(
   current: AutoScanStatusDto | null,
   incoming: AutoScanStatusDto,
@@ -157,10 +154,7 @@ export type AutoScanTicketClaim =
   | { kind: 'duplicate' }
   | { kind: 'capacity' };
 
-/**
- * Bounded, generation/ticket keyed at-most-once processing. Only an authoritative recovered
- * pending trigger can re-enter a claimed ticket, and it can re-enter solely to decline it.
- */
+/** Only a recovered pending trigger may reenter a claimed ticket, solely to decline it. */
 export class AutoScanTicketLedger {
   readonly #capacity: number;
   readonly #records = new Map<number, LedgerRecord>();

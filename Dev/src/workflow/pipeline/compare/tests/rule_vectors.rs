@@ -1,21 +1,7 @@
-//! Emits the golden vectors that hold the desktop window's TypeScript copy of the compare-plan
-//! rules to this engine.
-//!
-//! Reversal, per-side path derivation, elided-metadata reconstruction, and the action rank each
-//! exist twice: once in Rust, and once in `Dev/typescript/core/domain/compare/plan.ts`, because the
-//! window cannot ask the backend per click for a direction toggle or per keystroke for a six-figure
-//! table. `evidence`'s module header records which of them is engine semantics and which is
-//! presentation; Rust is the owner of all four either way.
-//!
-//! Nothing else in the repository compares the two implementations, and the channel between them is
-//! silent: Apply sends `{index, direction_reversed}`, so a frontend that reversed a row differently
-//! from `reverse_op` would show the operator one operation and execute another with no error
-//! anywhere. These vectors close that by construction rather than by review.
-//!
-//! The emitted file lands in the ts-rs output directory, so it inherits that directory's staleness
-//! gate: change a rule without running `npm run gen:types` and `npm run gen:types:check` fails,
-//! change the TypeScript copy without matching a current file and
-//! `Script/tests/compare-plan-rules.test.mts` fails.
+//! Rust owns reversal, paths, elided metadata and rank. Apply sends only `{index,
+//! direction_reversed}`, so an incorrect preview in `Dev/typescript/core/domain/compare/plan.ts`
+//! could go unnoticed. `npm run gen:types` emits parity vectors for
+//! `Script/tests/compare-plan-rules.test.mts`. `npm run gen:types:check` detects stale output.
 
 use std::path::PathBuf;
 
@@ -239,11 +225,8 @@ fn vectors() -> Vec<RuleVector> {
     vectors
 }
 
-/// ts-rs resolves every `export_to` against `TS_RS_EXPORT_DIR`, and every wire type in this
-/// repository is exported to `../Dev/typescript/core/types/generated/`. Deriving the directory the
-/// same way is what lets `Script/gen-types.mjs --check` redirect this emitter into its scratch tree
-/// along with the rest; writing to a repository-relative path instead would mutate the working tree
-/// during a read-only check and report the file as permanently stale.
+/// Resolve `../Dev/typescript/core/types/generated/` against `TS_RS_EXPORT_DIR` like ts-rs so
+/// `Script/gen-types.mjs --check` redirects output without modifying the checkout.
 fn output_directory() -> PathBuf {
     let export_directory = PathBuf::from(
         std::env::var("TS_RS_EXPORT_DIR").unwrap_or_else(|_| "./bindings".to_owned()),
@@ -279,9 +262,7 @@ const HEADER: &str = concat!(
     "export const COMPARE_PLAN_RULE_VECTORS: ComparePlanRuleVector[] = ",
 );
 
-/// The floor is emitted rather than re-typed because the window's whole hazard is a second copy
-/// that quietly disagrees. Nothing in the frontend may judge one comparison's rows by it: a run
-/// widens the window to the coarser backend's precision and publishes the result as
+/// Export the policy floor for display. Per-run comparisons must use the widened
 /// `PlanDto.mtime_window_ms`.
 const FLOOR_DOC: &str = concat!(
     "\n",

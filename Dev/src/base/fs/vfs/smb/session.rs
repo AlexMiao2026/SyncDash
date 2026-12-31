@@ -1,8 +1,5 @@
-//! Connecting to a share and keeping the session alive.
-//!
-//! The session is established once behind a gate and reused. The field order in SmbBackend is
-//! load-bearing: struct fields drop in declaration order, and the session's teardown aborts a task
-//! belonging to the runtime declared after it.
+//! Reuse one gated SMB session. Declare it before the runtime in `SmbBackend` so teardown can
+//! abort its task before the runtime drops.
 
 use super::super::error::{VfsError, VfsErrorKind, VfsResult};
 use super::super::spec::EndpointSpec;
@@ -20,9 +17,7 @@ pub struct SmbBackend {
     /// Path below the share named by the phrase. Every `rel` is resolved under it.
     pub(super) sub: String,
     pub(super) timeout: Duration,
-    /// Declared ahead of `rt` deliberately: struct fields drop in declaration order, and the
-    /// session's teardown aborts a task belonging to that runtime. Dropping the runtime first
-    /// would leave it reaching into an executor that no longer exists.
+    /// Drop the session before `rt` because teardown aborts a task on that runtime.
     pub(super) conn: OnceLock<Conn>,
     pub(super) rt: tokio::runtime::Runtime,
     pub(super) connect_gate: Mutex<()>,
@@ -78,10 +73,7 @@ impl SmbBackend {
         })
     }
 
-    /// A table rel resolved against the phrase's own subdirectory, still '/'-separated.
-    ///
-    /// This is what the crate's own methods want: they run `format_path` over whatever they
-    /// are given. Only the hand-rolled compound in `set_mtime` needs `wire_path` instead.
+    /// Resolve under the share subdirectory with `/` separators for APIs that run `format_path`.
     pub(super) fn share_rel(&self, rel: &str) -> String {
         match (self.sub.as_str(), rel) {
             ("", r) => r.to_string(),
@@ -90,10 +82,8 @@ impl SmbBackend {
         }
     }
 
-    /// `share_rel`, then the normalization the crate applies on the way to the wire.
-    ///
-    /// `Tree::format_path` is `pub(crate)`, so its rule is restated rather than called:
-    /// '/' becomes '\', no leading separator, and a DFS tree wants `server\share\` in front.
+    /// Mirror private `Tree::format_path` for raw calls. Use backslashes, omit the leading
+    /// separator and prepend `server\share\` for DFS.
     pub(super) fn wire_path(&self, rel: &str) -> String {
         let p = self.share_rel(rel);
         let normalized = p.replace('/', "\\");

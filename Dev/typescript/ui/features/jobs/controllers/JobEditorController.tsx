@@ -78,9 +78,7 @@ export function JobEditorController(props: JobEditorProps) {
     };
   }, []);
 
-  // The pane is two things at once: the scrollspy's container and the drag-drop region. One stable
-  // callback, not an inline arrow — React detaches and reattaches a ref whose identity changed, so
-  // an inline one would null out both on every render.
+  // Keep the ref stable so React doesn't detach both scroll tracking and drag targets on each render.
   const setFormPaneRef = useCallback((element: HTMLDivElement | null) => {
     setFormPane(element);
     scopeRef(element);
@@ -128,8 +126,7 @@ export function JobEditorController(props: JobEditorProps) {
     });
   }, []);
 
-  // The drag-drop handler lives at the app root and writes through this handle: reaching into a DOM
-  // control directly would set a value React does not know about, and the next render would wipe it.
+  // Route native drops through React state or the next render will discard them.
   useEffect(() => {
     apiRef.current = {
       setField: (key, value) => {
@@ -212,8 +209,7 @@ export function JobEditorController(props: JobEditorProps) {
     scrollTo(target, false);
   }, [loadedForm, formPane, focusGroup, scrollTo]);
 
-  // The default-on presets arrive already written into `exclude` by `default_job()`. Seeding them here
-  // as well would be a second implementation of the same policy, racing the IPC that supplies the list.
+  // default_job() already seeds exclude. Reapplying defaults here would race the preset catalog.
   const presetCatalog = useJunkPresetCatalog();
 
   const pickPathForField = async (key: string, kind: 'dir' | 'file') => {
@@ -272,8 +268,6 @@ export function JobEditorController(props: JobEditorProps) {
     onCloseRef.current();
   };
 
-  // A failed mutation reports the same three things either way: what failed, whether the registry
-  // refresh that follows it succeeded, and what the failure left untouched.
   const describeMutationConflict = async (
     verb: string,
     reassurance: string,
@@ -304,9 +298,7 @@ export function JobEditorController(props: JobEditorProps) {
         const fieldElement = formPane?.querySelector<HTMLElement>(`[data-field="${conversion.field}"]`);
         fieldElement?.focus({ preventScroll: true });
         fieldElement?.scrollIntoView({ block: 'center', inline: 'nearest' });
-        // Restart the pulse even when Save is pressed twice without editing the field in between.
-        // Toggling the class around a layout read is intentional: changing aria-invalid from true
-        // to true would not restart a CSS animation on an already-invalid input.
+        // Force layout between class changes so repeated saves restart the pulse on an already-invalid field.
         fieldElement?.classList.remove('field-error-pulse');
         if (fieldElement) void fieldElement.offsetWidth;
         fieldElement?.classList.add('field-error-pulse');
@@ -317,8 +309,7 @@ export function JobEditorController(props: JobEditorProps) {
     setSaveError(null);
     const identity = registeredIdentity(loadedForm);
     try {
-      // A job that was loaded under a name but carries no identity is corrupt evidence, not a new
-      // draft: saving it would overwrite a registered file without a revision fence.
+      // A named job without identity cannot be saved safely because it lacks a revision fence.
       if (loadedForm.originalName && identity === null) {
         throw new Error('The loaded job is missing registry identity or revision; close and reopen the editor');
       }

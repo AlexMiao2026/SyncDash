@@ -8,11 +8,9 @@ body {
   font-size: var(--fs-base);
   line-height: var(--lh);
   overflow: hidden;
-  /* This is a tool window, not a web page: page-wide drag selection and the context menu are
-     ours to manage */
+  /* The app owns drag selection and context menus. */
   user-select: none;
-  /* Subpixel AA smears colored fringes against a dark background; grayscale AA is what every
-     desktop UI ships. Only takes effect on WebKit/Blink, which is both of our targets. */
+  /* Grayscale smoothing avoids colored fringes on dark backgrounds. */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -39,8 +37,7 @@ input, textarea { user-select: text; }
   border: 0;
 }
 .spacer { flex: 1; min-width: 0; }
-/* No margin: both places that use it sit in a flex column whose gap already does the spacing —
-   stacking the two put 22px between a heading and the box it heads */
+/* Parent flex gaps already space headings. */
 .section-title { font-size: var(--fs-lg); font-weight: 600; color: var(--text-1); }
 .field-label { font-size: var(--fs-base); font-weight: 600; color: var(--text-1); }
 .hint { font-size: var(--fs-micro); font-weight: 400; color: var(--text-2); line-height: 1.5; }
@@ -52,7 +49,6 @@ input, textarea { user-select: text; }
 }
 .box-row { padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); }
 .box-row:last-child { border-bottom: none; }
-/* One focus treatment for the whole app. :focus-visible so a mouse click never paints a ring. */
 :focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--r-sm); }
 input:focus-visible, select:focus-visible, textarea:focus-visible { border-color: var(--accent); }
 
@@ -98,13 +94,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   font-size: var(--text-row);
   line-height: var(--lh-tight);
   transition: transform 0.05s;
-  /* A label never wraps mid-text: a squeezed button moves to the next row whole, or not at all */
   white-space: nowrap;
 }
 .btn:hover:not(:disabled) { background: var(--glass-hover); }
 .btn:active:not(:disabled) { transform: translateY(1px); }
-/* Disabled by color, not opacity: alpha over a tinted button lands somewhere unpredictable,
-   and a disabled control still has to be readable enough to say what it would do */
+/* Explicit colors keep disabled labels readable over tinted backgrounds. */
 .btn:disabled { color: var(--text-3); border-color: var(--glass-edge); background: var(--fill-list); }
 .btn.primary:not(:disabled) { border-color: transparent; color: var(--accent); background: var(--accent-soft); }
 .btn.primary:hover:not(:disabled), .btn.on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, transparent); }
@@ -114,12 +108,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
 .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--c-red) 15%, transparent); }
 .btn.on { border-color: transparent; color: var(--accent); background: var(--accent-soft); }
 .btn.on-solid:not(:disabled) { background: var(--c-green); border-color: var(--c-green); color: var(--on-accent); font-weight: 600; }
-/* Result-workspace controls are one step shorter than the primary Compare / run pair. */
 .result-bar .btn, .cmp-panel .btn, .identical-results-head .btn, .advanced-filters-buttons .btn {
   min-height: var(--ctl-h-sm); padding: 0 10px; font-size: var(--fs-sm); flex: none;
 }
-/* Visible even when disabled: it should read as "there is a button here, it just has nothing
-   to do right now" rather than "this row is missing a button" */
+/* Keep disabled buttons visible to distinguish them from unavailable actions. */
 
 .icon-btn {
   display: inline-flex;
@@ -163,9 +155,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { border-color
   font-size: var(--text-row);
 }
 .pbtn:hover { border-color: var(--accent); background: var(--accent-soft); }
-/* Checkboxes render at the OS default ~13px and would vanish next to the text; accent-color
-   themes the native control instead of replacing it, so the platform keeps its own focus ring
-   and hit target. */
+/* Preserve native checkbox focus and hit testing. */
 input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; flex: none; }
 /* Note remains deliberately neutral instead of borrowing an executable action hue. */
 .result-type-copy     { --result-type-color: var(--c-green); }

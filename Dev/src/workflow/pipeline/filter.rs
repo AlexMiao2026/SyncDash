@@ -1,25 +1,16 @@
 //! Path filter with FFS semantics (ported from FreeFileSync 14.10 base/path_filter.cpp, a GPL
-//! project — an independent rewrite of its semantics, not copied code). Fully FFS-compatible syntax:
-//!   - case-insensitive; both '/' and '\' accepted
-//!   - `*` matches any run (may cross path levels), `?` matches one character (never crosses a level)
-//!   - trailing `/` or `/*` = directory (and everything under it); trailing `:` = files only
-//!   - leading `/` = relative to root; `*/abc` hits abc at any level and at the root alike
-//!   - the include side uses "the prefix might match" (matches_begin) to decide if a dir is worth descending into
+//! project — an independent rewrite of its semantics, not copied code).
 //!
-//! Case folding goes through `foundation::text::fold`, the same NFC-then-uppercase the compare
-//! key uses, and that is not a detail. `to_uppercase` alone left the two lanes disagreeing about
-//! what a name *is*: macOS hands out NFD, a mask typed anywhere else is NFC, and the two uppercase
-//! to different strings. The mask would then match on the Windows root and miss on the macOS one —
-//! and an exclusion that applies to only one side is the shape that gets data deleted, because
-//! the excluded side looks like it simply does not have the tree, so mirror proposes removing it
-//! from the side that does. The UI meanwhile reports it as excluded on both.
+//! Match case-insensitively with `/` or `\`. `*` crosses directories, `?` matches one
+//! non-separator. Trailing `/` or `/*` selects a subtree, `:` files only. Leading `/` anchors at
+//! root. `*/abc` includes root-level `abc`. `matches_begin` keeps possible include prefixes
+//! traversable.
 //!
-//! Two **superset** extensions beyond FFS syntax (in the spirit of syncthing `lib/ignore/ignore.go`;
-//! the behavior of the FFS rules pasted in here is entirely unchanged):
-//!   - an exclude entry starting with `!` = an **exception**: a hit lets it through, overriding every other exclude
-//!     (syncthing's `!` prefix, ignore.go:372)
-//!   - the `deletable` list = syncthing's `(?d)` (ignore.go:380): these do not take part in sync,
-//!     but may be deleted along with their parent dir, breaking the "a filtered file sits in the dir → it can never be deleted" deadlock
+//! Use Compare's NFC-then-uppercase `foundation::text::fold`. Asymmetric exclusions can cause
+//! mirror deletions.
+//!
+//! Syncthing extensions (`lib/ignore/ignore.go:372,380`) add `!` to override excludes. Untracked
+//! `deletable` entries (`(?d)`) may be removed with their parent.
 
 use std::collections::HashSet;
 
@@ -100,7 +91,7 @@ fn matches_mask(path: &str, mask: &str, allow_parent: bool) -> bool {
                         mi += 1;
                     }
                     if mi == m.len() {
-                        return true; // mask ends with *
+                        return true;
                     }
                     let c = m[mi];
                     mi += 1;
@@ -186,9 +177,9 @@ fn parse_phrase(phrase: &str, set: &mut MaskSet) {
     }
     fn process_tail(t: &str, set: &mut MaskSet) {
         if let Some(stripped) = t.strip_suffix(':') {
-            set.file_masks.insert(stripped); // files only
+            set.file_masks.insert(stripped);
         } else if t.ends_with('/') {
-            set.folder_masks.insert(t.trim_end_matches('/')); // directory only (contents included)
+            set.folder_masks.insert(t.trim_end_matches('/'));
         } else if let Some(stripped) = t.strip_suffix("/*") {
             set.folder_masks.insert(stripped);
         } else {
@@ -197,7 +188,7 @@ fn parse_phrase(phrase: &str, set: &mut MaskSet) {
         }
     }
     if let Some(tail) = norm.strip_prefix('/') {
-        process_tail(tail, set); // root-relative
+        process_tail(tail, set);
     } else {
         process_tail(&norm, set);
         if let Some(tail) = norm.strip_prefix("*/") {
@@ -206,20 +197,8 @@ fn parse_phrase(phrase: &str, set: &mut MaskSet) {
     }
 }
 
-/// Exclude tiers. The lesson (in the user's own words): **truthfulness is what matters most in a sync tool** —
-/// quietly folding a normal file tree like `.git` into "default excludes" turns "both sides match ✓" into a lie. Hence:
-/// - `SELF_*`: this tool's own metadata, excluded unconditionally (letting locks/markers/temp files/the archive take part in sync would break its own semantics)
-/// - everything else: **`Job::exclude`, and nothing else.** There is no second, hidden tier of junk rules.
-///
-/// `job::junk` is what used to be that hidden tier, and the difference is the whole point: a preset
-/// is now a **macro over `exclude`**, not a parallel rule set. Ticking one writes its patterns into the job's
-/// exclude list, where they show up verbatim, can be edited or deleted line by line, and survive into
-/// `--exclude` on the wire to a peer scan. Untick and they come back out. The old shape — a job saying
-/// `os_excludes = "auto"` and an exclude box saying nothing — could not answer "what is actually excluded here",
-/// which is the same class of lie as folding `.git` in silently.
-///
-/// And under every tier the number of excluded items is spelled out in the UI's "⚠ excluded"; never silently.
-
+/// Always exclude SyncDash metadata. Every other exclusion, including editable junk presets, comes
+/// from `Job::exclude` and travels to peer scans. Report exclusion counts in the UI.
 #[derive(Clone)]
 pub struct PathFilter {
     include: MaskSet,
@@ -346,14 +325,8 @@ impl PathFilter {
     }
 }
 
-/// Ad-hoc matching for Advanced Filters: **judged by the given masks alone**, with neither the SELF
-/// tier nor the job's own exclude list mixed in,
-/// and no include whitelist applied either — it answers "did this path hit the mask the user just typed",
-/// not "should this path be synced".
-///
-/// The decision logic is word-for-word the same as the exclude branch in `pass_file` (the very same Masks::matches),
-/// so a mask tried out in the UI behaves identically once written into a job's exclude — that is the
-/// entire reason this function exists: never let the frontend write a second glob implementation.
+/// Advanced Filters preview only the supplied masks with the same matcher as job excludes. Ignore
+/// SELF, job filters and allowlists.
 pub fn mask_hits(masks: &[String], rels: &[String]) -> Vec<bool> {
     let mut set = MaskSet::default();
     for m in masks {
@@ -386,8 +359,6 @@ mod tests {
         )
     }
 
-    /// The tier list is now exactly two entries long: SELF, and whatever `exclude` says. An empty
-    /// exclude means an empty exclude — no junk rules arrive from anywhere else.
     #[test]
     fn nothing_is_excluded_behind_the_excludes_back() {
         let pf = f(&[], &[]);
@@ -419,26 +390,22 @@ mod tests {
         let (pass, child) = pf.pass_dir("Research/proj");
         assert!(!pass && child);
         assert!(pf.pass_dir("Research/proj/models").0);
-        assert!(!pf.pass_dir("Financial").1); // unrelated dirs are not descended into
+        assert!(!pf.pass_dir("Financial").1);
     }
 
     #[test]
     fn wildcards_and_case() {
         let pf = f(&[], &["*/*.tmp", "*/CacheDir/"]);
-        assert!(!pf.pass_file("a/b/x.TMP")); // case-insensitive
+        assert!(!pf.pass_file("a/b/x.TMP"));
         assert!(!pf.pass_file("z/cachedir/deep/file.bin"));
         assert!(pf.pass_file("z/cachedir2/file.bin"));
     }
 
-    /// The filter and the compare key must agree on what a name *is*. They did not: the filter
-    /// case-folded without NFC, so a mask typed in NFC (anywhere but macOS) missed the NFD
-    /// spelling macOS hands out. An exclusion landing on only one of two roots is the shape
-    /// that deletes data — the excluded side looks like it simply lacks the tree, so mirror
-    /// proposes removing it from the side that has it, while the UI calls it excluded on both.
+    /// A normalization mismatch can hide a path on only one root and cause a mirror deletion.
     #[test]
     fn masks_match_across_nfc_and_nfd_spellings() {
-        const NFC: &str = "Caf\u{00e9}"; // é as one code point
-        const NFD: &str = "Cafe\u{0301}"; // e + combining acute
+        const NFC: &str = "Caf\u{00e9}";
+        const NFD: &str = "Cafe\u{0301}";
         assert_ne!(NFC, NFD, "premise: the two spellings differ byte-wise");
         assert_ne!(
             NFC.to_uppercase(),
@@ -446,7 +413,6 @@ mod tests {
             "premise: uppercasing alone does not reconcile them"
         );
 
-        // Mask written in NFC (a Windows or web UI user typing it)
         let pf = PathFilter::build(&[], &[format!("*/{NFC}/")]);
         assert!(
             !pf.pass_file(&format!("photos/{NFC}/a.jpg")),
@@ -461,7 +427,6 @@ mod tests {
             "and the directory itself"
         );
 
-        // ...and symmetrically, a mask typed on macOS must catch the NFC tree on Windows
         let pf2 = PathFilter::build(&[], &[format!("*/{NFD}/")]);
         assert!(!pf2.pass_file(&format!("photos/{NFC}/a.jpg")));
     }
@@ -470,7 +435,7 @@ mod tests {
     fn question_mark_no_sep() {
         let pf = f(&[], &["*/v?/"]);
         assert!(!pf.pass_file("a/v1/x"));
-        assert!(pf.pass_file("a/v12/x")); // ? eats exactly one character
+        assert!(pf.pass_file("a/v12/x"));
     }
 
     #[test]
@@ -518,7 +483,6 @@ mod tests {
         let pf = PathFilter::build_full(&[], &[], &["*/node_modules/".to_string()]);
         assert!(pf.is_deletable("proj/node_modules/x/y.js"));
         assert!(!pf.is_deletable("proj/src/main.rs"));
-        // Atomic-write debris is inherently deletable
         assert!(pf.is_deletable("proj/.syncdash.tmp.a.123"));
     }
 
@@ -538,14 +502,11 @@ mod tests {
                 &p.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             )
         };
-        // Empty masks = nothing is hidden
         assert_eq!(m(&[], &["a/b.txt"]), vec![false]);
-        // Extension (the shape produced by right-click "exclude this type")
         assert_eq!(
             m(&["*/*.log"], &["a/x.log", "x.log", "a/x.txt"]),
             vec![true, true, false]
         );
-        // Anchored directory (the shape produced by right-click "exclude this directory"): hits only that one dir, not every dir with the same name
         assert_eq!(
             m(
                 &["/a/logs/"],
@@ -558,7 +519,6 @@ mod tests {
             m(&["*/*.log"], &["proj/.syncdash-root", "proj/.git/index"]),
             vec![false, false]
         );
-        // Case-insensitive, backslash equivalent
         assert_eq!(
             m(&["*/CacheDir/"], &["z\\cachedir\\deep\\f.bin"]),
             vec![true]

@@ -31,8 +31,7 @@ interface CompareProgressSubscription {
   setStatus: StatusApi['setMessage'];
 }
 
-/// Reconciles replayed and live Compare events before publishing progress into the page. The refs
-/// are page-owned because launching and cancelling Compare share the same run-identity fence.
+/// Replay, live events, launch and cancellation share the page's run-identity fence.
 export function useCompareProgressSubscription({
   runReady,
   runFloor,
@@ -56,15 +55,12 @@ export function useCompareProgressSubscription({
         runId.current = event.run_id;
         rateByPhase.current.clear();
         setStages([]);
-        // A new run's faults are its own. Carrying the previous run's over would report a file the
-        // user may already have fixed.
         setFaults(NO_COMPARE_RUN_FAULTS);
       }
       runReady.current = true;
       // Error events are actionable even when the producer cannot associate them with a phase.
       if (event.kind === 'error') {
         setStatus(`${event.action === 'walk' ? 'Scan could not read' : 'Error'}: ${event.message ?? ''}`, 'err');
-        // The status line is one slot the next message overwrites; the mark keeps it.
         setFaults((previous) => recordCompareFault(previous, event));
         return;
       }

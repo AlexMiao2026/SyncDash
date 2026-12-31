@@ -1,13 +1,5 @@
-//! The supported host set, declared once.
-//!
-//! Every platform seam in the crate writes exhaustive arms over these three hosts and carries no
-//! "some other OS" fallback; this backstop is what makes that safe. Porting to a fourth host
-//! starts here, and the compiler then lists every seam that needs an arm.
-//!
-//! `HostOs` answers "which mechanism does this build use" — the few legitimate runtime host
-//! checks. It never answers what a tree's semantics are: case sensitivity, mtime precision, and
-//! their kin are volume capabilities probed per root (`fs::vfs::VfsCaps`), because a root phrase
-//! can reach a filesystem with different rules than the host's own.
+//! The compile-time backstop lets platform routers exhaustively match supported hosts. Use
+//! `HostOs` for host mechanisms and `VfsCaps` for each root's semantics.
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 compile_error!(
@@ -22,8 +14,6 @@ pub enum HostOs {
     Linux,
 }
 
-// Exactly one arm defines `CURRENT` for any given target, mirroring the predicates the backstop
-// admits, so a new host fails to build here rather than silently claiming another host's lanes.
 impl HostOs {
     #[cfg(windows)]
     pub const CURRENT: HostOs = HostOs::Windows;

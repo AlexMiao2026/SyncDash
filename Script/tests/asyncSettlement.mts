@@ -1,6 +1,3 @@
-// Promise-settlement controls shared by the suites that drive single-flight authorities. Not a
-// `*.test.mts` file, so the `node --test Script/tests/*.test.mts` run does not treat it as a suite.
-
 export interface Deferred {
   promise: Promise<void>;
   resolve(): void;

@@ -119,11 +119,8 @@ impl LocalStagedFile {
         self.try_clone_file()?.sync_all()
     }
 
-    /// The sealed reopen cannot share [`Self::try_clone_file`]'s read-only lane here:
-    /// `FlushFileBuffers` demands write access (denied through a read handle, measured on Win11
-    /// 26200). Unix keeps the read-only reopen because a staged payload may already carry a
-    /// read-only mode, and fsync through `O_RDONLY` is valid there; on Windows `set_mode` does
-    /// not exist, so the temporary stays writable until commit.
+    /// On Windows 11 build 26200, `FlushFileBuffers` rejects read-only handles. Stages remain
+    /// writable there. Unix permits fsync via `O_RDONLY` even after applying a read-only mode.
     #[cfg(windows)]
     pub fn sync_file(&self) -> std::io::Result<()> {
         match &self.file {

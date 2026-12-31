@@ -4,9 +4,8 @@ use crate::foundation::names::windows_name_fault;
 use crate::fs::vfs::NameRules;
 use crate::model::plan::{Action, Op, Side};
 
-/// Plans can come from files or another process, so every executable relative path is validated at
-/// the last common boundary before any backend is opened. The same boundary rejects traversal,
-/// platform prefixes, and SyncDash's reserved metadata namespace for every backend.
+/// Reject traversal, platform prefixes and reserved metadata paths before opening any backend,
+/// even for imported plans.
 fn mutates_path(op: &Op) -> bool {
     matches!(
         op.action,

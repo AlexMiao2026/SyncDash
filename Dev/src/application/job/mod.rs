@@ -1,11 +1,5 @@
-//! Job application subsystem.
-//!
-//! One TOML file represents one registered job. The private tree separates the persisted domain
-//! model, validation and runtime policy, stable revision identity, and migration-aware atomic
-//! persistence. This façade keeps `syncdash::job` as the deliberate public boundary.
-//!
-//! `territory` generates jobs by walking `.ffs-sync` markers; `junk` and `rigor` are explicit
-//! configuration vocabularies shared by the CLI and desktop editor.
+//! `syncdash::job` owns one TOML file per registered job, its revision and atomic persistence.
+//! Both shells share the same validation, presets and execution policy.
 
 pub mod junk;
 pub mod rigor;

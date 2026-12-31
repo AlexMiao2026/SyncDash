@@ -1,21 +1,6 @@
-//! The gate that asks whether a root can hold the case distinction the job declares.
-//!
-//! `case_sensitive` is a *declaration*: `CompareOptions.case_insensitive` decides how names are
-//! matched, and it keeps deciding that here — a measurement never overrides it, because a user who
-//! sets `case_sensitive = true` is asking for the collision refusals in
-//! `compare::planning::names`, and silently folding their names back together would remove exactly
-//! the protection they asked for.
-//!
-//! `VfsCaps.case_sensitivity` is *evidence*, and it is only ever consulted when it settles the
-//! question. `CaseSense::Unknown` means "not probed" (`base::fs::vfs`), which is the answer for
-//! APFS, HFS+, and every protocol backend, so it says nothing at all. A measured `Insensitive`
-//! against a declared-sensitive job is the one case where the two disagree on a fact, and that is
-//! reported rather than guessed past.
-//!
-//! Reported, not refused: the volume table is a filesystem-name heuristic, the user may know their
-//! mount better than it does, and the writes that would actually lose bytes are already refused as
-//! conflicts at plan time. An unattended AutoScan Apply, which has no operator to weigh it, refuses
-//! on warnings — which is the asymmetry this belongs on.
+//! The job's case policy controls matching and collision protection. Only a known insensitive
+//! volume can contradict a case-sensitive declaration. Warn because filesystem-name heuristics can
+//! be wrong. Compare rejects actual collisions, and unattended AutoScan refuses warnings.
 
 use super::Verdict;
 use crate::fs::vfs::CaseSense;

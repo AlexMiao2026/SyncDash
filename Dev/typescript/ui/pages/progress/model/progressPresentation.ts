@@ -8,9 +8,7 @@ import {
 } from '#core/application/progress/runstate.ts';
 import type { PowerAction } from '#core/application/progress/postRunActions.ts';
 
-// The run-control states the controls runtime owns and the view renders. They live beside the
-// presentation model rather than in runtime/ because a components/ file cannot import runtime/,
-// and both sides must name the same finite states.
+// Components cannot import runtime. Both share these control states through the model.
 export type PausePending = 'pause' | 'resume' | null;
 export type StopState = 'idle' | 'stopping' | 'finished';
 
@@ -33,7 +31,6 @@ export interface ProgressPresentation {
 }
 
 export function formatStageProgress(event: RunProgressEvent): string {
-  // Only the counter-bearing variants have totals; anything else formats as no progress.
   const counted = isCountedEvent(event) ? event : null;
   const itemTotal = counted?.items_total ?? 0;
   const byteTotal = counted?.bytes_total ?? 0;
@@ -71,8 +68,7 @@ export function deriveProgressPresentation(
   const countersExhausted = runState.totals.items + runState.totals.bytes > 0
     && (runState.totals.items === 0 || runState.completed.items >= runState.totals.items)
     && (runState.totals.bytes === 0 || runState.completed.bytes >= runState.totals.bytes);
-  // The copy loop reports its final byte before seal/fsync/verify/preserve/commit completes the
-  // item. On an external mirror, preservation may itself be a long cross-volume copy.
+  // The final byte can precede verification and commit, including a slow cross-volume preservation copy.
   const finalizing = countersExhausted
     || (runState.totals.bytes > 0 && runState.completed.bytes >= runState.totals.bytes);
 

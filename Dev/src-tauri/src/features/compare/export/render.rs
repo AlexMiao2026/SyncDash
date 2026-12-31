@@ -105,10 +105,7 @@ mod tests {
     use super::super::fixtures::operation;
     use super::*;
 
-    /// Spelled out field by field on purpose. Deserializing a base from JSON let every
-    /// `#[serde(default)]` addition slip in unnoticed, and the fixture silently drifted a schema
-    /// version and four fields behind `PlanHeader`. A literal stops compiling the moment the
-    /// header grows, which is the same lockstep every other plan fixture in the workspace has.
+    /// A literal makes PlanHeader additions break compilation even when serde supplies defaults.
     fn header() -> PlanHeader {
         PlanHeader {
             schema: PLAN_SCHEMA,
@@ -142,9 +139,7 @@ mod tests {
         }
     }
 
-    /// The fixture stands in for a header this build actually produces, so it has to survive the
-    /// plan reader. Round-tripping it is what makes a schema bump visible here instead of leaving
-    /// the export tests rendering a header no current Compare could have written.
+    /// Round-trip the fixture to catch schema changes that would invalidate exported headers.
     #[test]
     fn the_export_fixture_header_is_one_this_build_can_write_and_read_back() {
         let plan = Plan {

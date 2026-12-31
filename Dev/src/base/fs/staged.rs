@@ -1,17 +1,6 @@
-//! Atomic local writes for SyncDash's own state, addressed by ambient path.
-//!
-//! Data is written and optionally synced in a same-directory temporary file, then renamed into
-//! place. Interruption can leave a temporary file, never a partial destination.
-//!
-//! This is one of two atomic-write stacks, split by whose files they touch. This one serves
-//! SyncDash's own artifacts — settings, caches, run history, lock and checkpoint files — at
-//! ordinary paths. User files inside a synced root go through `local_root`, whose staged writes
-//! and renames resolve every segment against a retained root descriptor precisely so an engine
-//! path can never address outside its root. The two stacks therefore carry parallel per-OS rename
-//! primitives against different API surfaces (full-path `MoveFileExW`/`renamex_np`/`renameat2`
-//! here, handle-relative NT rename information and `renameat2(fd, ..)` there). When a platform
-//! fact changes in one — a flag, an error mapping, a path-length rule — ask whether the sibling
-//! stack holds the same assumption before closing the change.
+//! Publish app state by same-directory rename so interruption can leave a temp file but never a
+//! partial destination. User files require `local_root` and its retained directory handles. Check
+//! both paths for platform changes to rename flags, errors and path limits.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -42,12 +31,9 @@ fn atomic_replace(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::fs::rename(source, destination)
 }
 
-/// `MoveFileExW` takes the spelling it is given: unlike `std::fs` it never upgrades a long
-/// absolute path to the verbatim (`\\?\`) form, so once a full spelling passes `MAX_PATH` the
-/// move fails with `ERROR_PATH_NOT_FOUND` even though every component is legal — a destination
-/// basename near NAME_MAX inside an ordinary temp directory is enough. Upgrade exactly the
-/// spellings std would: absolute drive or UNC paths with no `.`/`..` segments. Anything else is
-/// passed through and fails at the API with its own honest error.
+/// `MoveFileExW` can return `ERROR_PATH_NOT_FOUND` beyond `MAX_PATH` because it never adds the
+/// verbatim `\\?\` prefix. Follow `std::fs` for absolute drive and UNC paths without `.` or `..`.
+/// Pass other spellings through unchanged.
 #[cfg(windows)]
 fn wide_path_for_move(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
@@ -249,14 +235,12 @@ impl Staged {
         let basename = dst
             .file_name()
             .unwrap_or_else(|| std::ffi::OsStr::new("out"));
-        // Do not embed the whole basename: a perfectly valid NAME_MAX destination would make its
-        // staging name too long. The digest is a bounded diagnostic hint; PID + monotonic ID and
-        // create_new provide the actual collision exclusion.
+        // A full basename can exceed NAME_MAX after adding a suffix. The digest is diagnostic
+        // only.
         let basename_digest = os_name_digest(basename).to_hex();
         let basename_digest = &basename_digest.as_str()[..16];
-        // PID separates processes; the monotonic stage ID separates simultaneous writers inside
-        // one process. The old PID-only name let two concurrent cache rewrites unlink/truncate one
-        // another's staging file and could publish the wrong generation.
+        // PID alone cannot distinguish concurrent writers in one process. Reserve each stage with
+        // `create_new`.
         let (tmp, file) = loop {
             let stage_id = NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed);
             let tmp = dir.join(format!(
@@ -341,8 +325,7 @@ impl Staged {
         if let Some(mut f) = self.file.take() {
             f.flush()?;
             if fsync {
-                // fsync can be slow over SMB, but it is exactly what guarantees "after the rename the content is really on disk".
-                // A job can turn it off with fsync=false when it needs maximum throughput (at its own risk).
+                // Skipping this potentially slow SMB flush trades durability for throughput.
                 f.sync_all()?;
             }
         }
@@ -405,7 +388,6 @@ mod tests {
         let mut s = Staged::create(&dst).unwrap();
         s.write_all_from(&mut &b"new content"[..]).unwrap();
         s.seal(true).unwrap();
-        // before commit the final path still holds the old content — that is exactly what atomicity means
         assert_eq!(std::fs::read(&dst).unwrap(), b"old");
         s.commit().unwrap();
         assert_eq!(std::fs::read(&dst).unwrap(), b"new content");
@@ -420,14 +402,13 @@ mod tests {
         {
             let mut s = Staged::create(&dst).unwrap();
             s.write_all_from(&mut &b"half written..."[..]).unwrap();
-            // drop without committing — simulating a mid-write failure
+            // Simulate interruption before commit.
         }
         assert_eq!(
             std::fs::read(&dst).unwrap(),
             b"original",
             "dst must never see partial content"
         );
-        // the temp file must not survive either
         let leftovers: Vec<_> = std::fs::read_dir(&d)
             .unwrap()
             .flatten()
@@ -581,7 +562,6 @@ mod tests {
         let src = d.join("src.bin");
         std::fs::write(&src, vec![7u8; 3 * 1024 * 1024 + 123]).unwrap();
         let dst = d.join("dst.bin");
-        // normal path: the bytes seen by the chunk callback sum to the file length
         {
             let mut s = Staged::create(&dst).unwrap();
             let mut seen = 0u64;
@@ -600,7 +580,6 @@ mod tests {
             std::fs::metadata(&dst).unwrap().len(),
             3 * 1024 * 1024 + 123
         );
-        // abort: call stop after the first chunk → dst unchanged, zero temp debris
         std::fs::write(&dst, b"keep me").unwrap();
         {
             let mut s = Staged::create(&dst).unwrap();

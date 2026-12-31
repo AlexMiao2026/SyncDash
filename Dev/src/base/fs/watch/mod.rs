@@ -1,8 +1,5 @@
-//! L0 filesystem change triggers.
-//!
-//! Watchers report that a tree may have changed; they never claim that an event list is a complete
-//! snapshot.  The public cursor and invalidation vocabulary is platform-neutral, while `macos`
-//! owns FSEvents, Windows observes directory changes and the USN cursor, and Linux uses inotify.
+//! FSEvents, Windows directory changes and USN, and inotify supply platform-neutral change hints.
+//! Only a scan establishes a complete snapshot.
 
 use crossbeam_channel::{Receiver, Select, Sender};
 use std::collections::BTreeMap;

@@ -9,7 +9,6 @@ fn collecting_ctx() -> (RunCtx, Arc<Mutex<Vec<ProgressEvent>>>) {
     (RunCtx::new(RunCtl::new(), Arc::new(sink)), store)
 }
 
-/// Parallel and sequential must produce byte-identical result trees (including the set preserved in trash)
 #[test]
 fn parallel_and_sequential_agree() {
     let run = |tag: &str, parallel: usize| -> (PathBuf, PathBuf, (u64, u64, u64)) {
@@ -23,7 +22,6 @@ fn parallel_and_sequential_agree() {
             std::fs::write(s.join(&name), vec![i as u8; 20_000 + i * 1000]).unwrap();
             ops.push(op(Action::Copy, &name));
         }
-        // Mix in one update (old content goes to trash) and one delete
         std::fs::write(s.join("up.txt"), b"NEW").unwrap();
         std::fs::write(t.join("up.txt"), b"OLD").unwrap();
         ops.push(op(Action::Update, "up.txt"));
@@ -64,7 +62,6 @@ fn parallel_and_sequential_agree() {
     let _ = std::fs::remove_dir_all(&b2);
 }
 
-/// Errors don't abort: 10 good, 1 bad → 10 applied + 1 Error event, byte ledger = Σ of the successful files
 #[test]
 fn errors_accumulate_without_aborting() {
     let base = tmproot("errs");
@@ -82,7 +79,7 @@ fn errors_accumulate_without_aborting() {
         o.size = Some(body.len() as u64);
         ops.push(o);
     }
-    ops.push(op(Action::Copy, "missing-on-source.bin")); // guaranteed to fail
+    ops.push(op(Action::Copy, "missing-on-source.bin"));
 
     let (ctx, store) = collecting_ctx();
     let out = apply::apply_with(&ops, &s, &t, &opts(base.join("trash")), &ctx);
@@ -104,7 +101,6 @@ fn errors_accumulate_without_aborting() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Cancel mid-copy of a big file: honored between chunks, no half file at the destination, zero .syncdash.tmp debris
 #[test]
 fn cancel_mid_copy_leaves_no_debris() {
     let base = tmproot("cancel");
@@ -117,7 +113,7 @@ fn cancel_mid_copy_leaves_no_debris() {
 
     let ctl = RunCtl::new();
     let ctl2 = ctl.clone();
-    // Request the cancel right after the first Progress event (= the first 1MiB chunk)
+    // Cancel after the first 1 MiB chunk.
     let sink = move |ev: ProgressEvent| {
         if matches!(ev, ProgressEvent::Progress { .. }) {
             ctl2.request_cancel();
@@ -141,18 +137,12 @@ fn cancel_mid_copy_leaves_no_debris() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// The copy lane's width is a negotiation, not a preference.
-///
-/// A backend that declares `max_parallel_streams: 1` means it: FTP carries one control connection,
-/// so a second concurrent transfer does not queue behind the first, it fails with "Data connection
-/// is already open" and that file never lands. Verified against a live server — before the clamp a
-/// three-file mirror over `ftp://` reported "1 done, 2 error(s)".
+/// FTP shares one control connection. A second simultaneous transfer fails instead of waiting.
 #[test]
 fn the_copy_lane_never_exceeds_what_a_backend_declares() {
     use syncdash::fs::vfs::{Vfs, VfsCaps};
 
-    // Borrow a real backend's sheet and vary only the one field under test, so the case cannot
-    // drift out of shape when `VfsCaps` gains a member.
+    // Vary only stream capacity on a real backend so new VfsCaps fields stay covered.
     let base = syncdash::fs::vfs::local::LocalVfs::open(std::env::temp_dir())
         .unwrap()
         .caps();

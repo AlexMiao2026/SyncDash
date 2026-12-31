@@ -93,11 +93,8 @@ impl ProgressSink for TallySink {
     }
 }
 
-/// Recorder for one apply-class run.
-///
-/// `start` threads the file sink into the event stream **and installs it in the process registry** —
-/// the latter is what lets the diagnostics in `trash` / `version` / `lock`, which have no `RunCtx`, land in the same directory.
-/// `finish` only writes the summary and the index: the detail was already persisted as the run went.
+/// Install the run sink globally so diagnostics without a `RunCtx` reach the same directory.
+/// Stream details during Apply and publish the summary and index at finish.
 pub struct Recorder {
     pub ctx: RunCtx,
     subject: RunSubject,
@@ -140,8 +137,7 @@ impl Recorder {
         };
         let tally = Arc::new(Tally::default());
 
-        // Do not thread `progress::current()` in here: `RunCtx::null()` already brought the process's
-        // ambient sink (the StderrSink the CLI installs at startup) into `base.sink`; threading it again duplicates output.
+        // `base.sink` already includes the ambient sink. Adding it again duplicates CLI output.
         let mut sinks: Vec<Arc<dyn ProgressSink>> =
             vec![base.sink.clone(), Arc::new(TallySink(tally.clone()))];
         let run_directory = root
@@ -150,8 +146,7 @@ impl Recorder {
         let (file, run_id, dir) = match run_directory {
             Some(Ok((run_id, dir))) => {
                 write_plan(&dir, ops);
-                // Write a finished:false summary up front — so even if the process is killed, this
-                // directory can still say "who I am and that I did not finish" instead of becoming anonymous debris
+                // A killed run must still identify itself as unfinished.
                 write_summary(
                     &dir,
                     &pending_record(
@@ -170,7 +165,7 @@ impl Recorder {
                 (Some(f), Some(run_id), Some(dir))
             }
             Some(Err(e)) => {
-                // A directory we cannot create costs us the detail, not the sync — the index line is still written
+                // The index entry survives even when detail recording fails.
                 eprintln!(
                     "runlog: cannot create a run directory under {}: {e}",
                     root_path.display()
@@ -205,7 +200,7 @@ impl Recorder {
 
     /// Returns the record when a cryptographic record identity was available; persistence remains best-effort.
     pub fn finish(self, out: &ApplyOutcome, elapsed_ms: u64) -> Option<RunRecord> {
-        // Flush every buffer first, then write the summary — the summary existing means the detail is complete
+        // Flush details before marking the summary finished.
         if let Some(f) = &self.file {
             f.flush_all();
         }
@@ -233,7 +228,6 @@ impl Recorder {
             finished: true,
         };
         if let Some(dir) = &self.dir {
-            // Overwrite the finished:false placeholder written by start
             write_summary(dir, &rec);
         }
         if let Some(root) = &self.root {
@@ -329,10 +323,8 @@ fn append_index(root: &LocalRoot, rec: &RunRecord) {
     }
 }
 
-/// The trace a compare-class run leaves: append one index line, **no directory**.
-///
-/// A watch round every 30s = 2880 a day, and creating a directory each time would flood the log disk;
-/// the single line "when we compared and how many differences we found" is worth keeping on its own.
+/// Compare appends only an index row. A 30-second watch interval would create 2880 directories per
+/// day.
 pub fn compare_summary(
     subject: RunSubject,
     kind: RunKind,

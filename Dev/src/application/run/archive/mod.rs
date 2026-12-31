@@ -1,10 +1,5 @@
-//! The sync-mode archive: the record of what the two sides last agreed on.
-//!
-//! Refresh records only agreement observed on both roots. Deferred work and edit-versus-delete
-//! conflicts retain the previous common generation for the same pair of roots.
-//!
-//! Reading is separate from replacement because the read path is used by Compare and by the CLI's
-//! snapshot commands, which must never take the write lock.
+//! Deferred work and edit-versus-delete conflicts retain the last observed agreement for the same
+//! root pair. Compare and CLI snapshot reads must never take the write lock.
 
 mod agreement;
 mod binding;

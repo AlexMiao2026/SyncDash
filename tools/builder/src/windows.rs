@@ -12,8 +12,7 @@ pub(crate) fn build_windows_installer(runtime: &Runtime, package: Package) -> Bu
         let start = SystemTime::now();
         package.build(runtime, "nsis")?;
         let dir = release_dir(runtime).join("bundle/nsis");
-        // Builder records this lookup for its install receipt. Keep the same validation
-        // for a package requested on its own, when no receipt is being captured.
+        // Validate standalone installer lookups exactly as for Builder receipts.
         let setup = runtime.newest_entry(&dir, "-setup.exe")?;
         if !runtime.dry_run() {
             let arch = match std::env::consts::ARCH {
@@ -68,8 +67,7 @@ pub(crate) fn publish_file(
     })
 }
 
-// The shared NSIS receipt checks the actual destination, so a staging name cannot
-// stand in for it. Keep the last good executable until the new copy is complete.
+// NSIS verifies the final destination. Preserve the last good executable until staging finishes.
 pub(crate) fn replace_file(
     source: &Path,
     destination: &Path,

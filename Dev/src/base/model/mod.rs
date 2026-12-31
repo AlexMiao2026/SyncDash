@@ -1,8 +1,4 @@
-//! L0 data vocabulary: the types every other layer speaks in.
-//!
-//! Vocabulary and the codecs that read and write it — `table` owns the on-disk snapshot format
-//! including its JSONL reader and writer, `chunk` the FastCDC primitives. What does not belong
-//! here is engine policy: a type may say how it is spelled on disk, never when to act on it.
+//! Shared persisted types and codecs belong here. Engine policy stays with the consumers.
 
 pub mod chunk;
 pub mod digest;

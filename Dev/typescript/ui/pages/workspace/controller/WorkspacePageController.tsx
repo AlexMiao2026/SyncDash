@@ -1,7 +1,5 @@
-// This orchestration shell owns session selection, compare/apply reviews, and mutating Tauri
-// workflows. Result semantics live in core/domain, retained UI state lives in core/application,
-// and rendering is grouped by feature below ui/. Execution receives only a one-use authorization
-// token; Rust owns the authenticated plan and reconstructs every operation.
+// The controller coordinates selection, reviews and mutations. Core owns result semantics and review state.
+// Rust reconstructs operations from the authenticated plan using one-use authority.
 
 import { useWorkspaceShell } from './composition/useWorkspaceShell.ts';
 import { useCallback, useEffect } from 'react';
@@ -99,8 +97,7 @@ export function WorkspacePageController() {
     setStages: setCompareStages,
   } = compareRun;
 
-  // AutoScan is backend-owned. The webview renders status and handles exact trigger tickets; it
-  // never owns the clock or assumes that remaining mounted means the watcher is still alive.
+  // Backend status and trigger tickets establish watcher liveness independently of webview lifetime.
   const autoScan = useAutoScanState();
   const autoScanStatusRef = autoScan.statusRef;
   const autoScanTicket = autoScan.ticketRef;
@@ -228,8 +225,7 @@ export function WorkspacePageController() {
     resetTransientPanels();
   }, [resetCompareReview, resetConfirmation, resetTransientPanels]);
 
-  // Forgetting destroys the only copy of a result, so it stays closed while a run, an AutoScan
-  // verification, or an open review can still depend on that evidence.
+  // Block permanent removal while a run, AutoScan verification or review may still need the evidence.
   const autoScanVerificationPending = autoScan.status?.active === true
     && autoScan.status.active_ticket !== null;
   const forgetRunInFlight = busy || autoScanVerificationPending;

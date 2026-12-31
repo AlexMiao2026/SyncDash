@@ -2,9 +2,7 @@ use super::*;
 
 #[test]
 fn readonly_files_delete_and_update_like_git_objects() {
-    // Git marks loose objects r--r--r--; Windows refuses to delete read-only files,
-    // which a live sync surfaced as thousands of os-error-5 Delete failures.
-    // Both the delete and the overwrite lane must clear the attribute and proceed.
+    // Windows rejects read-only Git objects unless both delete and overwrite clear the attribute.
     let base = tmproot("readonly");
     let (s, t, tr) = (base.join("s"), base.join("t"), base.join("trash"));
     std::fs::create_dir_all(&s).unwrap();
@@ -41,15 +39,11 @@ fn readonly_files_delete_and_update_like_git_objects() {
         "the read-only file must really be gone"
     );
     assert_eq!(std::fs::read(t.join("upd.bin")).unwrap(), b"new");
-    // and both originals are still recoverable from the trash
     assert_eq!(std::fs::read(tr.join("target/gone.bin")).unwrap(), b"old");
     assert_eq!(std::fs::read(tr.join("target/upd.bin")).unwrap(), b"old");
 
-    // The assertions above pass on unix without exercising anything: `rm` of a 0444 file succeeds,
-    // so the retry never fires and "errors == 0" proves nothing about the code this test names.
-    // What matters here is the end state — the mode must come through untouched. The retry used to
-    // be unconditional, and on unix `set_readonly(false)` is `mode |= 0o222`, so a file that took
-    // the retry path was left group- and world-writable for good.
+    // Unix permits unlinking 0444 files. Check preserved modes because set_readonly(false)
+    // adds group and world write permissions even when the operation succeeds.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -76,7 +70,6 @@ fn delete_dir_reports_kept_contents_instead_of_silence() {
     std::fs::create_dir_all(t.join("d")).unwrap();
     std::fs::write(t.join("d").join("protected.log"), b"x").unwrap();
 
-    // No filter → the leftovers are not deletable → count it as skipped and print the reason, rather than pretending it succeeded
     let (done, skipped, errors) = apply::apply(
         &[op(Action::DeleteDir, "d")],
         &s,
@@ -93,13 +86,8 @@ fn delete_dir_reports_kept_contents_instead_of_silence() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// A symlink is content, and it used to be the one kind of leftover that could not protect its
-/// directory. Symlinks were pushed onto the removal list without being counted or tested for
-/// deletability, so a directory whose leftovers were *only* symlinks had count == 0, skipped the
-/// "not empty, and not everything here is disposable" guard, and had every link unlinked directly —
-/// no preserve, no version store, no trash. With `symlinks = "exclude"` (the default) the links are
-/// also absent from both snapshots, so nothing recorded what was destroyed. One `Foo.app` was
-/// enough: every `Versions/Current -> A` inside it went this way.
+/// Excluded symlinks appear in neither snapshot. Treat them as content during directory removal
+/// or the last link can be unlinked without a preservation record.
 #[cfg(unix)]
 #[test]
 fn delete_dir_will_not_silently_unlink_symlinks() {
@@ -107,8 +95,7 @@ fn delete_dir_will_not_silently_unlink_symlinks() {
     let (s, t) = (base.join("s"), base.join("t"));
     std::fs::create_dir_all(&s).unwrap();
     std::fs::create_dir_all(t.join("d")).unwrap();
-    // The leftovers must be symlinks and nothing else. A single regular file beside them would
-    // protect the directory on its own and the test would pass without proving anything.
+    // A regular file would protect the directory by itself and hide the symlink case.
     std::fs::write(t.join("payload.txt"), b"payload").unwrap();
     std::os::unix::fs::symlink("../payload.txt", t.join("d").join("Current")).unwrap();
     std::os::unix::fs::symlink("../payload.txt", t.join("d").join("Latest")).unwrap();
@@ -158,14 +145,12 @@ fn delete_dir_removes_when_leftovers_are_deletable() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// DeleteDir depth ordering: subdirectories go before their parent, so the parent has a chance to be empty
 #[test]
 fn delete_dirs_deepest_first_regardless_of_input_order() {
     let base = tmproot("depth");
     let (s, t) = (base.join("s"), base.join("t"));
     std::fs::create_dir_all(&s).unwrap();
     std::fs::create_dir_all(t.join("a").join("b").join("c")).unwrap();
-    // Deliberately hand over the ops in the wrong shallow→deep order
     let ops = vec![
         op(Action::DeleteDir, "a"),
         op(Action::DeleteDir, "a/b"),
@@ -177,10 +162,8 @@ fn delete_dirs_deepest_first_regardless_of_input_order() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// The bug: preserving an original chose its route from local capability presence, so a share took the central
-/// trash store, the same-volume rename into it failed, and `move_to_trash` fell back to
-/// `fs::copy` — **downloading every deleted file** before removing it. A mirror clearing 50 GB
-/// off a NAS pulled 50 GB onto the local disk, and the space gate had checked the share.
+/// Central trash can turn a failed rename into a full download from the share,
+/// consuming local space that preflight never checked.
 #[test]
 fn an_off_machine_root_preserves_in_place_instead_of_downloading() {
     let base = tmproot("offmachine");
@@ -207,13 +190,11 @@ fn an_off_machine_root_preserves_in_place_instead_of_downloading() {
     assert_eq!((out.done, out.errors), (1, 0));
     assert_eq!(std::fs::read(t.join("f.txt")).unwrap(), b"new");
 
-    // Nothing crossed the link: the central store never sees this root's originals
     assert!(
         !tr.join("target/f.txt").exists(),
         "the original must not be copied off the root"
     );
 
-    // …it was renamed into the root's own retention area instead, recoverable with any browser
     let kept = std::fs::read_dir(t.join(".syncdash").join("trash"))
         .expect("in-root retention area must exist")
         .filter_map(|e| e.ok())
@@ -301,8 +282,6 @@ fn a_protocol_root_reports_the_in_root_preservation_path() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// The other half of the same decision: an ordinary local root keeps using the central store, so
-/// the fix narrows the route rather than moving everyone onto the in-root area.
 #[test]
 fn an_on_machine_root_still_uses_the_central_trash_store() {
     let base = tmproot("onmachine");
@@ -342,9 +321,7 @@ fn an_on_machine_root_still_uses_the_central_trash_store() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// `VfsCaps::local_trash` describes reachability of the default store, not a custom path. An
-/// external disk may be unable to reach that default while a user-selected trash directory on the
-/// disk is a same-device rename target.
+/// local_trash describes the default store only. A custom path may still allow a same-device rename.
 #[test]
 fn a_custom_same_volume_trash_is_not_blocked_by_the_default_store_capability() {
     let base = tmproot("custom-same-volume-trash");

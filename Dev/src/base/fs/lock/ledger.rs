@@ -1,10 +1,5 @@
-//! The fail-closed reading of a ledger: who, if anyone, currently holds the lease.
-//!
-//! Every rule here refuses on doubt. Generations must be contiguous, a generation carries at most
-//! one claim, a heartbeat or release counts only from the owner named in that generation's claim,
-//! and a claim over an unreleased earlier generation is a malformed ledger rather than a takeover.
-//! Anything unparseable stops the read instead of being skipped — a ledger this process cannot
-//! fully understand is one whose lease it cannot prove is free.
+//! Reject unreadable records, gaps, duplicate claims and claims following an unreleased
+//! generation. Only the claimed owner's heartbeats and releases count.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;

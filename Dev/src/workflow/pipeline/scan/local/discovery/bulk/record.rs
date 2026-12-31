@@ -1,13 +1,6 @@
-//! Decoding one `getattrlistbulk` record.
-//!
-//! Every read here is bounds-checked and every field is taken in the order the kernel promises,
-//! because the buffer is a packed byte stream whose layout depends on the attribute mask that was
-//! requested. A misparse does not fail loudly — it yields a plausible-looking entry with the wrong
-//! name, size or type, which a scan would then treat as fact.
-//!
-//! `ATTR_CMN_RETURNED_ATTRS` is what makes that safe: the kernel states which attributes it
-//! actually returned, so a field that was not returned is skipped rather than read from whatever
-//! follows.
+//! Read packed `getattrlistbulk` fields in kernel order, bounds-checking each against the record.
+//! Use `ATTR_CMN_RETURNED_ATTRS` to skip absent fields. Misaligned decoding can produce plausible
+//! but false entries.
 
 use super::super::walk::{WalkEntry, WalkKind};
 use crate::foundation::path::RootRelativePath;

@@ -1,8 +1,5 @@
-//! Backend limitations, reported for review rather than guessed around.
-//!
-//! The engine never silently works around a capability a root does not have: it states the
-//! limitation and what the run will therefore do, then runs. The report is produced by two probes,
-//! one per direction, and is consumed only for display.
+//! Read and write probes report backend limitations for review. Their findings alone never block
+//! execution.
 
 mod read;
 mod report;

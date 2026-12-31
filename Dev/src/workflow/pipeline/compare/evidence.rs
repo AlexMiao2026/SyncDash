@@ -1,35 +1,7 @@
-//! Desktop-facing compare evidence: per-row measurements, paged identical items, and operation
-//! reversal.
-//!
-//! `compare()` never calls into this module, and `evidence()` / `identical_page()` only describe a plan
-//! that already exists — neither can change what a sync does.
-//!
-//! `reverse_op` is executable semantics: the desktop previews the same transformation, while Rust
-//! reconstructs the authenticated operation before apply.
-//!
-//! Three rules here are re-implemented in `Dev/typescript/core/domain/compare/plan.ts`, because the
-//! window cannot ask the backend per keystroke for a six-figure table or per click for a direction
-//! toggle. They are not equal in kind, and the distinction is the reason the mirror is allowed:
-//!
-//! - `reverse_op` is an **engine rule**. The frontend re-derives it for preview and totals only;
-//!   Apply carries `{index, direction_reversed}` and Rust reconstructs the executed op from the
-//!   authenticated plan. Run Scope membership and plan order stay the engine's.
-//! - `side_paths` is **presentation** — two table columns, two CSV columns, and the path the File
-//!   Manager is pointed at. Shortening a rendered path is the window's alone and has no owner here.
-//! - `implied_row_meta` / `row_meta` are a **decoder** for a compression this crate's callers
-//!   perform on the wire, not a second policy: `metas[i]` is elided exactly where the row's own
-//!   fields reproduce it.
-//!
-//! Rust owns all three. `Dev/src/workflow/pipeline/compare/tests/rule_vectors.rs` emits the vectors
-//! that hold the TypeScript copy to them, and `npm run gen:types` refuses to leave those vectors
-//! stale.
-//!
-//! The mtime equality window is deliberately not a fourth. It is not a rule the window could
-//! replay but a per-run measurement — `run::local::compare` widens it to the coarser of the two
-//! backends' declared mtime precision — so it is published rather than mirrored:
-//! `IdenticalRow::mtime_outside_window` carries the verdict for a paged identical row, and the
-//! desktop result carries the window itself for the plan table. A second copy of the policy
-//! default would contradict this engine on every coarse-timestamp root.
+//! `evidence()` and `identical_page()` only describe plans. Rust reconstructs `reverse_op` from
+//! authenticated rows in Run Scope order. TypeScript mirrors reversal for preview, `side_paths`
+//! for display and `row_meta` for decoding (see `tests/rule_vectors.rs`). Use the published mtime
+//! window or `IdenticalRow::mtime_outside_window` for paged results.
 
 use serde::{Deserialize, Serialize};
 
@@ -71,13 +43,9 @@ pub struct Evidence {
     pub identical_bytes: u64,
 }
 
-/// Display evidence derived from the same snapshots and exact comparison options as the plan.
-///
-/// Per-side measurements remain parallel to `Plan.ops` rather than living on `Op`, which would
-/// change the plan JSONL format and the CLI contract. Reversal is the one place where a measurement
-/// becomes an executable field: `reverse_op` moves the new origin's `size` onto the reconstructed
-/// op, because that row is executed and gated like any other. Identical totals use the comparison's
-/// own key folding and equality predicate.
+/// Use the plan's snapshots and effective options. Keep measurements parallel to `Plan.ops` to
+/// preserve JSONL and CLI compatibility. Reversal promotes the new origin's size to executable
+/// evidence.
 pub fn evidence(
     source: &TableArtifact,
     target: &TableArtifact,
@@ -355,16 +323,9 @@ fn select_identical_page<T>(
     (total as u64, rows)
 }
 
-/// Reconstructs a user-reversed operation. Move, directory, conflict, and note operations are not
-/// reversible.
-///
-/// Each arm overrides a clone so new `Op` fields survive by default. Rust invokes this function
-/// while reconstructing authenticated row decisions; the TypeScript preview mirrors its semantics.
-///
-/// `metadata` is the row's retained per-side evidence, and it is what keeps a reversed Update
-/// measurable: the bytes it writes are the ones its new origin side was observed to hold. A content
-/// Update whose new origin was never measured refuses instead, because a sizeless write row is read
-/// as zero bytes by `guard::stats` and skipped outright by the free-space gate.
+/// Reconstruct authenticated Copy, Update or Delete reversals by cloning to preserve unrelated
+/// fields. Refuse content Updates without a measured new origin because missing size would bypass
+/// the free-space check.
 pub fn reverse_op(operation: &Op, metadata: &RowMeta) -> Option<Op> {
     let opposite_side = match operation.side {
         Side::Source => Side::Target,
@@ -453,17 +414,8 @@ pub fn reverse_op(operation: &Op, metadata: &RowMeta) -> Option<Op> {
     }
 }
 
-/// The retained entry a row's own fields already imply, or `None` when the row implies nothing.
-///
-/// A `Copy` row exists on exactly one side: the side it is written *to* has nothing to measure, and
-/// the row already carries the originating side's `size`/`mtime_ms`. That makes its `metas` entry
-/// redundant, and eliding it is what keeps a six-figure plan out of WebKit's retained heap.
-///
-/// This is the one statement of that redundancy. Publication elides an entry only where this
-/// reproduces the measured evidence exactly, artifact validation accepts an elided entry only on the
-/// same terms, and every reader rebuilds it through `row_meta`. A compressor that dropped more than
-/// a decoder can rebuild would be a row silently displayed as unmeasured, so the three sites read
-/// one function instead of spelling one predicate three times.
+/// Only `Copy` can reconstruct its sole measured side from `size` and `mtime_ms`. Publication and
+/// validation allow elision only for an exact match, saving WebKit memory without losing evidence.
 pub fn implied_row_meta(operation: &Op) -> Option<RowMeta> {
     if operation.action != Action::Copy {
         return None;
@@ -485,9 +437,7 @@ pub fn implied_row_meta(operation: &Op) -> Option<RowMeta> {
     })
 }
 
-/// A row's effective per-side evidence: what Compare retained, or what the row itself implies when
-/// the retained entry was elided as redundant. Unmeasured on both sides is the honest answer for a
-/// row that implies nothing — it is never invented from the other side.
+/// Prefer retained measurements, then reconstruct elided ones. Leave unknown sides unmeasured.
 pub fn row_meta(operation: &Op, retained: Option<&RowMeta>) -> RowMeta {
     retained
         .cloned()
@@ -495,15 +445,8 @@ pub fn row_meta(operation: &Op, retained: Option<&RowMeta>) -> RowMeta {
         .unwrap_or_default()
 }
 
-/// The paths that exist on each side at compare time, before the operation is executed.
-///
-/// Copies and deletes have one present side. A move is still called `from` on the executing side and
-/// already `path` on the other, so each side is named under its own spelling. Everything else is
-/// present under one name on both sides.
-///
-/// Presentation: the CSV export writes these as two columns, File-Manager reveal picks one of them,
-/// and the desktop table renders them. How a rendered path is *shortened* — a group basename, or
-/// "(this folder)" — is the window's own and deliberately has no counterpart here.
+/// Return Compare-time paths for CSV, reveal and display. Copy and Delete have one present side.
+/// Move retains `from` on the executing side. Only the window shortens displayed paths.
 pub fn side_paths(operation: &Op) -> (Option<&str>, Option<&str>) {
     let executes_on_target = operation.side == Side::Target;
     match operation.action {

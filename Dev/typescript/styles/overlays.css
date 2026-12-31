@@ -21,13 +21,10 @@
   box-shadow: var(--shadow-lg);
 }
 .sheet h3 { font-size: var(--fs-lg); font-weight: 600; margin-bottom: 14px; }
-/* flex: 1 so a fixed-height sheet (.sheet-xl) hands its whole middle to the body; the
-   content-height sheets are capped by max-height, where it costs nothing */
+/* Let fixed-height sheets allocate remaining space to the scrolling body. */
 .sheet-body { flex: 1; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .sheet-mid { width: 660px; max-width: 92vw; max-height: 82vh; }
 .sheet-xl { width: 1040px; max-width: 96vw; height: 86vh; }
-/* One labelled fact per line — a confirmation's whole job is to spell out what the button will
-   do, so every number gets its own row rather than a sentence */
 .mrow {
   display: flex;
   align-items: center;
@@ -98,11 +95,7 @@
 .capability-card dd { margin: 0; overflow-wrap: anywhere; }
 .btnrow { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .dialog-message { white-space: pre-wrap; font-size: var(--fs-sm); color: var(--text-2); line-height: var(--lh); max-height: 46vh; overflow: auto; user-select: text; }
-/* One long page with a rail that follows it. The rail is a table of contents, not a tab strip:
-   every section is mounted, scrolling moves the highlight, and clicking the rail scrolls the same
-   page. Thirty fields in one flat two-column grid is what made this screen unreadable — but
-   swapping the pane's contents per section, which is what this replaced, only traded that for a
-   page you cannot read straight through. */
+/* The rail scrolls one continuous page. Keep every section mounted for scroll tracking. */
 .ed-body { display: flex; gap: 16px; min-height: 0; flex: 1; }
 .ed-nav {
   flex: none;
@@ -114,8 +107,7 @@
   padding-right: 4px;
   border-right: 1px solid var(--border);
 }
-/* A left bar rather than a full outline, same as the job list: a ring around a list item
-   competes with the focus ring and makes the rail look like a grid of buttons */
+/* Reserve the full outline for keyboard focus. */
 .ed-nav button {
   display: flex;
   align-items: center;
@@ -132,9 +124,7 @@
 }
 .ed-nav button:hover { background: var(--bg-3); color: var(--text-1); }
 .ed-nav button.on { background: var(--bg-3); border-left-color: var(--accent); color: var(--text-1); font-weight: 600; }
-/* position: relative is load-bearing — the scrollspy compares each section's offsetTop against the
-   pane's scrollTop, and without a positioned ancestor those offsets are measured from the sheet
-   instead, so every section activates one early for the whole length of the page. */
+/* The pane must be the offset parent so scrollspy can compare section offsets to scrollTop. */
 .ed-pane {
   position: relative;
   flex: 1; min-width: 0;
@@ -143,14 +133,8 @@
   gap: 22px;
   padding-right: 2px;
 }
-/* One titled section, in either sheet: the editor stacks six of them under a rail, settings stacks
-   three with none. Sections need more air between them than the boxes inside one, or the seam
-   between Behavior and Guardrails simply is not there. */
 .ed-section { display: flex; flex-direction: column; gap: 10px; scroll-margin-top: 30px; }
-/* The heading stays put while you read the section under it. On a tall section — Filters runs to
-   four boxes — the rail is otherwise the only thing telling you where you are, and it is 180px
-   away on the far side of the pane. --surface, not transparent: rows scroll *under* this.
-   Its rendered height is what useScrollSpy's STICKY_H tracks. */
+/* Keep the sticky header opaque and its height in sync with useScrollSpy's STICKY_H. */
 .ed-section-title {
   position: sticky;
   top: 0;
@@ -158,8 +142,6 @@
   background: var(--surface);
   padding: 2px 0 6px;
 }
-/* A field row: name on top, control under it, one short line of explanation under that. The three
-   differ in size, weight and color — see the typographic-roles block. */
 .ed-field { display: flex; flex-direction: column; gap: 5px; }
 .ed-field-head { display: flex; align-items: center; gap: 6px; }
 .ed-field input[type="text"], .ed-field input[type="number"], .ed-field select, .ed-field textarea {
@@ -180,11 +162,8 @@
 .ed-field input.good { border-color: var(--c-green); }
 .ed-field input.bad { border-color: var(--c-red); }
 .ed-field input.dropon { border-color: var(--accent); background: var(--accent-soft); }
-/* A boolean puts its control first and its name beside it — the checkbox *is* the subject */
 .ed-check { flex-direction: row; align-items: flex-start; gap: 8px; }
 .ed-check .ed-field-body { display: flex; flex-direction: column; gap: 2px; }
-/* Sub-settings of the row above, marked by a real indent and a rule rather than a '·' glued to
-   the front of the label */
 .ed-child {
   display: flex;
   flex-direction: column;
@@ -193,8 +172,6 @@
   padding-left: 12px;
   border-left: 2px solid var(--border);
 }
-/* A number or a fixed set of options is never as wide as a path. Left unconstrained they stretch
-   the full pane and the form reads as a column of identical bars. */
 /* ed-kind-* describes an editor control type, not a compare result type. */
 .ed-field.ed-kind-num input, .ed-field.ed-kind-select select { max-width: 240px; }
 .ed-help { display: inline-flex; padding: 0; border: none; background: none; color: var(--text-2); flex: none; }
@@ -212,9 +189,7 @@
 .set-note { color: var(--text-2); padding: 4px 2px 0; }
 .pathrow { display: flex; gap: 5px; align-items: stretch; }
 .pathrow input[type="text"], .pathrow textarea { flex: 1; min-width: 0; }
-/* Load-time migration notice. Amber rather than red: nothing is wrong, but the engine changed
-   the filter's representation on the user's behalf and that has to be said before they read the
-   list. */
+/* Amber marks a load-time filter migration, not a validation failure. */
 .ed-notice {
   display: flex; gap: 8px; align-items: flex-start;
   margin: 0 2px 4px; padding: 8px 11px;
@@ -229,8 +204,6 @@
   background: color-mix(in srgb, var(--c-red) 14%, transparent);
 }
 .ed-notice.settings-error .edn-mark { color: var(--c-red); }
-/* Junk presets are a macro over the exclude list, so they sit directly above it. The pattern
-   count is on the box because "Developer artifacts" alone does not tell you how much it turns off. */
 .junkgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 5px 10px; padding-top: 4px; }
 .junkbox {
   display: flex; align-items: center; gap: 6px; padding: 4px 8px; cursor: pointer;
@@ -239,9 +212,7 @@
 }
 .junkbox:hover { border-color: var(--accent); background: var(--bg-3); }
 .junkbox:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
-/* Partly present: some of this preset's lines are in the exclude list and some are not — a state
-   you reach by deleting one line by hand. Shown as its own thing rather than rounded to on or
-   off, because the box's only job is to agree with the text below it. */
+/* Manual edits can leave only some preset patterns in the exclude list. */
 .junkbox:has(input:indeterminate) { border-color: var(--c-orange); background: color-mix(in srgb, var(--c-orange) 14%, transparent); }
 .junkbox .jb-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .junkbox .jb-count { color: var(--text-2); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; flex: none; }

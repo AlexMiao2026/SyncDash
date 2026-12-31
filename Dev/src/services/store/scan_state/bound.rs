@@ -1,9 +1,5 @@
-//! One acceleration table read and published as a bound generation.
-//!
-//! `hashcache` and `mtimefix` persist different rows, but reach them through the same skeleton:
-//! the same per-key filename derivation, the same all-or-nothing bound read, and the same sorted
-//! whole-table rewrite. Only the row codec, the retained value, and the write-side retention
-//! policy belong to an individual table, so only those stay in the table's own module.
+//! `hashcache` and `mtimefix` share per-key paths, all-or-nothing reads and sorted rewrites. Each
+//! owns its row codec and retention policy.
 
 use std::collections::HashMap;
 use std::io::Write;

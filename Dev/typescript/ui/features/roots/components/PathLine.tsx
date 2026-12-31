@@ -14,18 +14,15 @@ import type { RootEditorWorkspace, RootField } from '#core/application/jobs/root
 interface PathLineProps {
   job: JobDto | null;
   rootEditor: RootEditorWorkspace | null;
-  /// Full config behind the selected job, for the pill row (JobDto carries only what the list needs)
+  /// The list DTO omits settings needed by the pill row.
   jobConfiguration: JobFull | null;
-  /// The peer verdict the engine derived for that same job, from the same `get_job` payload as
-  /// `jobConfiguration`, so the pill row never mixes two independently refreshed snapshots.
+  /// Keep the peer verdict and job configuration from the same get_job snapshot.
   peerLink: PeerLinkDto | null;
   busy: boolean;
-  /// Keep target navigation available so a pending review can be abandoned, while preventing root
-  /// and config mutations from racing the review request.
+  /// Allow target changes to abandon review. Block mutations until review settles.
   reviewing: boolean;
   selectedTargetIndex: number;
   pathHistory: string[];
-  /// Which root input the Tauri drag handler is currently hovering, if any
   dropTargetKey: 'source' | 'target' | null;
   /// Registers this row as a drop region: the drag handler hit-tests the inputs inside it
   scopeRef: (element: HTMLElement | null) => void;

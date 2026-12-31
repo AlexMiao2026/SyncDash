@@ -1,8 +1,4 @@
-// Whether one exact Compare result may be discarded permanently, and the answer at the moment the
-// user confirms it. Forget is the only operation that destroys retained evidence, so it fails
-// closed: anything that cannot be proven idle here refuses instead of guessing. A view-only or
-// expired result stays forgettable — evidence that can no longer be applied is exactly what a user
-// wants to clear.
+// Forget requires proven idle state, even for expired or view-only results.
 
 import type { CompareIdentity } from '#core/types/generated/CompareIdentity.ts';
 import { sameCompareIdentity } from './compareWorkspaceModel.ts';
@@ -74,11 +70,7 @@ export function deriveCompareForgetAvailability(input: {
   return { available: true };
 }
 
-/**
- * Re-answers the question at confirmation time. The dialog is modeless with respect to backend
- * events, so the result it was opened for may have been superseded, restored, or replaced while it
- * was open; discarding whatever now sits in that slot would destroy evidence the user never saw.
- */
+/** Recheck identity at confirmation because backend events can replace the displayed result. */
 export function resolveCompareResultForget(
   repository: CompareWorkspaceRepository,
   request: CompareForgetRequest,

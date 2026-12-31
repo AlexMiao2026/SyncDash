@@ -1,5 +1,3 @@
-//! Archive publication, migration and retention of the last common version across partial Apply.
-
 use super::publish::*;
 use super::target::ArchiveTarget;
 use super::*;

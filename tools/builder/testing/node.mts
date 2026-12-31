@@ -40,8 +40,7 @@ export function resolveNode(selectors: readonly string[]): NodeGroup[] {
     return file;
   });
 
-  // Parse the selected sources without loading their imports or executing their setup.
-  // The reporter below also loads this module, but does not need the TypeScript compiler.
+  // Parse selected tests without running setup. The reporter can load this module without TypeScript.
   const ts: typeof import('typescript') = createRequire(import.meta.url)('typescript');
   const options = { noLib: true, noResolve: true, types: [], target: ts.ScriptTarget.Latest };
   const program = ts.createProgram(files, options, ts.createCompilerHost(options, true));

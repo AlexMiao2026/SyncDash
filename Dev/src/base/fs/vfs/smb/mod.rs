@@ -1,28 +1,8 @@
-//! The SMB backend: an in-process SMB2 client, no OS involvement.
-//!
-//! `smb://` used to be a *translation* route — it handed the phrase to the operating system's own
-//! client (a UNC path on Windows, `mount_smbfs` on macOS, nothing at all on Linux) and delegated
-//! every call to `LocalVfs` on the resulting path. That worked, and it was the baseline this had
-//! to match, but it cost a mount, three platform implementations, and a whole class of bugs that
-//! only appear on the OS nobody is building on — one of which sat in the tree through an entire
-//! restructure because Windows never compiled the macOS branch. It is gone; this speaks SMB2.
-//!
-//! What it buys: Linux, no mount orchestration, and one code path instead of three.
-//! What it costs: **credentials became mandatory**. The crate is `#![forbid(unsafe_code)]`, so
-//! there is no SSPI and no way to ride the Windows session login. That trade was made knowingly
-//! and the zero-configuration route did not disappear with it — `\\host\share` still parses as
-//! `RootSpec::Local`, still uses the login you already have, and still needs no code at all. It
-//! simply stopped being the thing `smb://` secretly meant.
-//!
-//! Concurrency: one SMB session. `smb2::Connection` is a cheap `Arc` clone whose clones
-//! multiplex over the same session, so operations run concurrently without a lock and the
-//! `Vfs` trait's `&self` contract is met honestly. The tokio runtime is private to the
-//! backend, entered only through `block_on`; the engine never sees an async type.
-//!
-//! Admission was earned, not assumed: `smb_backend_conforms` runs the same twelve-check contract
-//! against a live server that the OS route was measured on, `set_mtime` included — the one method
-//! the crate has no high-level call for. Lease ownership itself uses immutable no-replace claims;
-//! mtime only keeps their owner-specific heartbeat record observable.
+//! `smb://` uses an in-process SMB2 session with stored credentials and no SSPI. UNC paths still
+//! use the OS login through `RootSpec::Local`. Cloned `smb2::Connection` handles multiplex one
+//! session on a private Tokio runtime. `smb_backend_conforms` covers the live contract, including
+//! manual `set_mtime`. Only immutable no-replace claims establish lease ownership. Heartbeat
+//! mtimes indicate activity.
 
 mod basic_info;
 mod errors;
@@ -270,8 +250,6 @@ impl Vfs for SmbBackend {
         Ok(())
     }
 
-    // -------- read side --------
-
     fn stat(&self, rel: &str) -> VfsResult<Option<VMeta>> {
         let c = self.conn()?;
         let (tree, mut conn) = (c.tree.clone(), c.conn.clone());
@@ -351,8 +329,6 @@ impl Vfs for SmbBackend {
         ))
     }
 
-    // -------- write side --------
-
     fn mkdir_all(&self, rel: &str) -> VfsResult<()> {
         let mut prefix = String::new();
         for seg in rel.split('/').filter(|s| !s.is_empty()) {
@@ -386,10 +362,8 @@ impl Vfs for SmbBackend {
         let tmp_share_rel = self.share_rel(&tmp_rel);
 
         let (tree, conn) = (c.tree.clone(), c.conn.clone());
-        // `Tree::open_file*` are the crate's raw primitives: unlike `stat`, `rename`,
-        // `delete_file` and the `stream::open_file_*` helpers, they put the path on the wire
-        // exactly as given. A '/'-separated one gets STATUS_INVALID_PARAMETER, so the wire
-        // form goes in here and only here.
+        // Raw `Tree::open_file*` skips path normalization. Sending `/` directly yields
+        // `STATUS_INVALID_PARAMETER`.
         let p = self.wire_path(&tmp_rel);
         let (file_id, _) = self.block_vfs("open staged", async move {
             let request = CreateRequest {
@@ -466,14 +440,8 @@ impl Vfs for SmbBackend {
         })
     }
 
-    /// Empty directories only — and the outcome is **verified, not trusted**.
-    ///
-    /// Measured against macOS 15's smbd: asked to delete a *populated* directory it answers
-    /// STATUS_SUCCESS to both the CREATE(DELETE_ON_CLOSE) and the CLOSE, and then leaves the
-    /// directory exactly where it was. It is not a recursive delete — the contents survive
-    /// untouched — but it is not a deletion either, and taking the success at face value would
-    /// report a removal that never happened, which the engine can never reconcile afterwards.
-    /// So the answer is checked against the share rather than believed.
+    /// Verify empty-directory deletion against the share. macOS 15 smbd returned STATUS_SUCCESS
+    /// for both CREATE(DELETE_ON_CLOSE) and CLOSE while leaving a populated directory intact.
     fn remove_dir(&self, rel: &str) -> VfsResult<()> {
         let c = self.conn()?;
         let (tree, mut conn) = (c.tree.clone(), c.conn.clone());
@@ -504,11 +472,8 @@ impl Vfs for SmbBackend {
         }
     }
 
-    /// The one `Vfs` method the crate has no high-level call for. The compare window reads mtimes,
-    /// staged commits preserve them, and a root lease uses this only to refresh its observable
-    /// owner heartbeat; lease ownership comes from immutable no-replace claims.
-    ///
-    /// The wire work is `set_write_time`, shared with the staged write's commit.
+    /// Share the wire-level `set_write_time` with staged commits. Heartbeat timestamps indicate
+    /// activity only. Immutable claims establish ownership.
     fn set_mtime(&self, rel: &str, mtime_ms: i64) -> VfsResult<()> {
         let c = self.conn()?;
         let path = self.wire_path(rel);

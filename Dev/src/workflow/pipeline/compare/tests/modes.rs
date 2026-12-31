@@ -1,5 +1,3 @@
-//! Permission bits: when a mode difference is work, and when it is noise.
-
 use super::super::*;
 use super::fixtures::*;
 
@@ -30,7 +28,6 @@ fn mode_is_ignored_unless_enabled_and_both_sides_are_unix() {
     se.as_file_mut().unwrap().mode = Some(0o755);
     let mut te = file("run.sh", "SAME");
     te.as_file_mut().unwrap().mode = Some(0o644);
-    // Off by default
     let plan = compare(
         &snap("macos", vec![se.clone()]),
         &snap("linux", vec![te.clone()]),

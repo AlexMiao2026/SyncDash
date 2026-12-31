@@ -17,9 +17,7 @@ interface StatusBarProps {
   onZoomReset: () => void;
 }
 
-/// Returned as parts rather than one joined string so the exclusion count can be tinted: a filter
-/// having swallowed a whole tree is the one entry here that is a warning rather than a statistic,
-/// and color says that where a ⚠ glyph could not (it renders as a color emoji and ignores `color`).
+/// Separate the exclusion warning for tinting. Emoji warning glyphs can ignore CSS color.
 function counts(
   plan: PlanDto,
   inScopeCount: number,

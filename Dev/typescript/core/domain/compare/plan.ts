@@ -5,21 +5,9 @@ import type { PlanDto as GeneratedPlanDto } from '#core/types/generated/PlanDto.
 import type { RowMeta } from '#core/types/generated/RowMeta.ts';
 import type { ReviewedRowDecisionDto } from '#core/types/generated/ReviewedRowDecisionDto.ts';
 
-/// Four rules in this module are re-derivations of `syncdash::pipeline::compare::evidence`, which
-/// owns all four. They are here because the window cannot ask the backend per click for a direction
-/// toggle or per keystroke for a six-figure table, and they are held to the engine by
-/// Rust-generated vectors — see `Script/tests/compare-plan-rules.test.mts`.
-///
-/// `reverseOperation` mirrors engine semantics: Apply sends `{index, direction_reversed}` and Rust
-/// reconstructs the executed operation from the authenticated plan, so this copy only ever previews
-/// and totals. `sidePaths` and `rowMetadata` are presentation and wire decoding respectively.
-/// `actionRank` recovers the engine's own grouping so an action sort cannot invent a new one.
-/// Execution membership stays with Run Scope in engine plan order; grouping, sorting, folding, and
-/// path shortening are this layer's alone and have no counterpart in Rust.
-///
-/// The mtime equality window is not a fifth: it is a per-run measurement the result publishes as
-/// `plan.mtime_window_ms`, because a run widens it to the coarser backend's declared precision.
-/// `MTIME_WINDOW_FLOOR_MS` in the generated contracts states the configured floor and nothing more.
+/// Rust owns reversal, side paths, row metadata and action rank. Local previews avoid per-row IPC.
+/// Script/tests/compare-plan-rules.test.mts checks these rules against engine vectors.
+/// Run Scope preserves engine order independently of display sorting and folding.
 
 export type PlanOperation = Op;
 export type PlanDto = GeneratedPlanDto;
@@ -54,15 +42,11 @@ export const SORT_LABEL: Record<SortKey, string> = {
   reason: 'reason',
 };
 
-// Materialize and cache reversals only for requested rows; eager copies duplicate large plan graphs.
-// Keyed by the operation because `metas[i]` is defined as one entry per op: a row's retained
-// evidence cannot vary while the row does not.
+// Cache on demand. Each immutable operation has one fixed metadata entry.
 const reverseCache = new WeakMap<PlanOperation, PlanOperation | null>();
 
-/// Mirrors `pipeline::compare::evidence::reverse_op` arm for arm. Move, directory, conflict, and
-/// note rows are not reversible, and neither is a content Update whose new origin side was never
-/// measured: the reversed row writes the bytes that side was observed to hold, and a sizeless write
-/// row is read as zero bytes by the free-space gate. Returning null is how both languages say so.
+/// Match pipeline::compare::evidence::reverse_op. A reversed update needs the new source's
+/// measured size or preflight would count the write as zero bytes.
 function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOperation | null {
   if (reverseCache.has(operation)) return reverseCache.get(operation) ?? null;
   const side = operation.side === 'source' ? 'target' : 'source';
@@ -124,9 +108,7 @@ function reverseOperation(operation: PlanOperation, metadata: RowMeta): PlanOper
   return reversedOperation;
 }
 
-/// Throws where the engine refuses. Answering with the forward operation instead would offer the
-/// operator the opposite direction from the one they asked for, and Rust rejects the row at Apply
-/// regardless — `canReverseOperation` is the gate every caller has to pass first.
+/// Call canReverseOperation first. Falling back to forward would show the opposite of the requested action.
 export function effectiveOperation(plan: PlanDto, rowReversed: boolean[], index: number): PlanOperation {
   const operation = plan.ops[index];
   if (rowReversed[index] !== true) return operation;
@@ -177,8 +159,7 @@ export function buildReviewedRowDecisions(
   }));
 }
 
-/// Decodes the wire compression `pipeline::compare::evidence::implied_row_meta` defines: a `Copy`
-/// row's sole side is already in the row, so its `metas` entry is elided and rebuilt here.
+/// Rebuild elided Copy metadata as defined by pipeline::compare::evidence::implied_row_meta.
 export function rowMetadata(plan: PlanDto, index: number): RowMeta {
   const metadata = plan.metas?.[index];
   if (metadata) return metadata;
@@ -197,8 +178,7 @@ export function isExecutableOperation(operation: PlanOperation): boolean {
   return RESULT_TYPE_DEFINITIONS[resultTypeOf(operation)].group === 'action';
 }
 
-/// Asks the reversal itself rather than re-listing the actions, so the toggle a row offers and the
-/// row the engine will accept can never be answered by two different rules.
+/// Use the reversal itself so the toggle and preview always agree.
 export function canReverseOperation(plan: PlanDto, index: number): boolean {
   return reverseOperation(plan.ops[index], rowMetadata(plan, index)) !== null;
 }
@@ -214,10 +194,8 @@ export function resultTypeOf(operation: PlanOperation): ResultType {
   }
 }
 
-/// Returns paths that exist at compare time, before executing the operation.
-/// Copies and updates retain the other root's spelling. Moves use `from` on the executing side.
-/// Mirrors `pipeline::compare::evidence::side_paths`, which the CSV export and File-Manager reveal
-/// read. Shortening a rendered path is this layer's own and deliberately has no Rust counterpart.
+/// Mirror pipeline::compare::evidence::side_paths for CSV and reveal. Use pre-execution paths,
+/// including move origins and the other root's spelling for copies and updates.
 export function sidePaths(operation: PlanOperation): [string | null, string | null] {
   const executesOnTarget = operation.side === 'target';
   const origin = operation.from ?? operation.path;
@@ -271,11 +249,9 @@ export interface KeySpec {
 }
 export function keySpec(key: SortKey): KeySpec {
   switch (key) {
-    // Member paths share the group prefix, so path columns sort by the group path itself.
     case 's.path': case 't.path': return { kind: 'text', fold: 'dir', natural: 1 };
     // The lowest action rank preserves the engine's grouped action order.
     case 'action': return { kind: 'num', fold: 'min', natural: 1 };
-    // Sort by the same byte sum displayed on the group row.
     case 's.size': case 't.size': return { kind: 'num', fold: 'sum', natural: -1 };
     case 's.mtime': case 't.mtime': return { kind: 'num', fold: 'max', natural: -1 };
     case 'reason': return { kind: 'text', fold: 'min', natural: 1 };
@@ -287,7 +263,6 @@ export function sortValue(plan: PlanDto, rowReversed: boolean[], index: number, 
   const operation = effectiveOperation(plan, rowReversed, index);
   const metadata = rowMetadata(plan, index);
   switch (key) {
-    // Side paths preserve move origins and destinations independently.
     case 's.path': {
       const sourcePath = sidePaths(operation)[0];
       return [sourcePath ? 0 : 1, 0, sourcePath ? sourcePath.toLowerCase() : ''];
@@ -314,8 +289,7 @@ export function rowSize(plan: PlanDto, rowReversed: boolean[], index: number): n
   );
 }
 
-/// The origin side's immutable evidence is the arbiter: a reversed row's own `size` was rebuilt
-/// from that same measurement, and `Op.size` is only the fallback for a row that retained none.
+/// Prefer the measured origin, including after reversal. Fall back to Op.size only if absent.
 export function rowTransferBytes(plan: PlanDto, rowReversed: boolean[], index: number): number {
   const operation = effectiveOperation(plan, rowReversed, index);
   if (operation.action !== 'copy' && operation.action !== 'update') return 0;
@@ -329,13 +303,7 @@ export function rowModifiedTime(plan: PlanDto, index: number): number {
   return Math.max(metadata.src?.mtime_ms ?? 0, metadata.dst?.mtime_ms ?? 0);
 }
 
-/// Returns no side when the two timestamps are within the window *this* comparison applied.
-///
-/// The window is a per-run measurement, not a constant: `pipeline::compare::policy` supplies a
-/// floor and `run::local::compare` widens it to the coarser of the two backends' declared mtime
-/// precision, so on a minute-precision root the engine rules pairs equal that the floor would
-/// separate. Reading `plan.mtime_window_ms` is what stops this cue from contradicting the verdict
-/// the same result already carries.
+/// Use the run's actual window. Coarse backends can widen it beyond the policy floor.
 export function newerSide(plan: PlanDto, index: number): '' | 's' | 't' {
   const metadata = rowMetadata(plan, index);
   if (!metadata.src || !metadata.dst) return '';

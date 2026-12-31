@@ -19,11 +19,7 @@ interface ForgetCompareResultOptions {
   setStatus: StatusApi['setMessage'];
 }
 
-/**
- * Discards one exact Compare result permanently. The confirmation is re-answered here rather than
- * trusted from the moment the dialog opened, and the workspace only drops the result once the
- * backend has actually forgotten it — a failed forget leaves the evidence exactly where it was.
- */
+/** Recheck identity at confirmation. Remove local evidence only after the backend succeeds. */
 export function useForgetCompareResult({
   repository,
   runInFlight,

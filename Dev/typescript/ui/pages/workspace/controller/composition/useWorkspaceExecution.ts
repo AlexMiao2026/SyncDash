@@ -19,8 +19,7 @@ interface ExecutionOptions {
   resetSafetyUi: () => void;
 }
 
-// Both controllers share the same selection and review fences. Only Apply receives
-// the confirmation state and can submit an approved operation.
+// Both flows share selection and review fences. Only Apply submits confirmed operations.
 export function useWorkspaceExecution({
   shell, autoScan, jobState, reviews, result, liveInteractionState, workspacePreferences, resetSafetyUi,
 }: ExecutionOptions) {

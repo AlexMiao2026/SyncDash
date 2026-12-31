@@ -112,8 +112,7 @@ function eventElapsedMs(state: RunState, timestampMs: number): number {
 }
 
 export function activeElapsedMs(state: RunState, timestampMs = Date.now()): number {
-  // Rust's elapsed_ms includes preparation before the first event. Keep every chart point on
-  // the event timeline, even at Summary. Worker timestamps can arrive out of order.
+  // Keep Summary on the event timeline. Rust elapsed_ms includes preparation and events can arrive out of order.
   const elapsed = eventElapsedMs(state, state.summary?.ts_ms ?? timestampMs);
   return Math.max(elapsed, state.samples.at(-1)?.activeElapsedMs ?? 0);
 }
@@ -126,8 +125,7 @@ export function reconcileProgressPause(
   const previous = state.pausedMs;
   state.pausedMs = event.paused_ms;
   if (state.pausedMs <= previous) return;
-  // Replay can deliver a cumulative pause total after earlier counters. Drop points beyond
-  // the corrected clock because the original pause intervals are unavailable.
+  // Replay supplies cumulative pause time without intervals, so discard points past the corrected clock.
   const elapsed = eventElapsedMs(state, event.ts_ms);
   while ((state.samples.at(-1)?.activeElapsedMs ?? 0) > elapsed) state.samples.pop();
 }

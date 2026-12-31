@@ -1,5 +1,3 @@
-//! Capability-level command routing.
-
 mod credentials;
 mod execution;
 mod history;

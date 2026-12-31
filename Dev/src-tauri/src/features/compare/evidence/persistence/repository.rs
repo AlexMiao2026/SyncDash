@@ -1,5 +1,4 @@
-//! Locked persistence coordinator, crash-safe publication protocol, and the startup pass that sets
-//! aside stored results this build cannot validate.
+//! Locked publication and startup recovery for invalid Compare artifacts.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -36,8 +35,7 @@ const SET_ASIDE_NAME_ATTEMPTS: u32 = 1000;
 /// What the unindexed-artifact sweep does with an artifact it cannot validate.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InvalidUnindexedArtifact {
-    /// Mid-session this process cannot have left one, so the operation stops rather than guess;
-    /// the next startup sets it aside.
+    /// Refuse unexpected mid-session corruption until startup can isolate it.
     Refuse,
     /// At startup it may be what an interrupted set-aside left between its index write and its move.
     SetAside,
@@ -211,8 +209,7 @@ impl CompareResultPersistence {
         operation(self)
     }
 
-    /// Takes the store lock, held until the returned handle drops, discards staged files an
-    /// interrupted write left behind, and creates the index of a new store.
+    /// Hold the lock until the handle drops. Clean stale staging files and initialize new stores.
     fn lock_store(&self) -> std::io::Result<std::fs::File> {
         let lock = self.root.open_lock_file(&lock_path())?;
         lock.lock()?;
@@ -247,9 +244,7 @@ impl CompareResultPersistence {
         }
     }
 
-    /// Startup validation of every artifact. One this build cannot validate is removed from the
-    /// index before anything is loaded and its bytes are moved to `set-aside/`, so it is never
-    /// shown or executed and the results that do validate still open.
+    /// Unindex invalid artifacts before loading any results. Preserve their bytes in set-aside/.
     fn open_locked(&self) -> std::io::Result<LoadedCompareResults> {
         let mut index = self.read_index_locked()?;
         self.validate_root_inventory_locked()?;
@@ -274,8 +269,7 @@ impl CompareResultPersistence {
                 next = next.forget(identity)?;
             }
             let next = index_envelope(next)?;
-            // The index is written before any artifact moves: an interruption then leaves only
-            // unindexed artifacts that fail validation, which the next startup's sweep sets aside.
+            // Commit the index first so startup can resume interrupted moves as unindexed artifacts.
             self.write_index_locked(&next)?;
             for (identity, error) in rejected {
                 set_aside.push(SetAsideCompareResult {
@@ -371,8 +365,7 @@ impl CompareResultPersistence {
         self.clean_staging_in_directory(&result_directory(), RESULT_DIRECTORY_NAME)
     }
 
-    /// Removes the artifacts of publications whose index write never committed, and returns any
-    /// unindexed artifact that failed validation and was set aside instead.
+    /// Remove uncommitted publications and report invalid artifacts moved aside.
     fn clean_unindexed_artifacts_locked(
         &self,
         invalid: InvalidUnindexedArtifact,
@@ -431,8 +424,7 @@ impl CompareResultPersistence {
         Ok(set_aside)
     }
 
-    /// Moves a result's artifact into `set-aside/` without replacing anything already there, and
-    /// returns where it went, or `None` when there was no artifact to move.
+    /// Never overwrite an earlier artifact. Return None if the original is missing.
     fn set_aside_artifact_locked(&self, result_id: &str) -> std::io::Result<Option<PathBuf>> {
         let source = result_path(result_id)?;
         match self.root.open_read(&source) {
@@ -500,11 +492,7 @@ impl CompareResultPersistence {
     }
 }
 
-/// Whether a failure to read a stored result describes that result's evidence, rather than this
-/// machine's ability to read it.
-///
-/// Only those are set aside: a permission or device error says nothing about the evidence, and
-/// removing a result from the index over one would discard a result that may be intact.
+/// Set aside only invalid evidence. Permission and device failures can affect intact results.
 fn condemns_stored_result(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),

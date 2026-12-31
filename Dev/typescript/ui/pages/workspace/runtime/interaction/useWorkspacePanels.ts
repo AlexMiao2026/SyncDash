@@ -12,10 +12,7 @@ export interface JobEditorIntent {
   focusGroup?: string;
 }
 
-/**
- * Owns transient workspace UI surfaces and the DOM handles used by root dropping.
- * Domain/run state deliberately stays outside this hook so closing a surface cannot mutate evidence.
- */
+/** Keep run state outside transient panels so closing one cannot mutate evidence. */
 export function useWorkspacePanels() {
   const [editor, setEditor] = useState<JobEditorIntent | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);

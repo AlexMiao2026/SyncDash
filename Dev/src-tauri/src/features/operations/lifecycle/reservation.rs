@@ -115,8 +115,7 @@ impl RunLifecycle {
     }
 }
 
-/// The one lookup that decides whether a launch id still names the reserved launch. Run admission
-/// asks the same question, so both go through here rather than re-deriving it.
+/// Launch reservation and run admission must agree on the pending ID.
 pub(super) fn pending_progress_launch_mut(
     state: &mut LifecycleState,
     launch_id: u64,

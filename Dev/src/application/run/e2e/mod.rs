@@ -1,5 +1,3 @@
-//! Focused end-to-end checks for the scan → compare → apply boundary.
-
 pub mod corpus;
 pub mod tree;
 

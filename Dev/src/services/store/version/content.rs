@@ -1,8 +1,4 @@
-//! Reading version metadata and hashing local content, with the caps that bound both.
-//!
-//! Every limit here exists because the input is a file on disk that another process may have
-//! written: a manifest is read with a size ceiling so a corrupt or hostile one is rejected before
-//! it is parsed, not after it has been held in memory.
+//! Cap untrusted on-disk manifests before reading them into memory.
 
 use std::io::Read;
 

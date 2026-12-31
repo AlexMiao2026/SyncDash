@@ -1,5 +1,3 @@
-//! Resolves a table's observed naming semantics for comparison planning.
-
 use crate::fs::vfs::NameRules;
 use crate::model::table::{ObservedNameRules, TableHeader};
 

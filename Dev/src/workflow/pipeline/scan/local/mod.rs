@@ -1,10 +1,5 @@
-//! Local scan façade: discover metadata, collect content evidence, and publish one snapshot.
-//!
-//! The three stages have separate change axes: platform traversal lives in `discovery`, stable
-//! content reads in `hashing`, and this root's acceleration-table binding in `state`. This façade
-//! alone owns their ordering and the externally visible snapshot contract. The row being built and
-//! the rules for reading acceleration state are `scan::model` and `scan::state`, shared with the
-//! generic lane so the two cannot answer the same question differently.
+//! Coordinate local discovery, stable hashing and snapshot publication. Both lanes share evidence
+//! classification and cache rules through `scan::model` and `scan::state`.
 
 mod discovery;
 mod hashing;

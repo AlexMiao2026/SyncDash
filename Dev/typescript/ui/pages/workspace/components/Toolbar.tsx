@@ -26,19 +26,15 @@ interface ToolbarProps {
   onToggleJobs: () => void;
   logOpen: boolean;
   hasPlan: boolean;
-  /// The current plan's header, for the scan-fault mark. Null before the first compare, and the
-  /// mark renders nothing when the scan saw both trees whole.
   planHeader: PlanHeader | null;
-  /// Errors the run in progress has reported. Live, so the mark appears mid-scan rather than only
-  /// once a plan exists — and survives, unlike the status line that first announced them.
+  /// Retain live file faults before a plan exists and after status messages change.
   runFaults: CompareRunFaults;
   executableCount: number;
   stats: ApplyReviewTotals | null;
   busy: boolean;
   canSync: boolean;
   applyBlockedMessage: string | null;
-  /// Global backend monitor. It deliberately does not follow `job`: switching the selected view must
-  /// not silently stop or relabel work that remains armed for another job.
+  /// Switching views must never stop or relabel the global monitor's armed job.
   autoScanStatus: AutoScanStatusDto | null;
   autoScanControlPending: 'start' | 'stop' | null;
   onCompare: () => void;

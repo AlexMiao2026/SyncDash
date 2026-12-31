@@ -20,8 +20,7 @@ pub async fn export_compare_csv(
     require_window_role(&window, WindowRole::Main)?;
     let source = execution::prepare(&results, &compare_identity)?;
 
-    // The native save dialog is delivery: it needs the window and the app handle, which is
-    // exactly what a feature must not hold.
+    // Keep native handles and dialogs out of features.
     let selected = app
         .dialog()
         .file()

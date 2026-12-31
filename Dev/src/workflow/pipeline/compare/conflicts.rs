@@ -1,5 +1,3 @@
-//! Conflict-copy identity and naming rules.
-
 use crate::foundation::machine::safe_host;
 use crate::foundation::names::CONFLICT_INFIX;
 use crate::foundation::path::{base_name, split_ext, split_parent};

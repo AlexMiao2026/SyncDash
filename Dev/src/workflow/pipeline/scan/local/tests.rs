@@ -11,7 +11,7 @@ fn opts() -> ScanOptions {
     ScanOptions {
         hash: true,
         sampled: false,
-        use_cache: false, // tests never eat the cache
+        use_cache: false,
         symlinks_direct: false,
         filter: PathFilter::build(&[], &[]),
     }
@@ -303,10 +303,8 @@ fn a_name_that_is_not_valid_unicode_is_skipped_not_substituted() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The same directory must scan the same no matter how its root is spelled. It did not:
-/// the hand-pasted `\\?\` prefix turned off Win32 path parsing, so a root written with
-/// forward slashes or containing `..` named nothing, and the scan reported an empty tree —
-/// which mirror reads as "delete everything on the far side".
+/// The Windows extended-length prefix disables normal parsing of `/` and `..`. An empty snapshot
+/// here would imply mass deletion.
 #[test]
 fn equivalent_root_spellings_scan_identically() {
     let root = std::env::temp_dir().join(format!("syncdash-spell-{}", std::process::id()));
@@ -356,8 +354,6 @@ fn equivalent_root_spellings_scan_identically() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// ...and when the root genuinely cannot be read, the answer is an error, never a snapshot
-/// that claims the tree is empty.
 #[test]
 fn an_unreadable_root_is_an_error_not_an_empty_table() {
     let missing = std::env::temp_dir().join(format!("syncdash-absent-{}", std::process::id()));

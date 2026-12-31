@@ -1,5 +1,4 @@
-// Execution authority is reconciled separately from retained review evidence so an out-of-order
-// status response can never re-authorize an older exact result.
+// Reconcile authority separately so stale status cannot reauthorize retained evidence.
 
 import type { CompareScopeExecutionStatusDto } from '#core/types/generated/CompareScopeExecutionStatusDto.ts';
 import type { CompareVerificationAttemptDto } from '#core/types/generated/CompareVerificationAttemptDto.ts';

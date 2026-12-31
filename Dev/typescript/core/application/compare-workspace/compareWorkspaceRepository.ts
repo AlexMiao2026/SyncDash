@@ -1,5 +1,4 @@
-// Repository transitions own cross-result ordering, publication, retention, and async request
-// fencing. Per-result review transitions stay independent of these lifecycle rules.
+// The repository owns cross-result order, retention, publication and request fencing.
 
 import type { CompareScopeDto } from '#core/types/generated/CompareScopeDto.ts';
 import type { CompareScopeExecutionStatusDto } from '#core/types/generated/CompareScopeExecutionStatusDto.ts';

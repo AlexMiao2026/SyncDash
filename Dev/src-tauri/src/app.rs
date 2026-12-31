@@ -1,6 +1,4 @@
-//! SyncDash desktop composition root.
-//!
-//! This is the only module that constructs concrete feature state and registers IPC commands.
+//! Only the desktop composition root constructs feature state and registers IPC commands.
 
 use std::sync::Arc;
 
@@ -15,8 +13,7 @@ use crate::features::settings::authorization::grant::SettingsAuthority;
 use crate::window::{MAIN_WINDOW_LABEL, PROGRESS_WINDOW_LABEL};
 
 pub(crate) fn run() {
-    // A windowed build has no console — the only home for diagnostics outside a run (settings parse
-    // failures, pruning, migration) is app.jsonl. `_session` must live until the process exits.
+    // Windowed builds need app.jsonl for diagnostics outside runs. Keep the session alive until exit.
     let mut app_log = None;
     let _session = syncdash::boot::init(|cfg| {
         let sink = Arc::new(syncdash::obs::logging::AppLogSink::open(
@@ -28,7 +25,7 @@ pub(crate) fn run() {
     });
     let app_log = app_log.expect("desktop startup must construct an application log sink");
     let cfg = &_session.settings;
-    // Retention runs once at startup: the apply manifest records everything and grows without a gate
+    // The Apply manifest grows without a retention limit.
     match syncdash::run::history::prune(cfg.keep_days, cfg.max_total_mb) {
         Ok(dropped) if dropped > 0 => {
             syncdash::log_info!("app", "Log cleanup: removed the records of {dropped} runs");
@@ -39,8 +36,7 @@ pub(crate) fn run() {
     let lifecycle = Arc::new(RunLifecycle::default());
     let authorizations = Arc::new(OperationAuthorizationStore::default());
     let (results, set_aside) = CompareResultRepository::open_default().unwrap_or_else(|error| {
-        // A stored result that fails validation is set aside instead of failing the opening. What
-        // still lands here is the store itself — its index, a directory, or an I/O error.
+        // Invalid results are set aside individually. Only store-level failures reach this branch.
         syncdash::log_error!("app", "Cannot open the retained Compare results: {error}");
         panic!("durable Compare-result repository must open: {error}")
     });
@@ -92,8 +88,7 @@ pub(crate) fn run() {
 
                     window.state::<Arc<AutoScanController>>().stop();
 
-                    // Through the lifecycle owner, not `destroy()`: removing the progress window
-                    // is also what settles a close the webview began, and only that owner does both.
+                    // Lifecycle teardown also settles any pending webview close.
                     let _ = progress_window::destroy(window.app_handle(), &lifecycle);
                 }
             }

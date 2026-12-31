@@ -1,13 +1,5 @@
-//! Preserving originals before they are overwritten or deleted.
-//!
-//! The writer holds one authority the rest of the module must not duplicate: whether a payload has
-//! been written but not yet indexed. An unindexed payload is content that exists on disk with
-//! nothing pointing at it, and the finish path is the only place allowed to decide what happens to
-//! it — which is why the flag lives on the writer and is passed into the branches rather than
-//! recomputed by them.
-//!
-//! Every write re-checks the lease. A preservation that lands after the lease is gone is writing
-//! into a root another process now owns.
+//! Only the writer tracks unindexed payloads and decides their fate at finish. Recheck the lease
+//! on every write to avoid mutating another owner's root.
 
 use std::io::{Read, Write};
 

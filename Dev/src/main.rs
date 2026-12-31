@@ -1,7 +1,3 @@
-//! The `syncdash` command-line binary.
-//!
-//! Argument surface and dispatch live in `cli`; this file is the entry point and nothing else.
-
 #[path = "shell/cli/mod.rs"]
 mod cli;
 

@@ -1,7 +1,4 @@
-//! CLI composition facade.
-//!
-//! `args` defines the public parser contract. `commands` dispatches parsed values through
-//! capability-owned handlers, while each leaf renders the core result it receives.
+//! `args` defines the public parser. Command handlers delegate to the core and render results.
 
 pub mod args;
 

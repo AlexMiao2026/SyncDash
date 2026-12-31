@@ -60,8 +60,7 @@ function compareNames(groups: (NodeGroup | RustGroup)[], actual: string[], label
   }
 }
 
-// The package suite runs unfiltered. Reconcile its output with discovery rather than executing
-// the same cases again. Node 22 can emit TAP when stdout is a pipe and newer versions use spec.
+// Reconcile full-suite discovery without rerunning cases. Accept Node 22's piped TAP and newer spec output.
 export function verifyFull(output: string, inventory: Inventory) {
   const bindings = bindingCount(output);
   const report = output.slice(output.indexOf('generated types are current.'));

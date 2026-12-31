@@ -1,7 +1,4 @@
-//! Forgetting a result, and the identity fences around what a forget may reach.
-//!
-//! Expiry and forget are different operations. Expiry marks a result unexecutable and leaves the
-//! plan viewable; only an explicit forget removes evidence, and only for the exact result named.
+//! Expiry blocks execution. Only explicit forget removes the named result.
 
 use crate::contracts::compare::{
     CompareExecutionExpiryReasonDto, CompareScopeExecutionStatusDto, CompareWorkspaceLookupDto,

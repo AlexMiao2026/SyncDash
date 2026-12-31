@@ -80,8 +80,6 @@ mod tests {
             .0
     }
 
-    /// The gate has to be able to say no. Everything else in this module — the padding, the
-    /// reserve, the degraded-backend warning — only matters if a plan that cannot fit is refused.
     #[test]
     fn a_plan_larger_than_the_volume_is_blocked() {
         let volume = volume();
@@ -102,8 +100,6 @@ mod tests {
         assert!(verdict.warnings.is_empty(), "{verdict:?}");
     }
 
-    /// The reserve is the whole point of `min_free_pct`: a plan that fits into the last of the
-    /// volume still has to leave the configured margin behind.
     #[test]
     fn the_reserve_is_what_refuses_a_plan_that_would_otherwise_just_fit() {
         let volume = volume();
@@ -122,7 +118,6 @@ mod tests {
 
     #[test]
     fn disk_space_reports_something_for_temp_dir() {
-        // Don't assert specific numbers, only that this machine can report them — failing to would degrade to a warning, not a block
         let got = crate::foundation::disk::disk_space(&std::env::temp_dir());
         assert!(
             got.is_some(),

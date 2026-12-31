@@ -1,18 +1,6 @@
-//! L3 orchestration: run one job, from two root phrases to a finished sync.
-//!
-//! The transport router lives here. A job either executes in this process — reading and writing
-//! through the `Vfs` layer, whatever protocol the roots name — or it ships a package over ssh and
-//! has a peer apply it against its own disk. Every dispatch on that choice is made in this module,
-//! through `is_peer_target` and `is_peer_job`; `local` and `peer` are the two sides of it. The only
-//! other reader of `spec::is_peer` is job validation, which judges a stored configuration rather
-//! than routing a run.
-//!
-//! `local` is about *who executes*, not about where the bytes are: an `sftp://` root runs down the
-//! local lane, because this process does the reading and writing.
-//!
-//! `roots` opens root phrases. `archive` owns agreements and pairing. `watch`
-//! binds both change feeds to one Compare generation. `undo` reviews the
-//! inverse of recorded file changes separately from sync history.
+//! Only `run` dispatches transport through `is_peer_target` and `is_peer_job`. Validation also
+//! reads `spec::is_peer` to check stored configuration. Mounted and VFS roots (including
+//! `sftp://`) execute here. A `peer://` target applies the reviewed package on its own disk.
 
 pub mod archive;
 pub use archive::shared::pairing;
@@ -45,12 +33,8 @@ pub struct ApplyRequirements {
     pub capabilities: crate::pipeline::guard::caps::CapReport,
 }
 
-/// The point an Apply reached relative to the first operation that may change synchronized state.
-///
-/// Desktop keeps a reviewed Compare result after a refusal only when the engine proves it stopped
-/// at `BeforeWrite`. Counters and error messages cannot provide that proof: a first write can fail
-/// with the same zero-done outcome as a capability gate, and peer transport errors can happen on
-/// either side of the peer `apply-pack` invocation.
+/// Only `BeforeWrite` allows the desktop to reuse reviewed authorization after refusal. Zero
+/// completions can hide a failed first write, and peer errors can occur after `apply-pack` starts.
 #[derive(Debug)]
 pub enum ApplyExecution {
     BeforeWrite(ApplyCompletion),
@@ -94,12 +78,8 @@ impl ApplyExecution {
     }
 }
 
-/// Rigor level → scan options. A monotone ladder: each tier = **more actually read this round**,
-/// and the meaning of "identical ✓" climbs from "metadata measured" to "every byte measured".
-/// quick    reads 0 bytes (size+mtime)
-/// fast     really reads only the sampling window of changed faces (the cache covers unchanged ones)
-/// standard really reads every file's sampling window this round (no cache — not memory, a measurement taken now)
-/// paranoid really reads every byte of every file this round
+/// Resolve presets and overrides. Quick uses metadata, fast and balanced reuse cached samples,
+/// standard samples afresh and paranoid reads every byte.
 pub fn scan_opts(job: &Job) -> scan::ScanOptions {
     let filter =
         crate::pipeline::filter::PathFilter::build_full(&job.include, &job.exclude, &job.deletable);
@@ -113,20 +93,9 @@ pub fn scan_opts(job: &Job) -> scan::ScanOptions {
     }
 }
 
-/// The scan options a comparison across **these two roots** actually runs at.
-///
-/// `scan_opts` answers "what did the job ask for"; this answers "what can the pair deliver", and
-/// every caller that touches a real pair of backends wants the second. A sampled digest is
-/// `~`-prefixed precisely so it can only ever match another sampled digest, so when either backend
-/// cannot do ranged reads, *both* sides read in full — a one-sided upgrade would make an identical
-/// file look different, which is the exact kind of lie this tool exists not to tell.
-///
-/// It is one function, rather than `scan_opts` plus a narrowing step spelled out per site, because
-/// the archive is compared against exactly these digests and so has to be written at exactly this
-/// tier. While the two were derived separately they drifted: the comparison upgraded to full, the
-/// archive refresh rescanned the source alone and kept sampling, and every file over the sampling
-/// floor became permanently unequal — surfacing as a delete-versus-edit conflict no policy can
-/// resolve. Leaving the narrowing as a separate call anyone could forget is how that happened.
+/// Resolve a single evidence tier for Compare and archive refresh. If either backend cannot serve
+/// ranges, read both roots in full. Mixing sampled and full hashes can turn a deletion into a
+/// persistent edit-versus-delete conflict.
 pub fn effective_scan_opts(
     job: &Job,
     sv: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
@@ -148,11 +117,7 @@ pub fn effective_scan_opts(
     opt
 }
 
-/// The `none` | `sampled` | `full` vocabulary, from the options that produced a scan.
-///
-/// It renders the same tier the scan lanes stamp into `TableHeader.evidence`, through the same
-/// mapping, so the archive check and the peer lane's `--evidence` argument cannot disagree with the
-/// header about what a tier is called.
+/// Use the snapshot's `none`, `sampled` or `full` label for archive checks and peer `--evidence`.
 pub fn evidence_label(opt: &scan::ScanOptions) -> &'static str {
     scan::evidence_tier(opt.hash, opt.sampled).as_str()
 }
@@ -200,12 +165,8 @@ fn load_comparison_archive(
     Ok(Some(archive))
 }
 
-/// Report a Compare lane's root warnings, then refuse the run if any root check blocked it.
-///
-/// Both lanes check their own roots — the local lane opens two backends, the peer lane can only
-/// check the source it owns — but the refusal itself is one rule: `NotFound` carrying every blocker
-/// joined with `"; "`, which is the shape callers and the desktop already read. `prefix` names the
-/// job in the peer lane's log lines, where one process drives a remote run.
+/// Each lane checks the roots it owns. Both return all blockers joined by `"; "` in one `NotFound`
+/// error for desktop callers. The peer log prefix identifies the job.
 pub(crate) fn fail_on_root_blockers(
     verdict: &crate::pipeline::guard::Verdict,
     ctx: &crate::obs::progress::RunCtx,
@@ -227,15 +188,8 @@ pub(crate) fn fail_on_root_blockers(
     Ok(())
 }
 
-/// Whether this job executes on a peer over ssh rather than here.
-///
-/// The distinction is the *transport*, not the protocol: a job whose target is `sftp://` still
-/// runs here — this process does the reading and writing. A `peer://` target ships a package to
-/// another machine and has it apply the plan against its own disk.
-///
-/// It reads the canonical target phrases because that is where each root says where it lives. A
-/// valid peer job has exactly one target; using `any` here still reports the transport honestly for
-/// an invalid hand-edited job before validation explains why it cannot run.
+/// Recognize `peer://` execution even before validation rejects multiple targets. `sftp://` still
+/// runs in this process.
 pub fn is_peer_job(job: &Job) -> bool {
     job.targets
         .iter()
@@ -246,18 +200,8 @@ fn is_peer_target(job: &SingleTargetJob) -> bool {
     crate::fs::vfs::spec::is_peer(job.target())
 }
 
-/// The local path a peer job's source-side (pull) operations write through, if it declares one.
-///
-/// `|mount=` on the peer target phrase is the only declaration of it, and an empty value declares
-/// nothing: without a usable mount the job is push only, and Apply refuses every source-side
-/// operation. This is the one place that reads the option, so the peer link, the Apply preflight,
-/// and the desktop's Peer pill cannot disagree about whether a pull can run — and none of them
-/// re-derives it from the phrase, where a trimmed `| mount = /x` or an upper-case `PEER://` scheme
-/// reads differently to a string test than it does to `spec::parse`.
-///
-/// Reads the first peer target for the same reason `is_peer_job` uses `any`: a valid peer job has
-/// exactly one target, and an invalid hand-edited one should still be described honestly before
-/// validation explains why it cannot run.
+/// Resolve `|mount=` from the first parsed peer target for the peer link, Apply and desktop.
+/// Missing or empty mounts permit pushes only. A valid peer job has exactly one target.
 pub fn peer_pull_mount(job: &Job) -> Option<std::path::PathBuf> {
     let peer_target = job
         .targets
@@ -345,9 +289,7 @@ pub fn apply_classified(
     }
 }
 
-/// The refusal both apply lanes raise when preflight blocks: one `Error` event per blocker, and an
-/// outcome that touched nothing. Each lane keeps its own report label and its own return shape —
-/// only the reported refusal is shared, so the two cannot describe the same stop differently.
+/// Both Apply lanes report one error per blocker and zero changes.
 pub(crate) fn refused_by_preflight(
     ctx: &crate::obs::progress::RunCtx,
     blockers: &[String],
@@ -373,12 +315,8 @@ pub(crate) fn refused_by_preflight(
     }
 }
 
-/// The CLI's post-Compare tail, shared by both lanes: dump the plan, stop unless Apply was asked
-/// for, narrow to the executable subset, and record the run around the lane's own apply.
-///
-/// A dry run reports `plan.ops.len()` as skipped — every op the plan holds, not the executable
-/// subset — because nothing was filtered out yet at the point it returns. `apply` receives the
-/// recorder's context so the lane writes into the run being recorded.
+/// Dry runs count every planned operation as skipped before filtering. Authorized Apply receives
+/// only executable rows and the recorder's context.
 pub(crate) fn execute_planned_run(
     name: &str,
     job: &SingleTargetJob,
@@ -464,8 +402,6 @@ pub fn describe_root(phrase: &str) -> std::io::Result<String> {
             "no (generic VFS lane)"
         }
     );
-    // The medium and the trash destination are printed together because one decides the other,
-    // and "where do my deleted files go" is the question this sheet most often has to answer.
     let _ = writeln!(
         out,
         "medium:    {}  (preserved originals → {})",
@@ -519,9 +455,8 @@ pub fn describe_root(phrase: &str) -> std::io::Result<String> {
     Ok(out)
 }
 
-/// The full output of a comparison: the plan, both snapshots, and the exact options that judged
-/// them. The desktop shell must reuse those options when it derives or pages evidence; reconstructing
-/// them later would lose capability-driven adjustments such as a protocol's timestamp precision.
+/// Reuse the returned options when paging evidence so backend adjustments such as mtime precision
+/// survive.
 pub struct CompareOutcome {
     pub plan: Plan,
     pub source: TableArtifact,
@@ -549,10 +484,7 @@ mod tests {
         }
     }
 
-    /// The three phrase shapes a string test gets wrong. The scheme is case-insensitive, option
-    /// keys and values are trimmed, and an empty value declares nothing — so a reader that matches
-    /// `peer://` or `|mount=` literally reports a push-only job as pulling and a pulling job as
-    /// push only.
+    /// Use parsed options to preserve scheme folding and whitespace handling.
     #[test]
     fn the_pull_mount_follows_the_parsed_phrase_rather_than_its_spelling() {
         assert!(is_peer_job(&job_with_target("PEER://mac/Users/ben/Code")));
@@ -579,8 +511,6 @@ mod tests {
         );
     }
 
-    /// A local or protocol target is not a peer link, so it never carries a pull mount — even when
-    /// the phrase happens to spell a `mount=` option.
     #[test]
     fn a_non_peer_target_has_no_pull_mount() {
         assert_eq!(

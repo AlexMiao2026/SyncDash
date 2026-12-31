@@ -106,18 +106,10 @@ pub struct TableHeader {
     pub excluded_files: u64,
     pub walk_errors: u64,
     pub walk_err_samples: Vec<String>,
-    /// Subtree roots this scan could not observe, strictly sorted.
-    ///
-    /// Distinct from `walk_errors`, which counts entries that vanished mid-walk: a raced entry
-    /// really is absent, whereas these paths hold an unknown amount of content this process was
-    /// not allowed to look at. Compare suppresses both sides at and under each of them, because
-    /// the table records such a directory (its parent listed it) with zero children, and zero
-    /// children is indistinguishable from "children deleted" — under mirror, a delete for every
-    /// file the other side still holds.
-    ///
-    /// Absent from a table written before this field existed, and the default is the true reading
-    /// rather than a guess: those builds aborted the scan instead of emitting a table at all, so
-    /// any table they did produce was observed whole.
+    /// Strictly sorted unread subtree roots. Unlike vanished entries counted by `walk_errors`,
+    /// these may still contain data. Compare suppresses both sides below each root to prevent
+    /// mirror deletions. An empty default is valid for older tables because those scanners aborted
+    /// on unread subtrees.
     #[serde(default)]
     pub unread_paths: Vec<RootRelativePath>,
     pub icloud_stubs: u64,

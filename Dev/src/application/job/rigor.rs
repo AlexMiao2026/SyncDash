@@ -14,9 +14,7 @@ pub struct RigorResolved {
 }
 
 impl RigorResolved {
-    /// The named shortcuts. An unknown name resolves to `standard` rather than failing: rigor
-    /// arrives from a hand-editable TOML, and a typo must not stop a sync from running — it
-    /// gets the middle setting, which is the one that errs toward more evidence, not less.
+    /// Unknown names use the `standard` baseline so a typo cannot silently select weaker evidence.
     pub fn from_preset(rigor: &str) -> RigorResolved {
         let (hash, sampled, use_cache, escalate, verify_writes) = match rigor {
             "quick" => (false, false, false, false, false),

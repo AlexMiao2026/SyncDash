@@ -1,9 +1,4 @@
-//! `pipeline::apply` against real directories.
-//!
-//! These were inline `#[cfg(test)]` tests, but every one of them builds a temp tree and drives
-//! the public `apply` entry point — they are integration tests that happened to live inside the
-//! module. Out here they keep `apply/mod.rs` to its actual production size, and they exercise the
-//! crate the way a caller does.
+//! Exercise public pipeline::apply against real temporary directories.
 
 use std::path::PathBuf;
 
@@ -83,7 +78,7 @@ fn move_temp_files(root: &std::path::Path) -> Vec<PathBuf> {
 /// The recorded ledger entries: one `(path, outcome, bytes)` row per `ItemResult`.
 type LedgerLog = std::sync::Arc<Mutex<Vec<(String, ItemOutcome, u64)>>>;
 
-/// A ctx that collects ItemResult: the contents of the execution ledger (items.jsonl) are exactly these events
+/// items.jsonl records exactly the emitted ItemResult events.
 fn ledger_ctx() -> (RunCtx, LedgerLog) {
     let store: LedgerLog = std::sync::Arc::new(Mutex::new(Vec::new()));
     let s2 = store.clone();
@@ -118,15 +113,14 @@ fn ledger_records_ok_kept_and_failed_per_item() {
 
     let (ctx, log) = ledger_ctx();
     let ops = [
-        op(Action::Copy, "a.txt"),       // → ok
-        op(Action::DeleteDir, "d"),      // → kept (non-empty and its contents are not deletable)
-        op(Action::Copy, "missing.txt"), // → failed (the source file does not exist)
+        op(Action::Copy, "a.txt"),
+        op(Action::DeleteDir, "d"),
+        op(Action::Copy, "missing.txt"),
     ];
     let out = apply::apply_with(&ops, &s, &t, &opts(base.join("trash")), &ctx);
     assert_eq!((out.done, out.skipped, out.errors), (1, 1, 1));
 
     let rows = log.lock().unwrap();
-    // Key invariant: every entry in the plan leaves a trace in the ledger — not one more, not one fewer
     assert_eq!(
         rows.len(),
         ops.len(),
@@ -158,7 +152,7 @@ fn ledger_marks_untouched_items_as_cancelled() {
         std::fs::write(s.join(format!("f{i}.txt")), vec![b'x'; 4096]).unwrap();
     }
     let (ctx, log) = ledger_ctx();
-    ctx.ctl.request_cancel(); // not a single one gets its turn to run
+    ctx.ctl.request_cancel();
     let ops: Vec<Op> = (0..6)
         .map(|i| op(Action::Copy, &format!("f{i}.txt")))
         .collect();
@@ -166,9 +160,7 @@ fn ledger_marks_untouched_items_as_cancelled() {
 
     assert_eq!(out.done, 0);
     let rows = log.lock().unwrap();
-    // Assert honestly: the checkpoint stopped things **before any work began**, so not a single op ran
-    // and the ledger naturally holds no rows. `all()` is vacuously true on an empty set, which would
-    // turn this into a false pass — the row count must be pinned explicitly, or a future missing emit in record would go unnoticed.
+    // Cancellation precedes all work. Assert the count because all() passes on an empty ledger.
     assert_eq!(
         rows.len(),
         0,

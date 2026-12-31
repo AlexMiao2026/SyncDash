@@ -1,5 +1,4 @@
-// Discovery reads repository data only. Git supplies names and historical blobs.
-// Worktree bytes are read independently of Git's stat cache and assume-unchanged bit.
+// Read worktree bytes directly to bypass Git's stat cache and assume-unchanged bit.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs';
@@ -50,8 +49,7 @@ function inventory(git: Git) {
   return { index, untracked };
 }
 
-// Disabling rename detection gives two independent names even for a 100% rename.
-// Record each preimage so removing an export cannot remove its own binding check.
+// Capture both paths and preimages on rename so removing an export cannot bypass binding checks.
 function collectDiff(git: Git, revisions: string[], paths: Set<string>, blobs: Map<string, Set<string>>) {
   const fields = records(git(['diff', '--raw', '--no-abbrev', '-z', '--no-renames',
     '--no-ext-diff', '--no-textconv', ...revisions, ...scope]));
@@ -95,8 +93,7 @@ type FileId = { dev: bigint; ino: bigint };
 
 export function sameFileId(path: FileId, handle: FileId, platform: NodeJS.Platform) {
   if (path.ino !== handle.ino) return false;
-  // Node 22 on Windows can omit the volume ID on a path lookup while fstat returns it.
-  // The NTFS file ID can exceed the safe integer range, so compare the full value.
+  // Windows path lookups can omit the volume ID. NTFS file IDs require full integer precision.
   if (platform === 'win32' && path.dev === 0n) return path.ino !== 0n;
   return path.dev === handle.dev;
 }

@@ -1,13 +1,6 @@
-//! L0 filesystem primitives that own a lifecycle.
-//!
-//! `chunk` streams content-defined chunks, `staged` owns atomic local writes, `lock` owns root
-//! leases, and `vfs` provides local and protocol backends. `ssh` is shared by SFTP and peer
-//! execution. `watch` may trigger Compare but never replaces a verified snapshot.
-//!
-//! This module declares those owners and nothing else. Mutation of user files goes through
-//! `local_root`, whose handles resolve every path segment from a retained root descriptor, so a
-//! path can never address outside the root it was opened against — an ambient-path helper here
-//! would be a way around that guarantee.
+//! User mutations go through `local_root` to confine every path segment to a retained descriptor.
+//! SFTP and peer execution share `ssh`. A watch event may trigger Compare but cannot replace a
+//! verified snapshot.
 
 pub mod chunk;
 pub mod local_root;

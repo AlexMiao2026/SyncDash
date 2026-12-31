@@ -40,12 +40,8 @@ const peerJob = (target: string): JobFull => ({
 const peerPill = (target: string, peerLink: PeerLinkDto | null) =>
   configPills(peerJob(target), peerLink, []).find((pill) => pill.key === 'Peer');
 
-/// Each case pairs a stored phrase with the verdict the engine derives for it, and the pill must
-/// state that verdict rather than re-read the phrase. These are the three shapes where the two
-/// disagree: `spec::parse` lowercases the scheme before testing it and trims option keys and
-/// values, and both mount readers discard an empty value. Rust
-/// `the_pull_mount_follows_the_parsed_phrase_rather_than_its_spelling` pins the same three phrases
-/// on the deriving side, so the pair proves the whole path.
+/// Match Rust's the_pull_mount_follows_the_parsed_phrase_rather_than_its_spelling.
+/// The parser normalizes scheme case and option whitespace and discards empty mounts.
 test('the Peer pill states the engine verdict, not a re-reading of the phrase', () => {
   assert.equal(
     peerPill('PEER://mac/Users/ben/Code|mount=/Volumes/peer', { pull_mount: '/Volumes/peer' })?.value,

@@ -1,28 +1,9 @@
-//! Confirming that a name is really gone, rather than momentarily unreachable.
-//!
-//! This is the single failure mode `lib.rs` names as the one this tool exists not to have. A
-//! protocol backend that answers "no such file" during a network hiccup, and is believed, produces
-//! a snapshot with the entry missing — and the next Compare reads that as a deletion the user made
-//! and mirrors it. The FFS defense is to treat a not-found answer as a *claim* and verify it: list
-//! the parent, and only accept the absence if the parent really does not carry the name.
-//!
-//! The rule was implemented twice, in the SMB and SFTP backends, with byte-identical user-facing
-//! wording. Two copies of a three-branch rule is two chances for one of them to start believing a
-//! server, so the branches live here and each backend supplies only its own listing call.
+//! SMB and SFTP must corroborate missing names before Compare can interpret them as deletions.
 
 use super::error::{VfsError, VfsErrorKind, VfsResult};
 
-/// Verify that `rel` is absent, given a way to list its parent directory.
-///
-/// The three branches and why each is what it is:
-///
-/// - the parent lists the name → the server contradicted itself; `Transient`, never absence
-/// - the parent is itself `NotFound` → the absence stands on its own, nothing left to check
-/// - the listing failed for any other reason → `Transient`, because an absence that cannot be
-///   confirmed is not an absence
-///
-/// Note that only the second branch returns `Ok`. Everything ambiguous resolves to `Transient`,
-/// which is the asymmetry the error taxonomy exists to preserve.
+/// Accept absence when the parent is missing or omits the name. Contradictions and other listing
+/// failures are `Transient`.
 pub(super) fn confirm_absent(
     rel: &str,
     list_parent: impl FnOnce(&str) -> VfsResult<Vec<String>>,
@@ -41,7 +22,6 @@ pub(super) fn confirm_absent(
             }
             Ok(())
         }
-        // Parent gone too: the absence stands on its own.
         Err(error) if error.kind == VfsErrorKind::NotFound => Ok(()),
         Err(error) => Err(VfsError::new(
             VfsErrorKind::Transient,

@@ -166,8 +166,7 @@ export class ZoomAuthority {
           continue;
         }
 
-        // A request can become stale while awaiting. Track the webview's real factor, but publish
-        // only the latest request so an intermediate completion never moves the displayed value.
+        // Track the actual factor after every await, but publish only the latest request.
         this.appliedFactor = request.factor;
         if (this.pendingRequest?.requestId !== request.requestId) continue;
         let persistenceError: string | null = null;

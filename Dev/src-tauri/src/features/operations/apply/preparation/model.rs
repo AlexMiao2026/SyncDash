@@ -20,8 +20,7 @@ pub(in crate::features::operations::apply) struct RetainedApplyPlan {
     pub(in crate::features::operations::apply) target: ResolvedJobTarget,
     pub(in crate::features::operations::apply) owner: CompareOwner,
     pub(in crate::features::operations::apply) plan: Plan,
-    /// The retained result's per-side row evidence, parallel to `plan.ops`. Reversed rows are
-    /// reconstructed from it, so it travels with the plan instead of being re-derived.
+    /// One entry per plan operation, required to reconstruct reversals from retained evidence.
     pub(in crate::features::operations::apply) plan_metadata: Vec<Option<RowMeta>>,
     pub(in crate::features::operations::apply) plan_digest: String,
 }

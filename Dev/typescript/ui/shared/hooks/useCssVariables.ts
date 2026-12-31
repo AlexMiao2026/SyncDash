@@ -1,14 +1,8 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 
 /**
- * Write CSS custom properties onto a ref'd element and take them back off on cleanup.
- *
- * The Tauri CSP blocks `style=""` attributes, so every geometry value React computes has to reach
- * the stylesheet through the CSSOM instead. A `null` value removes the property rather than
- * writing an empty string, which is how a caller expresses "this element has no value for it".
- *
- * `deps` is explicit because `variables` is a fresh object literal on every render: virtualized
- * table rows would otherwise rewrite and re-remove their properties on each of their own renders.
+ * CSP requires CSSOM updates. Null removes the property.
+ * Explicit dependencies avoid rewriting virtual rows for fresh object literals.
  */
 export function useCssVariables<E extends HTMLElement>(
   target: RefObject<E | null>,

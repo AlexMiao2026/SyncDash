@@ -1,12 +1,5 @@
-//! What the job editor needs while a job is being edited: whether the roots it is being edited
-//! against actually look usable.
-//!
-//! The editor uses the same root rules as job saves. Probe local directories and markers here.
-//! Defer network connections until Compare so typing a draft cannot trigger a login.
-//!
-//! The one promise it must never make is that a missing target will be created. A mistyped path
-//! that reads as "will be made for you" is how a mirror ends up writing a full tree into the wrong
-//! place.
+//! Apply save-time root rules to local directories and markers. Defer login until Compare.
+//! Never promise to create a missing target. A typo could redirect an entire mirror.
 
 use crate::contracts::paths::{EndpointReadiness, PathInfo, PathVerdict};
 use syncdash::job::Job;

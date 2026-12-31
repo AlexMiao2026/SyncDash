@@ -1,7 +1,4 @@
-// Publishing a completed Compare, for manual, background and restored runs.
-// The three differ in who authorized them and therefore in what execution authority the resulting
-// workspace carries, so they stay apart — an unattended publication must not inherit a manual
-// one's.
+// Keep publication paths separate so unattended runs cannot inherit manual authority.
 
 import type { CompareWorkspaceLookupDto } from '#core/types/generated/CompareWorkspaceLookupDto.ts';
 import type { CompareWorkspaceSnapshotDto } from '#core/types/generated/CompareWorkspaceSnapshotDto.ts';

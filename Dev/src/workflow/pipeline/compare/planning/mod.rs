@@ -1,5 +1,3 @@
-//! Plan construction and ordered safety-policy passes.
-
 mod conflict_policy;
 mod names;
 mod permissions;
@@ -34,12 +32,7 @@ fn unread_paths(snapshot: &TableArtifact) -> Vec<String> {
         .collect()
 }
 
-/// How many of this side's entries the unread scope kept out of the comparison.
-///
-/// Counted against the union of both sides, which is why it is not simply "entries under this
-/// side's own unread paths": a subtree only the *other* side could not read is suppressed here
-/// too, and that is exactly the count worth showing — those are the entries that would otherwise
-/// have been planned away.
+/// Count entries suppressed by either side's unread paths, including readable copies on this side.
 fn suppressed_entries(snapshot: &TableArtifact, unread: &PathScope) -> u64 {
     if unread.is_empty() {
         return 0;
@@ -92,11 +85,8 @@ pub fn compare(
                 match target_entry {
                     None => adds.push(se),
                     Some(te) => {
-                        // One side's content could not be read, so there is no evidence to judge on.
-                        // Not an Update: that would re-copy this file on every run for as long as
-                        // the read keeps failing, and would silently overwrite the other side on the
-                        // strength of a size-and-mtime guess. Conflicts are never auto-arbitrated
-                        // here, and "I could not look" is exactly that case.
+                        // A failed read cannot authorize overwriting the other side on metadata
+                        // alone.
                         if evidence_missing(se, te) {
                             ops.push(Op {
                                 prior: None,
@@ -183,9 +173,7 @@ pub fn compare(
                 let s_dirs = index.source.entries(ObservedEntryKind::Directory);
                 let t_dirs = index.target.entries(ObservedEntryKind::Directory);
                 for (te, source_entry) in t_dirs.paired(&s_dirs) {
-                    // An ancestor of an unread subtree stays: removing it would remove the subtree
-                    // too, which is the loss the suppression exists to prevent arriving one level
-                    // up. The directory outliving its contents is the safe half of that trade.
+                    // Deleting an ancestor would bypass protection of its unread descendants.
                     if source_entry.is_none()
                         && !unread.encloses(te.path().as_str())
                         && !index.ambiguous.encloses(te.path().as_str())
@@ -228,9 +216,8 @@ pub fn compare(
                 match target_entry {
                     Some(te) => {
                         if evidence_missing(se, te) {
-                            // Same reasoning as the mirror lane: with one side unreadable, neither
-                            // the archive generations nor the mtime tiebreak below are standing on
-                            // anything.
+                            // Neither archive history nor an mtime tie-break can replace missing
+                            // evidence.
                             ops.push(Op {
                                 prior: None,
                                 side: Side::Target,

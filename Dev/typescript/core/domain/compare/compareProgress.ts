@@ -25,8 +25,7 @@ function createCompareStage(event: CompareProgressEvent): CompareStage {
   };
 }
 
-/// Pure compare-progress transition. Keeping this outside React makes the parallel scan contract
-/// executable in tests: one phase starting or progressing never completes the other phase.
+/// Parallel scan phases advance independently.
 export function reduceCompareStages(
   previousStages: CompareStage[],
   event: CompareProgressEvent,
@@ -83,7 +82,6 @@ export function reduceCompareStages(
     : [...previousStages, next];
 }
 
-/// One error the engine reported mid-run, kept past the status line that first announced it.
 export interface CompareRunFault {
   path: string;
   action: string;
@@ -91,11 +89,7 @@ export interface CompareRunFault {
   message: string;
 }
 
-/// Errors from the run in progress, with what was dropped stated rather than implied.
-///
-/// `total` counts every error the run reported; `retained` holds the ones kept for display. They
-/// differ only past the cap, and the reader is told so — a list that silently stopped at 50 reads
-/// as "50 problems" when it might be thousands.
+/// total includes errors beyond the retained display limit.
 export interface CompareRunFaults {
   total: number;
   retained: CompareRunFault[];
@@ -103,16 +97,9 @@ export interface CompareRunFaults {
 
 export const NO_COMPARE_RUN_FAULTS: CompareRunFaults = { total: 0, retained: [] };
 
-/// Enough failing files to establish the shape of the problem; past this the count is the message.
 const RETAINED_RUN_FAULTS = 50;
 
-/// Pure fault accumulation, so "which errors survive the status line" is executable in tests.
-///
-/// `walk` is deliberately dropped: those events summarize the unread subtrees and skipped entries
-/// that the finished plan header carries in full and in a better form, so keeping them here would
-/// count the same problem twice — once live and once from the header. Everything else (a file that
-/// changed while its content was being read, an unreadable file) appears in no header list at all,
-/// and the path it names is the only place the user can learn which file it was.
+/// The plan header covers walk errors. Keep other errors here because only live events name those files.
 export function recordCompareFault(
   previous: CompareRunFaults,
   event: CompareProgressEvent,

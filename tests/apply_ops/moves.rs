@@ -144,8 +144,7 @@ fn planner_conflict_copy_may_move_the_loser_then_recreate_its_old_name() {
     recreate.reason = "conflict-resolved-newer-wins (loser kept as .sync-conflict copy)".into();
 
     let out = apply::apply_with(
-        // Serialized in the hostile order to pin the scheduler's class ordering: Move still
-        // consumes the loser before Update reads the opposite root and recreates this name.
+        // Reverse input order to prove Move consumes the original before Update recreates the name.
         &[recreate, keep],
         &s,
         &t,

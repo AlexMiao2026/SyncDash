@@ -1,7 +1,4 @@
-//! Run-history delivery: the recorded runs and the artifacts each run left behind.
-//!
-//! Both listings speak of a run's age and of an empty history in the same words, so that wording
-//! lives here rather than in whichever command happens to print it first.
+//! History commands share age and empty-history wording.
 
 mod conflicts;
 mod logs;

@@ -2,11 +2,8 @@
 use super::{VMeta, VfsEntryKind, VfsError, VfsErrorKind, VfsResult};
 use russh_sftp::protocol::FileAttributes;
 
-/// An attributes packet that asserts NOTHING. Never use `FileAttributes::default()`
-/// for setstat: that crate's Default is `size: Some(0), uid/gid: Some(0),
-/// permissions: Some(0o777|DIR), mtime: Some(0)` — sent as-is it TRUNCATES the file
-/// to zero and clobbers its owner and mode. Found the hard way: a live apply landed
-/// every file at 0 bytes after a "successful" rename.
+/// Never send `FileAttributes::default()` to setstat. It supplies zero size, UID, GID and mtime
+/// plus `0o777|DIR` permissions, truncating files and changing ownership and mode.
 pub(super) fn attrs_none() -> FileAttributes {
     FileAttributes {
         size: None,

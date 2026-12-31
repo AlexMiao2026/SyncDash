@@ -43,9 +43,8 @@ pub(super) fn revalidate_retained_before_apply(
     command: &RunCommandLease,
     launch: ApplyLaunch,
 ) -> Result<ActiveRunLease, String> {
-    // Root/capability probes can be slow. Re-read the registry after them, without holding result,
-    // authorization, or run locks, so an external TOML edit cannot enter the reservation through
-    // stale in-memory state. The core reopens roots after reservation and enforces exact consent.
+    // Recheck external TOML edits after slow probes, outside result, authorization and run locks.
+    // The core reopens roots after reservation and enforces exact consent.
     let _current = reload_prepared_target(&prepared.target)?;
     let retained = results
         .get_exact(&prepared.owner.identity)

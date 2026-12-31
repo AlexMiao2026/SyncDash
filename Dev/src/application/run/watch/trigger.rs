@@ -26,11 +26,8 @@ impl WatchTrigger {
         }
     }
 
-    /// Restore the last durably committed cursor before arming the live watcher.
-    ///
-    /// A valid checkpoint is not permission to skip bootstrap: SyncDash does not yet persist a
-    /// complete snapshot that can be replayed from it.  It is retained for cursor continuity and
-    /// for a future backend adapter that can replay journal events safely.
+    /// Restore cursor continuity before arming. A checkpoint cannot replace bootstrap without a
+    /// replayable snapshot.
     pub fn restore_checkpoint(&mut self, position: WatchPosition) -> Result<(), WatchStateError> {
         if self.armed {
             return Err(WatchStateError::AlreadyArmed);
@@ -42,10 +39,7 @@ impl WatchTrigger {
         Ok(())
     }
 
-    /// Record that all underlying watch subscriptions are live.
-    ///
-    /// Calling `next_work` before this is an error, which makes watcher-before-bootstrap ordering
-    /// executable rather than a comment in the eventual platform adapter.
+    /// Arm only after all subscriptions are live. `next_work` rejects earlier calls.
     pub fn arm(&mut self, current: WatchPosition) -> Result<(), WatchStateError> {
         if self.armed {
             return Err(WatchStateError::AlreadyArmed);
@@ -120,12 +114,8 @@ impl WatchTrigger {
         Ok(())
     }
 
-    /// Latch a full-tree verification at a known live watcher position.
-    ///
-    /// The desktop adapter uses this for its maximum verification interval. It supplies the
-    /// watcher's position captured immediately before this call, so a successful compare can
-    /// durably commit exactly the events it covered. A periodic request never erases a stronger
-    /// invalidation or a change batch already waiting to run.
+    /// Request full verification at the current watcher position without clearing stronger
+    /// invalidations or pending changes.
     pub fn request_periodic(
         &mut self,
         through: WatchPosition,
@@ -211,11 +201,8 @@ impl WatchTrigger {
         Ok(Some(ticket))
     }
 
-    /// Publish a successful ticket's cursor, then advance the in-memory committed cursor.
-    ///
-    /// The closure is intentionally inside this transition.  If persistence fails, the ticket is
-    /// re-latched and `committed_position` is unchanged, so a retry or process restart cannot skip
-    /// work that never became durable.
+    /// Persist the ticket cursor before advancing `committed_position`. Requeue on failure so a
+    /// restart cannot skip work.
     pub fn complete_success(
         &mut self,
         ticket_id: u64,

@@ -25,11 +25,8 @@ pub(super) fn resolve(
         return;
     }
 
-    // Content conflicts only. Resolution works by picking an mtime winner and retaining the loser
-    // as a conflict *copy of its bytes*, which is not a thing a symlink has — and the maps consulted
-    // below are built with `ObservedEntryKind::File`, so a link row could never match anyway.
-    // `symlink-differs` was listed here and was unreachable for both reasons; a differing symlink
-    // stays reported, which is the honest outcome rather than a silently skipped resolution.
+    // Only regular files support mtime arbitration with a retained copy of the losing bytes.
+    // Differing symlinks stay conflicts.
     const RESOLVABLE: [&str; 2] = ["both-changed", "differs-no-archive"];
     let now = now_ms();
     let mut resolutions = Vec::new();

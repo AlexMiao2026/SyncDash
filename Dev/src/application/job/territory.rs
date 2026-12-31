@@ -85,9 +85,7 @@ pub struct GenOpts {
     /// mirror | sync | enrich
     pub mode: String,
     pub rigor: String,
-    /// Junk preset ids, materialized **in full** into each generated job's `exclude`. Never a flag that
-    /// means "and also apply these": the generated TOML lists every pattern it is going to act on, and
-    /// deleting a line from that list is all it takes to stop excluding it.
+    /// Expand preset IDs into editable `exclude` lines with no hidden defaults.
     pub junk: Vec<String>,
     /// Overwrite an existing cs-*.toml, discarding whatever its owner had edited into it
     pub force: bool,
@@ -104,11 +102,8 @@ impl Default for GenOpts {
             rigor: "standard".into(),
             dest: crate::foundation::dirs::jobs_dir(),
             archives: crate::foundation::dirs::archive_dir(),
-            // A `.ffs-sync` marker means "this is a code tree kept in step by git", and for such a tree
-            // two-way syncing `.git` is not a preference — concurrent index and ref writes from two
-            // machines corrupt the repository. Hence `dev` in the seed. It is a **default**, not a
-            // policy: it is spelled out in the generated file, editable there and in the UI, switchable
-            // with --junk, and never reimposed on a re-run.
+            // Concurrent `.git` writes can corrupt a repository. Seed the editable `dev` default
+            // once and respect `--junk` overrides.
             junk: ["windows", "macos", "dev"]
                 .iter()
                 .map(|s| s.to_string())
@@ -202,8 +197,7 @@ pub fn gen_jobs(
             Some(endpoint) => endpoint_child(&target_root, endpoint, &rel),
             None => local_child(&target_root, &rel),
         };
-        // With a peer, the mount is no longer the target — it is the path the *pull* direction
-        // writes through, and it rides on the phrase where the rest of the link already lives.
+        // Peer pulls write through the mount encoded in the target phrase.
         let target = match peer {
             Some(r) => {
                 let mut p = format!(
@@ -230,9 +224,6 @@ pub fn gen_jobs(
                 None
             },
             include: Vec::new(),
-            // The seed selection, materialized in full. Every rule this job will act on is a line here —
-            // there is no companion flag that adds more behind it, and no re-run that puts back a line
-            // its owner deleted.
             exclude: junk.clone(),
             rigor: opts.rigor.clone(),
             case_sensitive: false,
@@ -260,9 +251,6 @@ pub fn gen_jobs(
              # (use --force to discard your edits and reseed).\n",
             junk.len(),
         );
-        // The registry owns job-file writes: one advisory lock for the directory, one staged
-        // write per file, and a no-replace commit so an existing job is left alone by the
-        // filesystem rather than by a check that raced it.
         let (path, outcome) = crate::job::persistence::seed_job_file(
             &opts.dest,
             &name,
@@ -303,7 +291,6 @@ mod tests {
         }
     }
 
-    /// A territory tree with one marked directory
     fn territory_tree(root: &Path) -> PathBuf {
         let src = root.join("src");
         std::fs::create_dir_all(src.join("proj")).unwrap();
@@ -353,8 +340,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The seed is written out as ordinary exclude lines, not implied by a flag: everything the
-    /// generated job will filter is readable in the file it just wrote.
     #[test]
     fn the_seed_is_visible_in_the_generated_file() {
         let root = tmp("seed");
@@ -372,7 +357,6 @@ mod tests {
         let (_, job) = crate::job::load(&o[0].path.to_string_lossy()).unwrap();
         let expect = crate::job::junk::expand_junk_presets(["windows", "dev"]);
         assert_eq!(job.exclude, expect, "every rule is a line in exclude");
-        // …and the same lines are literally in the text, not hidden behind a preset name
         let text = std::fs::read_to_string(&o[0].path).unwrap();
         for p in &expect {
             assert!(
@@ -387,9 +371,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The regression this exists to prevent: someone opens a generated job, removes an exclude line
-    /// because their tree really does have a `build/` folder of work, and a later gen-jobs run puts it
-    /// back without a word — so that data silently stops being copied.
     #[test]
     fn a_rerun_never_resurrects_an_exclude_its_owner_deleted() {
         let root = tmp("keep");
@@ -409,7 +390,6 @@ mod tests {
             .iter()
             .any(|e| e == "*/build/"));
 
-        // The owner edits the job: */build/ is theirs to keep
         let (_, mut edited) = crate::job::load(&path.to_string_lossy()).unwrap();
         edited.exclude.retain(|e| e != "*/build/");
         std::fs::write(&path, toml::to_string_pretty(&edited).unwrap()).unwrap();
@@ -437,7 +417,6 @@ mod tests {
             "a deleted exclude stays deleted"
         );
 
-        // --force is the explicit way back, and only then
         let o3 = gen_jobs(
             &src,
             Path::new(r"T:\dst"),
@@ -455,10 +434,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// `--junk none` really means none: the generator has no floor it silently applies underneath.
-    /// The keep decision has to be enforced by the commit, not by an `exists()` check that ran
-    /// before it. A job created between the check and the write — a second generator, or a desktop
-    /// save — used to be discarded silently; a no-replace commit refuses instead.
+    /// Only a no-replace commit protects a job created after the initial absence check.
     #[test]
     fn a_job_that_appears_mid_generation_is_never_discarded() {
         use crate::job::persistence::{seed_job_file, SeedOutcome};

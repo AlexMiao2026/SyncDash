@@ -300,8 +300,7 @@ pub(crate) fn require_fresh_file(path: &Path, start: std::time::SystemTime) -> B
     Ok(())
 }
 
-// Tier builds on a Mac can run without Node. The release audit checks the bytes
-// against Vite, while this preflight rejects a partial checkout before compilation.
+// Mac tiers may lack Node. Check completeness before compilation and byte equality at release.
 pub(crate) fn require_committed_dist(runtime: &builder_core::Runtime) -> BuildResult<()> {
     let dir = runtime.path("dist");
     runtime.require_directory(&dir, "committed frontend output")?;

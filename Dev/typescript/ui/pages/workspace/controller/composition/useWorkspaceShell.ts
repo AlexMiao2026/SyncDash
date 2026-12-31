@@ -1,9 +1,4 @@
-// The workspace shell: registry selection, root editing, panel visibility, status, and the
-// Compare run's own state.
-//
-// Order is load-bearing beyond React's rule of hooks: useRootEditorState reads the selection
-// produced by useWorkspaceSessionState, and useCompareRunState takes the status setter produced
-// by useStatus.
+// Root editing depends on session selection. Compare run state depends on the status setter.
 
 import { useReducer, useRef, useState } from 'react';
 

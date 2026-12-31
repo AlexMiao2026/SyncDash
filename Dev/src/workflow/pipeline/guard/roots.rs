@@ -1,5 +1,3 @@
-//! Root reachability: does it exist, is it a directory, and does it carry its marker.
-
 use std::path::Path;
 
 use super::marker::{inspect_marker_in, Marker};
@@ -103,10 +101,9 @@ pub fn check_root(label: &str, root: &Path, require_marker: bool, v: &mut Verdic
     }
 }
 
-/// The same three-level judgment for a VFS root (syncthing's folder-marker defense):
-/// unreachable / not-a-directory → blocker; marker demanded but absent → blocker;
-/// empty and unmarked → warning. Distinguishing "the mount is not up" from "the user
-/// deleted everything" is the whole game on a network root.
+/// Block unavailable roots, non-directories and missing required markers. Warn on empty unmarked
+/// roots because an unmounted share can resemble mass deletion (Syncthing's folder-marker
+/// defense).
 pub fn check_root_vfs(
     label: &str,
     vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
@@ -195,8 +192,6 @@ fn inspect_marker_vfs(
         )
     })
 }
-
-// ---- the capability report: the no-silent rule, mechanized ----
 
 #[cfg(test)]
 mod tests {

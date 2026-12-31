@@ -1,5 +1,3 @@
-//! Descriptor-relative metadata traversal for the local scanner.
-
 use std::path::Path;
 
 use crate::foundation::path::{RootRelativeDir, RootRelativePath};
@@ -62,13 +60,8 @@ impl WalkStats {
         }
     }
 
-    /// Record a path whose content this process is not allowed to observe, and say why in the log.
-    ///
-    /// Deliberately not a walk error. That channel means "an entry that was listed is now gone",
-    /// which compare is right to read as a deletion. This is the opposite claim — the content may
-    /// well still be there, this process just cannot see it — so compare suppresses the path on
-    /// both sides instead. The table carries the path because that is what suppression matches on;
-    /// the OS error goes to the log, where a reader chasing *why* will be looking.
+    /// Log the OS error and retain the path for two-sided suppression. A walk error would instead
+    /// imply the unseen content vanished.
     pub(super) fn note_unread(&mut self, relative: RootRelativePath, error: &std::io::Error) {
         crate::log_warn!(
             "scan",
@@ -146,9 +139,6 @@ where
         }
         for child in listing.unreadable {
             let relative = child_path(&directory, &child.name);
-            // An excluded path this process cannot stat is nobody's missing evidence. Checking the
-            // filter first is what makes excluding such a path actually work — the alternative
-            // reports a path the user has already said is none of this job's business.
             if out_of_scope(filter, relative.as_str()) {
                 continue;
             }

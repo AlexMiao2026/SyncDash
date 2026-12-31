@@ -1,7 +1,5 @@
-//! A disconnected SFTP session cannot release its remote lease. After the owner
-//! has stopped writing, remember exactly which release it failed to publish.
-//! The next authorized acquisition can complete it even in a new process. No
-//! clock, process ID or heartbeat timeout is sufficient to release a live claim.
+//! After writes stop, retain an unpublished SFTP release for the next authorized acquisition, even
+//! across restarts. Timeouts, clocks and PIDs never authorize release.
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;

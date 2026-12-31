@@ -194,18 +194,10 @@ export function isConfirmationReview(review: OperationReviewDto): review is Conf
   return review.status === 'interactive_apply_confirmation_required';
 }
 
-/**
- * The approval carries no conditions: the review panel presents evidence, not choices. It names the
- * one challenge kind it answers, mirroring `ReviewApproval::InteractiveApply` on the Rust side. The
- * challenge id passed alongside it is what binds a token to the exact reviewed plan.
- */
+/** Mirrors Rust's ReviewApproval::InteractiveApply. The challenge ID binds the reviewed plan. */
 export const INTERACTIVE_APPLY_APPROVAL: OperationApprovalDto = { operation: 'interactive_apply' };
 
-/**
- * Nothing in the review panel withholds approval any more. The capability list and the plan-share
- * warnings are there so the operator knows what this run will do; a review that reached the
- * confirmation stage at all is one the server is willing to authorize.
- */
+/** The server gates confirmation. Capabilities and plan shares are advisory. */
 export function reviewAllowsApproval(review: OperationReviewDto): boolean {
   switch (review.status) {
     case 'blocked':
@@ -273,9 +265,8 @@ export interface ReviewSelection {
   reversedRows: boolean[];
 }
 
-// Each triple identifies an inclusive range of consecutive plan indices with one decision.
-// This is lossless even when adjacent rows alternate directions. The usual plan order needs
-// neither a sorted copy nor a wire object for every selected action.
+// Each triple covers an inclusive run of plan indices with one decision.
+// Plan order avoids sorting or allocating a wire object per row.
 function reviewedRanges({ indices, reversedRows, resolutions }: ReviewSelection): number[] {
   let ordered = indices;
   for (let i = 1; i < indices.length; i++) {

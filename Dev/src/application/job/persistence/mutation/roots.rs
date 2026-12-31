@@ -1,10 +1,4 @@
-//! Changing which roots a job points at.
-//!
-//! Root edits are the most dangerous job mutation: a job whose target moved silently mirrors into
-//! somewhere new. Each one re-reads and re-verifies the file under the lock after mutating the
-//! in-memory copy, so a concurrent edit is refused rather than merged.
-
-//! Atomic, identity- and revision-fenced mutations of registered jobs.
+//! Recheck roots under lock to prevent a concurrent edit from redirecting a mirror.
 
 use super::fence::*;
 use std::path::Path;

@@ -1,13 +1,7 @@
-//! SFTP v3 over in-process russh (`sftp://`) or the system OpenSSH client (`ssh://`).
-//! Both routes share the scanner, staging, retention and lease operations. The server must
-//! advertise hardlink@openssh.com for exclusive staged publication during Apply.
-//!
-//! Each root shares one primary, multiplexed channel. An opted-in SSH root can
-//! open auxiliary channels for file proofs and private copy-data operations.
-//! A server space query uses a separate OpenSSH session, never a transfer channel.
-//! The reconnect coordinator replaces a failed primary channel once for all
-//! callers. Apply alone can resume staged writes. The private two-thread
-//! Tokio runtime stays behind the synchronous VFS.
+//! `sftp://` (russh) and `ssh://` (OpenSSH) share SFTP v3 on a private two-thread Tokio runtime.
+//! Each root multiplexes one primary channel and coordinates its replacement. Opt-in SSH proofs
+//! and copy-data use auxiliary channels. Space queries require a separate OpenSSH session. Only
+//! Apply may resume writes and it requires `hardlink@openssh.com` for exclusive publication.
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -203,9 +197,8 @@ impl SftpBackend {
         result
     }
 
-    /// Absence is confirmed by [`super::absence::confirm_absent`]; this backend supplies only
-    /// its own parent listing. The blocking call and its timeout stay inside the closure, because
-    /// a listing that times out must reach the shared rule as an error, not as an empty directory.
+    /// Keep timeouts inside the listing closure. [`super::absence::confirm_absent`] must receive
+    /// failures as errors, never empty listings.
     fn confirm_absent(&self, rel: &str) -> VfsResult<()> {
         self.validate_absent_path(rel)?;
         super::absence::confirm_absent(rel, |parent| {
@@ -532,8 +525,6 @@ impl Vfs for SftpBackend {
         conn.read(|sftp| self.block(sftp, "read_link", sftp.api.read_link(&p)))
     }
 
-    // ---- write side ----
-
     fn mkdir_all(&self, rel: &str) -> VfsResult<()> {
         let sftp = self.conn()?.session()?;
         let mut prefix = String::new();
@@ -607,12 +598,8 @@ impl Vfs for SftpBackend {
     fn rename(&self, from_rel: &str, to_rel: &str) -> VfsResult<()> {
         let sftp = self.conn()?.session()?;
         let (f, t) = (self.abs(from_rel), self.abs(to_rel));
-        // v3 semantics: refuses an existing target (declared in caps as rename_overwrite: No, and
-        // relied upon). It signals that refusal with the same generic Failure it uses for
-        // everything else, so — exactly as `remove_dir` below does with a non-empty directory —
-        // classify by looking, never by guessing. Callers are entitled to tell "the destination is
-        // occupied" apart from "the link broke": the first is an ordinary outcome they recover
-        // from by staging elsewhere, the second is not.
+        // SFTP v3 refuses existing targets with generic Failure. Check occupancy before
+        // distinguishing a recoverable collision from a broken connection.
         match self.block(&sftp, "rename", sftp.api.rename(f, t)) {
             Ok(()) => Ok(()),
             Err(e) if e.kind == VfsErrorKind::Protocol => match self.stat(to_rel) {

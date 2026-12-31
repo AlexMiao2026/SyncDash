@@ -159,13 +159,10 @@ pub(super) fn apply_peer_inner(
             "--expected-bytes".into(),
             tar_len.to_string(),
         ]);
-        // Bytes are counted as they leave, not assumed once the transfer returns: the old
-        // transport handed the file to a child process and learned nothing until it exited, so a
-        // multi-gigabyte package sat at 0% for its whole duration.
+        // Report bytes as sent so large uploads show progress before completion.
         link.session
             .send_file(&recv_cmd, package.reader()?, &mut |n| {
                 pp_ship.add_bytes(n, &peer_package_path);
-                // Cancel now stops the upload instead of letting it run to completion unwatched
                 ctx.checkpoint()
             })?;
         pp_ship.item_done(&peer_package_path);
@@ -261,12 +258,10 @@ pub(super) fn apply_peer_inner(
     }
 
     if errors == 0 && !ctx.ctl.cancelled() && configuration.mode == "sync" {
-        // A peer job's source is a root this process owns, so opening it is local work, not a
-        // second handshake. A failure here used to return silently; an archive that did not get
-        // refreshed changes what the next run concludes, so it says so.
+        // A missed archive refresh can change the next Compare and must be reported.
         match crate::run::roots::resolve_root(&configuration.source) {
-            // The peer lane has no local handle on the far root, so no joint-tier narrowing applies
-            // and never did: its comparison runs at the job's own tier, and the archive matches it.
+            // Match the peer comparison tier. There is no local handle for negotiating a joint
+            // tier.
             Ok(sv) => {
                 *writes_started = true;
                 if !refresh_archive_with(

@@ -20,9 +20,7 @@ pub fn start_autoscan(
     target_index: usize,
 ) -> Result<AutoScanStatusDto, String> {
     require_window_role(&window, WindowRole::Main)?;
-    // Cross the same short gate as Compare/Apply before reading the registry. A concurrent save
-    // either finishes first or sees this command in flight, so it cannot leave a freshly armed
-    // generation bound to the revision that existed just before its mutation.
+    // Exclude saves while binding the registry revision so a new generation cannot start stale.
     let _command = run_lifecycle.inner().command_lease()?;
     let (job_name, full_job) = syncdash::job::load_by_id(&expected_job_id).map_err(|error| {
         format!(

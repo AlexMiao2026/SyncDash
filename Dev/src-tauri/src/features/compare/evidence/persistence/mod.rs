@@ -42,7 +42,6 @@ pub(super) struct LoadedCompareResults {
     pub(super) identities_by_id: HashMap<String, CompareIdentity>,
     pub(super) latest_by_scope: HashMap<CompareScope, CompareIdentity>,
     pub(super) job_names: HashMap<String, String>,
-    /// Results this opening moved out of the store because they failed validation.
     pub(super) set_aside: Vec<SetAsideCompareResult>,
 }
 

@@ -1,9 +1,5 @@
-//! In-process SSH authentication for sftp:// and peer:// roots.
-//!
-//! This module connects, verifies the host key against `~/.ssh/known_hosts`, and performs
-//! authentication. SFTP requests a subsystem; the peer lane executes commands.
-//!
-//! SSH exec is a shell command string, not argv, so callers still quote for the remote dialect.
+//! `sftp://` and `peer://` share authentication and `~/.ssh/known_hosts` verification. Peer exec
+//! sends a shell command string, so callers must quote for the remote dialect.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -40,9 +36,8 @@ impl From<russh::Error> for HostCheckError {
     }
 }
 
-/// Verifies against the user's own OpenSSH `~/.ssh/known_hosts` — the trust an existing `ssh`
-/// setup already built up is reused, not duplicated. Unknown host = refuse with the fingerprint
-/// and the remedy; changed key = refuse loudly, never auto-continue.
+/// Check OpenSSH `~/.ssh/known_hosts`. Reject unknown hosts with fingerprint and remedy, and
+/// always refuse changed keys.
 pub struct HostCheck {
     pub host: String,
     pub port: u16,
@@ -84,11 +79,8 @@ pub fn map_connect_err(e: HostCheckError, host: &str, display: &str) -> VfsError
     }
 }
 
-/// An authenticated session, plus the rungs of the auth chain that were tried.
-///
-/// The log is returned rather than logged here because its one good use is the *failure* message:
-/// "tried: key ~/.ssh/id_ed25519 (server refused); password (none stored)" tells the reader what to
-/// fix, where "authentication failed" does not.
+/// Keep attempted authentication methods for failure diagnostics without logging every successful
+/// connection.
 pub struct Session {
     pub handle: russh::client::Handle<HostCheck>,
     pub tried: Vec<String>,

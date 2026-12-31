@@ -35,9 +35,7 @@ pub(crate) fn is_syncdash_desktop_process(name: &str) -> bool {
     )
 }
 
-/// Stops any process running exactly this executable and waits for its file
-/// lock to clear. Returns whether a process had to be stopped, so a pack step
-/// can relaunch precisely what it displaced.
+/// Wait for the exact executable's lock to clear. Relaunch only if packaging displaced it.
 pub(crate) fn free_exact_executable(
     runtime: &Runtime,
     executable: &Path,

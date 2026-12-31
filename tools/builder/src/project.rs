@@ -5,12 +5,9 @@ pub(crate) const PROJECT_ID: &str = "syncdash";
 pub(crate) const PROJECT_NAME: &str = "SyncDash";
 pub(crate) const VITE_PORT: u16 = 5173;
 pub(crate) const BUNDLE_ID: &str = "com.dosmiao.syncdash";
-/// Windows keeps every packaged output inside the checkout, in the layout the macOS artifact
-/// store uses, outside every build and deep cleanup target: `-c` leaves the apps in place and
-/// running, and only purge removes them.
+/// Keep Windows outputs outside build and deep-clean targets. Only purge removes them.
 pub(crate) const WINDOWS_OUTPUT_HOME: &str = "tools/builder/out";
-/// Where a supervised clean used to park Windows outputs before they moved out of the Cargo
-/// target; read only to bring them home.
+/// Import-only location for Windows outputs rescued during older supervised cleans.
 pub(crate) const LEGACY_RESCUE_DIRECTORY: &str = "tools/builder/.rescue";
 pub(crate) const PACKAGED_TIERS: [Tier; 3] = [Tier::Dist, Tier::Max, Tier::Release];
 
@@ -68,8 +65,6 @@ pub(crate) fn windows_output_path(runtime: &Runtime, relative: impl AsRef<Path>)
     runtime.path(WINDOWS_OUTPUT_HOME).join(relative)
 }
 
-/// The root a purge removes published outputs from: the checkout's output home on Windows,
-/// the durable Builder artifact namespace on macOS.
 pub(crate) fn published_root(runtime: &Runtime) -> BuildResult<PathBuf> {
     match runtime.host() {
         Host::Windows => Ok(runtime.path(WINDOWS_OUTPUT_HOME)),

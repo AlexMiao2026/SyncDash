@@ -1,7 +1,6 @@
 //! Cryptographically secure opaque identifiers for desktop authorities and immutable evidence.
 
-/// The engine owns the hex spelling so a desktop identifier and an engine token are the same
-/// shape; only the entropy width and the failure message belong to this side.
+/// The engine owns token encoding. Desktop chooses entropy width and error text.
 pub(crate) fn random_hex<const BYTE_COUNT: usize>(failure_context: &str) -> Result<String, String> {
     let mut bytes = [0_u8; BYTE_COUNT];
     getrandom::fill(&mut bytes).map_err(|error| format!("{failure_context}: {error}"))?;

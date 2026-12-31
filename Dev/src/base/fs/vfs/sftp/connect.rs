@@ -1,4 +1,3 @@
-//! Open the selected transport and resolve its home before exposing a session.
 use super::{
     handshake, map_sftp_err, openssh, Conn, Connector, EndpointSpec, Session, VfsError,
     VfsErrorKind, VfsResult,

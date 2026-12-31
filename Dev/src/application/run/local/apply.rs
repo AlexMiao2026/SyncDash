@@ -105,9 +105,7 @@ fn root_label(vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>) -> String {
         .unwrap_or_else(|| vfs.display())
 }
 
-/// The refusal shape both halves of the apply gate share: one `Error` event, and an outcome that did
-/// nothing. A module-level fn rather than a closure because the phrase half (a root that will not
-/// open) and the backend half (a capability report that blocks) both have to raise it.
+/// Both Apply gates report one error and zero changes on refusal.
 fn refuse_apply(
     ctx: &crate::obs::progress::RunCtx,
     ops_len: usize,
@@ -174,12 +172,7 @@ pub fn apply_job_guarded_with_classified(
     apply_resolved_classified(configuration, plan, ops, &sv, &tv, trash, verbose, t0, ctx)
 }
 
-/// Apply a plan to two roots that are already open. Split out from `apply_job_guarded_with` the same
-/// way, and for the same reason, `compare_resolved` was split from `compare_job_detailed`:
-/// everything below here works on backends, not spellings — which is what lets the write lane be
-/// exercised against an in-memory root instead of only against a phrase naming a real disk.
-///
-/// `t0` belongs to the caller, so the Summary still measures from before the roots were opened.
+/// Apply to open backends. The caller supplies `t0` so the Summary includes connection time.
 #[allow(clippy::too_many_arguments)] // every one is a distinct decision the caller has already made
 pub fn apply_resolved(
     job: &Job,
@@ -218,9 +211,7 @@ pub fn apply_resolved_classified(
         super::log_capability_list(ctx, "caps", &wr);
     }
     let verdict = preflight_resolved(job, plan, ops, sv, tv);
-    // Every warning reaches the run's own event stream, not only the process log. A deletion share
-    // or an incomplete scan is now the whole signal rather than the preamble to a refusal, so a
-    // reader of this run's transcript has to see it without going looking somewhere else.
+    // Warnings can be the only record of incomplete scans or deletion risk in the run transcript.
     for warning in &verdict.warnings {
         ctx.log(
             crate::model::event::LogLevel::Warn,
@@ -261,7 +252,8 @@ pub fn apply_resolved_classified(
         cancelled: ctx.ctl.cancelled(),
         ..ap
     };
-    // A cancelled run does not refresh the archive: the user asked to "stop now", and re-reporting conflicts next round is safe anyway
+    // Cancellation stops immediately. The next Compare can safely report unresolved conflicts
+    // again.
     if out.errors == 0 && !out.cancelled && job.mode == "sync" && !job.shared_history {
         let refreshed = refresh_archive_with(
             job,

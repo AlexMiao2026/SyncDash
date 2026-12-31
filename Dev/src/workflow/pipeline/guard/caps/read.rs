@@ -1,5 +1,3 @@
-//! Capability review for the scanning side.
-
 use super::report::{CapItem, CapReport, CapSeverity};
 
 /// What the read side of a run asks of its backends — primitives only (this layer

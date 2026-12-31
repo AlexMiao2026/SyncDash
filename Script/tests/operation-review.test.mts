@@ -96,9 +96,7 @@ test('external async fencing requires request id and current semantic identity',
 
 test('a review that reached confirmation is approvable, and blocked reviews never submit', () => {
   const requested = applyConfirmation();
-  // Nothing in the panel is a condition of approval: reaching confirmation is the whole gate.
   assert.equal(reviewAllowsApproval(requested), true);
-  // A capability shortfall is reported, never a reason to withhold approval.
   assert.equal(reviewAllowsApproval({
     ...requested,
     capabilities: [{
@@ -116,7 +114,6 @@ test('a review that reached confirmation is approvable, and blocked reviews neve
     warnings: [],
     capabilities: [],
   }), false);
-  // A wire status this build does not understand is never approvable.
   assert.equal(
     reviewAllowsApproval({ ...requested, status: 'unexpected' } as unknown as OperationReviewDto),
     false,
@@ -173,7 +170,6 @@ test('direct authorization accepts only its tagged variant and rejects capabilit
     capabilities: [],
   };
   assert.equal(directAuthorization(authorized)?.authorization_token, 'token');
-  // A direct authorization stands on its own; the capability list rides along as information.
   assert.equal(directAuthorization({
     ...authorized,
     capabilities: [{
@@ -194,8 +190,7 @@ test('a direct authorization is approvable only when it actually carries its aut
     capabilities: [],
   };
   assert.equal(reviewAllowsApproval(authorized), true);
-  // A direct_authorized status that contradicts itself by carrying no authorization is malformed
-  // evidence, never an implicit approval.
+  // Direct authorization without a token is malformed.
   assert.equal(
     reviewAllowsApproval(
       { ...authorized, authorization: null } as unknown as OperationReviewDto,

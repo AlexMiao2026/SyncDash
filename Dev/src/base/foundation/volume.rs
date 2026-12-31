@@ -1,16 +1,5 @@
-//! Volume identity: whether two paths live on the same storage device.
-//!
-//! This answers a question the apply and compare lanes ask about *paths*, not about a backend, and
-//! it decides where preserved originals go. Trash and versioning both move a file aside by rename,
-//! which only works within one device; when the configured store is on another volume the lane has
-//! to fall back to an in-root location instead. Getting the answer wrong in the permissive
-//! direction turns a preservation into a failed rename at the moment a file is about to be
-//! overwritten.
-//!
-//! It lived inside the local VFS backend, so every caller that needed it reached into a backend
-//! for a fact about the filesystem in general. The volume-*classification* tables (medium, case
-//! sensitivity, mtime precision) stay with that backend, because those come from probing a
-//! mounted filesystem; this one is pure path and metadata reasoning.
+//! Trash and versioning preserve originals by same-device rename. A store on another volume
+//! requires in-root preservation. The local VFS owns volume capabilities.
 
 use std::path::Path;
 
@@ -39,11 +28,8 @@ pub fn same_device(left: &Path, right: &Path) -> bool {
     matches!((device(left), device(right)), (Some(left), Some(right)) if left == right)
 }
 
-/// Whether both paths resolve onto the same volume.
-///
-/// Windows has no device number to compare, so the volume root is derived from the spelling.
-/// `Unknown` never equals anything — an unrecognized root is treated as a different volume, which
-/// costs a fallback rather than a failed rename.
+/// Infer Windows volumes from path spelling. Unknown roots never match, forcing fallback before a
+/// rename can fail.
 #[cfg(windows)]
 pub fn same_device(left: &Path, right: &Path) -> bool {
     match (
@@ -56,11 +42,8 @@ pub fn same_device(left: &Path, right: &Path) -> bool {
     }
 }
 
-/// The volume root Windows' volume APIs want, derived from a root path.
-///
-/// `GetDriveTypeW` and `GetVolumeInformationW` both take a volume root with a trailing backslash
-/// and nothing deeper. Kept pure so the spellings — UNC, extended-length, bare drive — are
-/// testable without those volumes existing.
+/// `GetDriveTypeW` and `GetVolumeInformationW` require a volume root with a trailing backslash.
+/// Keep UNC, extended-length and drive parsing testable offline.
 #[cfg(any(windows, test))]
 #[derive(Debug, PartialEq, Eq)]
 pub enum WinRoot {
@@ -129,7 +112,6 @@ mod tests {
             win_root_of(r"\\nas\photos"),
             WinRoot::Share(r"\\nas\photos\".into())
         );
-        // The extended-length UNC spelling names the same share
         assert_eq!(
             win_root_of(r"\\?\UNC\nas\photos\sub"),
             WinRoot::Share(r"\\nas\photos\".into())
@@ -144,12 +126,10 @@ mod tests {
         assert_eq!(win_root_of("D:/Code/x"), WinRoot::Drive(r"D:\".into()));
         assert_eq!(win_root_of("d:/code"), WinRoot::Drive(r"D:\".into()));
         assert_eq!(win_root_of("D:"), WinRoot::Drive(r"D:\".into()));
-        // \\?\ is a parsing escape, not a different volume
         assert_eq!(
             win_root_of(r"\\?\D:\very\long"),
             WinRoot::Drive(r"D:\".into())
         );
-        // A relative root names no volume
         assert_eq!(win_root_of("relative/dir"), WinRoot::Unknown);
     }
 }

@@ -1,7 +1,3 @@
-//! Removing a registered job.
-
-//! Atomic, identity- and revision-fenced mutations of registered jobs.
-
 use super::fence::*;
 use std::path::Path;
 

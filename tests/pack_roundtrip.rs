@@ -1,9 +1,5 @@
-//! `transfer::pack` end to end, and every gate `apply_pack` puts in front of a package.
-//!
-//! These matter more than their line count suggests: `apply_pack` runs on the **far** machine,
-//! fed a tar that arrived over an ssh pipe. Its version check, plan-hash check, path-safety
-//! check and per-file hash check are the whole trust boundary, and until this file existed the
-//! entire module had zero tests.
+//! apply_pack receives an SSH tar on the remote host. Version, plan hash, path safety
+//! and file hashes form its trust boundary.
 
 use std::path::{Path, PathBuf};
 
@@ -77,7 +73,6 @@ fn copy_op(rel: &str) -> Op {
     }
 }
 
-/// pack -> apply_pack against a real directory: the payload lands, byte for byte.
 #[test]
 fn packs_and_applies_a_copy() {
     let src = tmp("src-ok");
@@ -185,7 +180,6 @@ fn compare_job(src: &Path, tgt: &Path, rigor: &str) -> syncdash::run::CompareOut
         .unwrap()
 }
 
-/// Pack `rel` as a delta against the copy the target already holds.
 fn pack_delta(src: &Path, tgt: &Path, out: &Path, rel: &str) -> pack::PackSummary {
     let rel_path = syncdash::foundation::path::RootRelativePath::try_from(rel).unwrap();
     let target_root = syncdash::fs::local_root::LocalRoot::open(tgt.to_path_buf()).unwrap();
@@ -200,11 +194,7 @@ fn pack_delta(src: &Path, tgt: &Path, out: &Path, rel: &str) -> pack::PackSummar
     .unwrap()
 }
 
-/// The delta lane end to end — the half of this module the roundtrip above never reached.
-///
-/// `apply_pack` hashes the base off the target root and then re-reads it through the recipe, from
-/// one handle and with a chunked read. The payload is deliberately larger than the 8 MiB read
-/// granularity so the hash loop runs more than once.
+/// Exceed the 8 MiB hash chunk size. Base hashing and recipe reads must share one target handle.
 #[test]
 fn packs_and_applies_a_delta() {
     let src = tmp("src-delta");
@@ -346,9 +336,7 @@ fn delta_pack_refuses_sampled_content_that_changed_after_compare() {
     assert!(error.to_string().contains("content changed after Compare"));
 }
 
-/// A recipe is only meaningful against the exact bytes it was computed from. If the target moved on
-/// after the chunk table was taken, patching it would splice two different files together — so the
-/// base hash has to catch it, and the whole package aborts rather than landing part of itself.
+/// A changed base would splice unrelated bytes. Reject the whole package before publication.
 #[test]
 fn a_delta_base_that_changed_is_refused() {
     let src = tmp("src-stale");
@@ -380,7 +368,6 @@ fn a_delta_base_that_changed_is_refused() {
     );
 }
 
-/// Dry run is the default posture everywhere else in this tool; a package is no exception.
 #[test]
 fn dry_run_writes_nothing() {
     let src = tmp("src-dry");
@@ -397,8 +384,7 @@ fn dry_run_writes_nothing() {
     );
 }
 
-/// The manifest's plan hash is the package's identity. Editing the plan after packing —
-/// the obvious attack on a tar that crossed a network — must be refused before anything runs.
+/// The manifest binds the plan hash. Verify it before execution.
 #[test]
 fn a_tampered_plan_is_refused() {
     let src = tmp("src-tamper");
@@ -420,8 +406,6 @@ fn a_tampered_plan_is_refused() {
     assert!(!tgt.join("g.txt").exists());
 }
 
-/// A package built by a newer binary must be refused with an actionable message rather than
-/// half-applied by a format this build only partly understands.
 #[test]
 fn a_future_pack_version_is_refused() {
     let src = tmp("src-ver");
@@ -445,8 +429,6 @@ fn a_future_pack_version_is_refused() {
     );
 }
 
-/// Path safety is checked on the plan itself, so a traversal cannot even be attempted.
-/// `..` must never resolve outside the target root.
 #[test]
 fn an_escaping_path_is_refused() {
     let src = tmp("src-esc");
@@ -457,8 +439,7 @@ fn an_escaping_path_is_refused() {
     pack::pack(&plan, &src, &out, None).unwrap();
 
     let repacked = tmp("pkg-esc2").join("p.tar");
-    // Rewrite the plan AND the manifest hash, so the escape is what gets caught rather than
-    // the hash — otherwise this test would pass for the wrong reason.
+    // Update the manifest hash so only the traversal check can reject the plan.
     let mut new_plan = Vec::new();
     rewrite_member(&out, &repacked, "plan.jsonl", |orig| {
         let s = String::from_utf8(orig.to_vec())
@@ -479,7 +460,6 @@ fn an_escaping_path_is_refused() {
     assert!(!tgt.parent().unwrap().join("escaped.txt").exists());
 }
 
-/// A package missing its manifest is not a package.
 #[test]
 fn a_package_without_a_manifest_is_refused() {
     let src = tmp("src-nom");
@@ -623,8 +603,6 @@ fn an_older_pack_version_is_refused() {
         "{error}"
     );
 }
-
-// ---- tar surgery helpers: rebuild a package with one member replaced or dropped ----
 
 fn rewrite_member(src: &Path, dst: &Path, member: &str, mut f: impl FnMut(&[u8]) -> Vec<u8>) {
     let members = read_members(src);

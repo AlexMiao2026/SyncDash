@@ -1,7 +1,4 @@
-//! `syncdash logs` — listing runs and reading back their artifacts.
-//!
-//! The widest rendering in the CLI, and the reason it is here rather than inline in the dispatch:
-//! column layout is presentation, and the library returns records.
+//! `syncdash logs` owns column layout. The library returns records.
 
 use syncdash::run::history;
 
@@ -27,7 +24,6 @@ pub(super) fn run_logs(cmd: LogsCmd) -> std::io::Result<i32> {
             let now = syncdash::foundation::time::now_ms() as i64;
             for r in &rows {
                 let age = super::relative_age(now, r.ts_ms);
-                // compare rows have no directory; "-" holds the slot so the column stays visually aligned
                 let state = if !r.finished {
                     "  [INTERRUPTED]"
                 } else if r.cancelled {

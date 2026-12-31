@@ -1,6 +1,4 @@
-//! Time: read now, unix ms ↔ civil calendar. UTC, no chrono dependency.
-//!
-//! Rendering local time is the frontend's job; the data always carries `ts_ms`.
+//! Persist Unix milliseconds (`ts_ms`) in UTC. The frontend renders local time.
 
 /// Wall clock, unix milliseconds. Returns 0 rather than panicking when the time is unavailable —
 /// every caller is stamping or logging, and not one of them is worth aborting a sync over.
@@ -23,10 +21,8 @@ pub fn meta_mtime_ms(md: &std::fs::Metadata) -> i64 {
     md.modified().map(systime_ms).unwrap_or(0)
 }
 
-/// days since 1970-01-01 → (year, month, day). Howard Hinnant's `civil_from_days`.
-///
-/// `div_euclid`/`rem_euclid` rather than hand-written branches: negative days (before 1970) must
-/// floor, and Rust's `/` truncates toward zero — using it directly turns 1969-12-31 into 1970-01-00.
+/// Howard Hinnant's `civil_from_days` maps days since 1970-01-01 to (year, month, day). Floor
+/// negative days or truncation turns 1969-12-31 into 1970-01-00.
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -70,7 +66,6 @@ mod tests {
         assert_eq!(civil_from_days(19_000), (2022, 1, 8));
         // Negative days must floor — exactly the cell a hand-written `/` branch gets wrong
         assert_eq!(civil_from_days(-1), (1969, 12, 31));
-        // Leap day
         assert_eq!(civil_from_days(11_016), (2000, 2, 29));
     }
 
@@ -79,7 +74,6 @@ mod tests {
         assert_eq!(stamp_compact(0), "19700101-000000");
         assert_eq!(stamp_compact(946_684_800_000), "20000101-000000");
         assert_eq!(stamp_compact(1_000_000_000_000), "20010909-014640");
-        // Leap day
         assert_eq!(stamp_compact(951_782_400_000), "20000229-000000");
     }
 

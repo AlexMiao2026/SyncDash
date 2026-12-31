@@ -1,12 +1,5 @@
-//! The same filename spelled two ways.
-//!
-//! Windows writes `é` as one code point (NFC); macOS hands back the decomposed form, `e` followed by
-//! a combining acute (NFD). Same name to a person, different byte strings to a comparison — so a
-//! tool matching on raw bytes sees one file missing and one file extra, and in `mirror` deletes the
-//! target's copy and re-sends the source's, on every single run, forever.
-//!
-//! The two spellings below are deliberately non-ASCII and must survive any tidying sweep: an ASCII
-//! pair would assert nothing at all, the same reason the CJK fixtures in `foundation::text` are kept.
+//! Matching NFC and NFD names by raw bytes would make every mirror delete and resend the same
+//! file. Keep both non-ASCII spellings.
 
 use std::sync::Arc;
 
@@ -15,16 +8,14 @@ use crate::fs::vfs::local::LocalVfs;
 use crate::fs::vfs::memory::MemVfs;
 use crate::fs::vfs::{Vfs, WriteHint};
 
-const NFC_NAME: &str = "unicode/caf\u{00e9}.txt"; // é as U+00E9
-const NFD_NAME: &str = "unicode/cafe\u{0301}.txt"; // e + U+0301 combining acute
+const NFC_NAME: &str = "unicode/caf\u{00e9}.txt";
+const NFD_NAME: &str = "unicode/cafe\u{0301}.txt";
 
 const PAYLOAD_SEED: u64 = 77;
 const PAYLOAD_SIZE: usize = 2_048;
 const STAMP: i64 = 1_767_225_600_000;
 
-/// Place the identical content under a given spelling. Written through the `Vfs` write API so the
-/// name reaches the backend exactly as given, rather than through whatever the host shell would do
-/// to it.
+/// Write through `Vfs` so the shell cannot alter the spelling.
 fn place(root: &Arc<dyn Vfs>, name: &str) {
     let payload = crate::fs::vfs::memory::filler(PAYLOAD_SEED, PAYLOAD_SIZE);
     root.mkdir_all("unicode").unwrap();
@@ -56,9 +47,7 @@ fn the_same_name_in_nfc_and_nfd_is_one_file() {
     );
 }
 
-/// The same question against a real macOS filesystem, where the decomposition is not a fixture but
-/// the platform's own doing. Runs on the SFTP lane because that is the pair actually synced: NTFS on
-/// one end, APFS on the other.
+/// Exercise real APFS decomposition across an NTFS-to-APFS SFTP pair.
 #[test]
 #[ignore = "needs a live SFTP server in SYNCDASH_E2E_SFTP_URL"]
 fn nfc_and_nfd_agree_across_a_real_windows_mac_pair() {

@@ -1,9 +1,4 @@
-//! What counts as "the same file" when the evidence is incomplete, and what the read-only evidence
-//! layer reports about a plan that already exists.
-//!
-//! An unreadable file must be a conflict, never an equality: identical size and mtime with no hash
-//! on one side used to fall through to the size+mtime line and declare them the same forever,
-//! because the read keeps failing.
+//! Unreadable files must conflict even when size and mtime match.
 
 use super::super::evidence::{
     evidence, identical_page, implied_row_meta, reverse_op, row_meta, RowMeta, SideMeta,
@@ -24,10 +19,6 @@ fn unpaired_unreadable_files_are_never_copied_or_deleted() {
     }
 }
 
-/// The exact shape that used to pass silently: identical size and mtime, no hash on one side
-/// because the read failed, so `files_equal` fell through to the size+mtime line and declared
-/// them the same file — forever, since the read keeps failing. A restore, `touch -r`, or an SMB
-/// mtime round-trip all produce changed content under a preserved size and mtime.
 #[test]
 fn an_unreadable_file_is_a_conflict_not_an_equality() {
     let s = snap("linux", vec![unreadable("a.bin")]);
@@ -47,8 +38,6 @@ fn an_unreadable_file_is_a_conflict_not_an_equality() {
     );
 }
 
-/// The same pair with the read succeeding must go back to being ordinary — the guard must not
-/// fire on every hashless comparison, only on a failed one.
 #[test]
 fn a_hashless_comparison_is_still_judged_on_size_and_mtime() {
     let bare = |path: &str| {
@@ -66,14 +55,8 @@ fn a_hashless_comparison_is_still_judged_on_size_and_mtime() {
     );
 }
 
-/// A reversed row is executed, not just displayed, so the reversal must not quietly drop fields.
-/// `link` is the sharp one: a symlink op that loses it stops being a symlink op and takes the
-/// content-copy lane instead. `mode` is inert only until Copy/Update start carrying it, at which
-/// point the loss would be *selective* — the one row the user looked hardest at is the one
-/// written without its mode.
-///
-/// This row is a symlink Update, which is also the one Update shape that stays sizeless after the
-/// reversal: it publishes a link rather than content, and neither side is ever measured for it.
+/// Losing `link` would route the reversal through content copy. Preserve mode too. Neither side
+/// measures a symlink's byte size.
 #[test]
 fn a_reversed_symlink_op_keeps_the_fields_that_decide_how_it_is_written() {
     let source_operation = Op {
@@ -112,10 +95,7 @@ fn a_reversed_symlink_op_keeps_the_fields_that_decide_how_it_is_written() {
     );
 }
 
-/// The row the free-space gate has to be able to judge. A reversed Update writes onto the side that
-/// was going to be written, reading the side that was going to be read from — so the bytes it will
-/// write are exactly what compare measured on its new origin. Leaving `size` empty here made
-/// `guard::stats` read the row as zero bytes and `check_space` skip the volume entirely.
+/// Missing origin size would count as zero and bypass the free-space check.
 #[test]
 fn a_reversed_content_update_carries_its_new_origins_measured_size() {
     let onto_target = Op {
@@ -160,8 +140,6 @@ fn a_reversed_content_update_carries_its_new_origins_measured_size() {
     );
 }
 
-/// Fail closed: a content Update whose new origin was never measured cannot be reversed into a
-/// write row, because a row with no size is a row the free-space gate silently passes.
 #[test]
 fn a_reversed_content_update_without_its_origin_measurement_is_refused() {
     let onto_target = Op {
@@ -267,7 +245,6 @@ fn reverse_op_semantics() {
 
 #[test]
 fn evidence_reports_both_sides_and_identical_count() {
-    // same: identical on both sides; upd: on both sides but with different content; only_s: source only; only_t: target only
     let s = snap(
         "windows",
         vec![
@@ -304,11 +281,9 @@ fn evidence_reports_both_sides_and_identical_count() {
     assert_eq!(m.src.unwrap().mtime_ms, 9_000);
     assert_eq!(m.dst.unwrap().size, 20);
     assert_eq!(m.dst.unwrap().mtime_ms, 2_000);
-    // copy row: only the source side exists
     let m = by("only_s.txt");
     assert_eq!(m.src.unwrap().size, 7);
     assert!(m.dst.is_none());
-    // delete row: only the target side exists
     let m = by("only_t.txt");
     assert!(m.src.is_none());
     assert_eq!(m.dst.unwrap().size, 4);
@@ -328,7 +303,6 @@ fn identical_page_lists_only_identical_files_and_pages() {
         "windows",
         (0..10).map(|index| make_entry(index, "same")).collect(),
     );
-    // The last 3 differ in content on the target side → not counted as equal
     let target = snap(
         "windows",
         (0..10)
@@ -412,11 +386,8 @@ fn evidence_follows_move_naming_on_each_side() {
     );
 }
 
-/// The wire elides a `Copy` row's `metas` entry because the row already carries its sole side's
-/// measurement. Publication, artifact validation, the CSV/reveal decoder, and the desktop table all
-/// read `implied_row_meta` for that decision, so what is dropped and what is rebuilt cannot drift
-/// apart — a row whose entry is elided but not reconstructible would display as unmeasured on one
-/// side and sort to the bottom of every size and time column.
+/// Publication, validation and desktop decoding must agree on which `Copy` rows imply their own
+/// metadata.
 #[test]
 fn only_a_row_that_rebuilds_its_own_evidence_may_have_it_elided() {
     let measured = |side: Side, size, mtime_ms| Op {
@@ -485,13 +456,9 @@ fn only_a_row_that_rebuilds_its_own_evidence_may_have_it_elided() {
     assert_eq!(row_meta(&onto_target, Some(&retained)), retained);
 }
 
-/// The drift cue an identical row carries is the engine's answer, measured against the window this
-/// comparison used. Content evidence rules a pair identical whatever the clocks say, so the cue is
-/// worth drawing — but a reader that asked the question itself would have to guess the window, and
-/// on a coarse-timestamp backend it would flag pairs the engine called the same instant.
+/// Drift follows the effective window measured for this comparison.
 #[test]
 fn identical_rows_report_drift_against_the_window_the_comparison_used() {
-    // Same content on both sides, 30 s apart.
     let source = snap(
         "windows",
         vec![file_with_metadata("drifted.bin", "same", 4_096, 30_000)],

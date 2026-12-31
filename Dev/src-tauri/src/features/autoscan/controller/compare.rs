@@ -45,8 +45,7 @@ impl AutoScanController {
         session.compare(job, coverage, ctx)
     }
 
-    /// Issue one exact permit while a trigger is still pending. Manual Compare review never calls
-    /// this method, so even a same-scope manual result cannot satisfy the trigger.
+    /// Only a pending AutoScan trigger can mint a permit. Manual Compare cannot satisfy it.
     pub(crate) fn issue_compare_permit(
         &self,
         generation: u64,
@@ -143,8 +142,7 @@ impl AutoScanController {
         Ok(())
     }
 
-    /// Validate the exact running permit, publish its evidence, complete worker ownership, and
-    /// expose one authoritative status transition while the stop/rearm gate excludes stale work.
+    /// Publish evidence and finish the running permit atomically with respect to stop and rearm.
     pub(crate) fn publish_successful_compare(
         &self,
         permit: &AutoScanComparePermit,

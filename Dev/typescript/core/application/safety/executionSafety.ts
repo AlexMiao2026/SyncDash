@@ -35,18 +35,8 @@ export function interactionConflictsWithReservedWrite(state: ExecutionInteractio
 }
 
 /**
- * Whether an authorized Compare may launch.
- *
- * This is the full ownership set **minus `reviewPending`**, and the omission is required rather
- * than an oversight: an authorized Compare is launched *by* a review, and that review is still
- * pending while its Compare starts. Including the field would make a reviewed Compare unable to
- * run at all.
- *
- * Unattended launches are a different question — an AutoScan-ticketed Compare must additionally
- * see no pending review, and its caller checks that separately.
- *
- * In-flight guards (`compareInFlight`, `autoApplyInFlight`) stay with the hook: they are mutable
- * runtime ownership, not interaction state.
+ * A launching review is still pending. Only unattended callers must reject reviewPending.
+ * The hook owns the mutable Compare and AutoApply in-flight guards.
  */
 export function compareLaunchBlocked(state: ExecutionInteractionState): boolean {
   return state.busy
@@ -59,16 +49,7 @@ export function compareLaunchBlocked(state: ExecutionInteractionState): boolean 
     || state.contextMenuOpen;
 }
 
-/**
- * Whether saving an edited root must be refused.
- *
- * This is the full ownership set **minus `rootDraftOpen`**, and again the omission is required:
- * the draft being saved is the open draft, so treating it as a conflicting interaction would make
- * saving a root impossible.
- *
- * `reviewPending` is included here, unlike the Compare gate — nothing about saving a root is
- * authorized by a review, so a pending one is someone else's ownership.
- */
+/** The open draft owns this save. A pending review still conflicts with it. */
 export function rootSaveBlocked(state: ExecutionInteractionState): boolean {
   return state.busy
     || state.editorOpen

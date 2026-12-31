@@ -82,7 +82,7 @@ pub(super) fn reconcile(
         ci,
     );
 
-    // Detect collisions across kinds too. No spelling gets to stand in for its twin.
+    // Collisions include entries of different kinds.
     let mut pairs = HashMap::<String, Pair>::with_capacity(source.entries.len());
     let mut collisions = Vec::new();
     for (left, entries) in [(true, &source.entries), (false, &target.entries)] {

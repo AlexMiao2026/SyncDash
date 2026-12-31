@@ -1,13 +1,5 @@
-//! Moving the run-log directory when `settings.log_dir` changes.
-//!
-//! It moves run history, so it belongs to run history. It sat under `store` as `migrate.rs`, next
-//! to schema migrations it has nothing to do with — this changes no format and reads no record; it
-//! relocates directories. The name mattered too: four unrelated things in this repository are
-//! called "migration", and only the other three are about schemas.
-//!
-//! Best-effort throughout, and never destructive: a run directory whose name already exists on the
-//! far side is skipped rather than overwritten, because the two are different machines' histories
-//! and neither is authoritative.
+//! Relocating `settings.log_dir` leaves record formats intact. Skip collisions because a
+//! destination directory may contain another machine's history.
 
 use std::io::Write;
 use std::path::Path;
@@ -28,11 +20,9 @@ pub struct MigrateReport {
     pub messages: Vec<String>,
 }
 
-/// Move the run directories and the index under `old` into `new`. Best-effort throughout:
-/// - same directory / old directory missing → return right away
-/// - a run directory of that name already in the target → skip (never overwrite someone else's history)
-/// - `runs.jsonl` on both sides → merge and rewrite in ts_ms order
-/// - cross-volume `rename` fails → fall back to copy + delete (on Windows a cross-volume rename always fails)
+/// Best-effort relocation skips identical or missing roots and colliding run directories. Merge
+/// run indexes and application logs in `ts_ms` order. Cross-volume moves fall back to copy and
+/// delete.
 pub fn migrate_log_dir(old: &Path, new: &Path) -> MigrateReport {
     let mut r = MigrateReport::default();
     if old == new || !old.is_dir() {
@@ -120,7 +110,7 @@ fn merge_jsonl(from: &Path, into: &Path, label: &str, r: &mut MigrateReport) {
 }
 
 fn move_entry(from: &Path, to: &Path, r: &mut MigrateReport) {
-    // A same-volume rename is atomic and instant; a cross-volume one (i.e. moving to another drive) always fails, so fall through to copy+delete
+    // Cross-volume moves require a copy followed by removal.
     if std::fs::rename(from, to).is_ok() {
         r.moved += 1;
         return;
@@ -138,7 +128,6 @@ fn move_entry(from: &Path, to: &Path, r: &mut MigrateReport) {
                 std::fs::remove_file(from)
             };
             if let Err(e) = removed {
-                // Copy succeeded but the old item won't delete: the data at the new location is complete, so not a failure — just say so
                 r.messages.push(format!(
                     "copied, but the old item could not be deleted {}: {e}",
                     from.display()
@@ -189,7 +178,6 @@ mod tests {
         std::fs::create_dir_all(old.join("20260101-000000-a-apply")).unwrap();
         std::fs::write(old.join("20260101-000000-a-apply").join("run.jsonl"), "x\n").unwrap();
         std::fs::create_dir_all(old.join("20260102-000000-b-apply")).unwrap();
-        // Same name already in the target → must skip, must not overwrite someone else's history
         std::fs::create_dir_all(new.join("20260102-000000-b-apply")).unwrap();
         std::fs::write(new.join("20260102-000000-b-apply").join("keep"), "mine").unwrap();
 

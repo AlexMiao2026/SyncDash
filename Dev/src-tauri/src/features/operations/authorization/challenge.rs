@@ -7,9 +7,7 @@ pub(crate) enum ReviewChallenge {
     InteractiveApply { review: ApplyReview },
 }
 
-/// The approval carries no choices: the review panel presents evidence, not conditions. It exists
-/// so an approval names the one challenge it answers, which is what binds a token to the exact
-/// reviewed plan.
+/// Approval names the challenge binding the token to the reviewed plan. It carries no choices.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ReviewApproval {
     InteractiveApply,

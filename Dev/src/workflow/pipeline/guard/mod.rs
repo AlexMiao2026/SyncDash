@@ -1,12 +1,5 @@
-//! The gates that must pass before anything is written.
-//!
-//! - `marker` proves a root is mounted with its data.
-//! - `space` reserves the configured free-space margin.
-//! - `ratio` reports unexpectedly destructive plans.
-//! - `scan` reports incomplete evidence.
-//! - `case_sensitivity` reports a root that cannot hold the case distinction the job declares.
-//! - `caps` reports unsupported backend requirements.
-//! - `roots` probes reachability; `stats` computes plan totals.
+//! Preflight distinguishes blocking root and space requirements from review warnings. Capability
+//! reports are advisory.
 
 pub mod caps;
 pub mod case_sensitivity;
@@ -37,9 +30,7 @@ pub struct Guards {
     /// Report a side's deletions prominently once they exceed this share of that side's total, and
     /// color the matching review row. <=0 or >=1 disables. Never withholds the run.
     pub max_delete_ratio: f64,
-    /// The job's declared case handling, carried here so the preflight can say when a root's
-    /// measured filesystem contradicts it. It is a declaration, not a probe result: nothing in the
-    /// engine overrides it from `VfsCaps`.
+    /// Use the job's case policy for matching. Probed capabilities can only flag contradictions.
     pub case_sensitive: bool,
 }
 
@@ -55,9 +46,7 @@ impl Default for Guards {
     }
 }
 
-/// The verdict of one preflight. `blockers` carry the preconditions a run cannot proceed without —
-/// a root that is not there, or a disk that cannot hold the writes. Everything the operator should
-/// weigh rather than have decided for them arrives as a `warning` instead.
+/// Blockers prevent execution. Warnings flag issues for review.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Verdict {
     pub blockers: Vec<String>,
@@ -80,11 +69,7 @@ impl Verdict {
     }
 }
 
-/// Every gate in one pass over a backend pair. The plan header carries every number the gates
-/// judge — entry counts, exclusions, walk errors — so it is passed whole rather than unpacked at
-/// the call site.
-///
-/// Root and space checks use the opened filesystem and its negotiated capabilities.
+/// Use the plan header for scan counts and negotiated capabilities for live root and space checks.
 pub fn run_all_vfs(
     ops: &[Op],
     source: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
@@ -212,10 +197,7 @@ mod tests {
         }
     }
 
-    /// The measurement is only load-bearing if the preflight consults it: an unwired check reads
-    /// exactly like no check at all. Judged as a difference from the same run without the
-    /// declaration, so this stays about the case verdict rather than about every other gate's
-    /// opinion of a bare `MemVfs`.
+    /// Exercise the full preflight so a disconnected capability check cannot pass unnoticed.
     #[test]
     fn the_preflight_reports_a_root_that_cannot_hold_the_declared_case_distinction() {
         let source = root();
@@ -248,11 +230,7 @@ mod tests {
         );
     }
 
-    /// A reversed row is executed like any other, so the free-space gate has to judge it on the
-    /// same bytes. The reversal clears `Op.size` for the side that just lost; if it did not put the
-    /// new origin's measurement back, `stat_plan` would read the row as zero and `check_space`
-    /// would return before probing the volume — a mirror plan whose reversed rows were all Updates
-    /// would start with no free-space verdict at all.
+    /// A missing origin size would make a reversed Update bypass the free-space probe.
     #[test]
     fn a_reversed_update_reaches_the_same_free_space_verdict_as_the_forward_row() {
         let (source, target) = (root(), root());

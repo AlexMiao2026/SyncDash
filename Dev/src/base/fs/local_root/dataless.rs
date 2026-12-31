@@ -1,10 +1,4 @@
-//! Whether a file's content is actually present on this disk.
-//!
-//! A cloud sync engine can leave a name and metadata behind while the bytes live on a server,
-//! fetched on first read. A scan counts these so a compare can say up front that hashing the tree
-//! would pull them down, instead of silently spending the user's bandwidth and disk.
-//!
-//! Exactly one arm compiles per target, mirroring the predicates `foundation::host` admits.
+//! Count cloud placeholders before hashing so users know when scanning would download content.
 
 use super::LocalRoot;
 use crate::foundation::path::RootRelativePath;

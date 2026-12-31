@@ -33,9 +33,7 @@ pub(in crate::features::operations::apply) fn build_apply_review(
     )
 }
 
-/// Blockers are the preconditions a run cannot proceed without — a root that is not there, or a
-/// disk that cannot hold the writes. Everything the operator should weigh themselves is a warning
-/// the review panel shows.
+/// Blockers prevent execution. Warnings require operator judgment.
 pub(in crate::features::operations::apply) fn apply_review_messages(
     facts: &ApplyFacts,
 ) -> (Vec<String>, Vec<String>) {
@@ -45,9 +43,7 @@ pub(in crate::features::operations::apply) fn apply_review_messages(
     (facts.verdict.blockers.clone(), warnings)
 }
 
-/// An unattended Apply has no operator to weigh a warning, so AutoScan refuses on anything the
-/// interactive review would have shown — blockers and warnings alike. Authorization and execution
-/// both check this, so the predicate and its refusal have one home.
+/// Unattended Apply has no operator, so warnings block both authorization and execution.
 pub(in crate::features::operations::apply) fn require_clean_autoscan_health(
     facts: &ApplyFacts,
 ) -> Result<(), String> {

@@ -1,8 +1,4 @@
-//! Capability review for the writing side.
-//!
-//! The larger half, because writing is where a missing capability changes what happens to data: no
-//! exclusive publish, no rename-overwrite, no mtime preservation, or a timestamp coarser than the
-//! compare window assumes.
+//! Report how missing write capabilities affect the operations in scope.
 
 use super::report::{CapItem, CapReport, CapSeverity};
 use crate::model::plan::{Action, Op, Side};
@@ -183,10 +179,8 @@ pub fn cap_report_write(
             });
         }
 
-        // Only an operation that displaces existing data can send anything to a trash or version
-        // store. `Copy` publishes onto a name that compare found absent and `DeleteDir` removes
-        // only an already-empty directory, so neither preserves an original — reporting a
-        // preservation effect for a plan made purely of them describes a run that cannot happen.
+        // Copy targets absent names and DeleteDir removes empty directories. Neither displaces an
+        // original.
         let destructive = side_ops
             .iter()
             .any(|o| matches!(o.action, Action::Delete | Action::Update));
@@ -210,8 +204,6 @@ pub fn cap_report_write(
                     side: side_tag.into(),
                     severity: CapSeverity::Degraded,
                     requested: "deleted/overwritten files into the central trash store".into(),
-                    // Reads through the template as "wanted …, backend has a network share, the
-                    // central store is on this machine — …"
                     actual: format!("a {}, and the central store is on this machine", caps.medium.as_str()),
                     effect: "originals are renamed into <root>/.syncdash/trash/<run>/ on the root's own side instead — recoverable with any file browser, and nothing crosses the link".into(),
                 });

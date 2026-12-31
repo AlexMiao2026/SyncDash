@@ -1,5 +1,3 @@
-//! Version-store behavior: preservation routes, reverse deltas, indexing and pruning.
-
 use std::path::PathBuf;
 
 use super::model::*;

@@ -54,12 +54,7 @@ interface RootMutationsOptions {
   setStatusAction: StatusApi['offerAction'];
 }
 
-/**
- * A root mutation that already landed, together with everything its reversal needs. Undo is not a
- * plain retry of the forward call: it rebinds the same editor workspace, reconciles retained
- * evidence against the identity the *forward* mutation produced, and resets the safety UI again,
- * so those inputs have to travel with the committed result rather than be rediscovered.
- */
+/** Undo needs the committed identity and original workspace to reconcile evidence and reset safety state. */
 interface CommittedRootMutation {
   result: JobRootMutationDto;
   workspaceKey: RootEditorKey;

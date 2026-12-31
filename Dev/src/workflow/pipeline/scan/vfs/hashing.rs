@@ -1,9 +1,5 @@
-//! Bounded parallel content-evidence collection over discovered `Vfs` files.
-//!
-//! Not rayon, unlike the local lane: the bottleneck here is the network, and the width belongs to
-//! the backend's connection budget rather than to the CPU count. Work is claimed from one shared
-//! counter and each result lands in its own slot, so a worker that is cancelled mid-set cannot
-//! shift another file's outcome onto a neighbour.
+//! Bound workers by the backend's connection budget. Fixed result slots keep cancellation from
+//! assigning a hash to the wrong file.
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -14,22 +10,14 @@ use super::super::digest::{effective_read, full_hash_vfs, sampled_digest_vfs, SA
 use super::super::model::PendingFile;
 use super::super::{ScanMetrics, ScanOptions};
 
-/// What the hashing pass produced for one pending entry.
-///
-/// Three outcomes, not two. `Skipped` (a cache hit, or a cancellation) and `Failed` both used to
-/// collapse to `None`, which made a read failure indistinguishable from having nothing to do — and
-/// that is precisely the distinction compare needs, because only one of them means the equality
-/// judgment for that file has been silently downgraded to size and mtime.
+/// Distinguish read failures from skipped cache hits and cancellations. A failed hash must never
+/// fall back to metadata equality.
 enum SlotOutcome {
     Skipped,
     Done(Blake3Digest),
     Failed,
 }
 
-/// Where one collection pass reports what it is doing.
-///
-/// The two travel together because they are only meaningful together: the phase stream places an
-/// event in the run, and `side` is what tells a reader which root a hash error happened on.
 pub(super) struct ScanReporting<'a, 'phase> {
     pub phase: &'a crate::obs::progress::PhaseProgress<'phase>,
     pub side: &'a str,
@@ -37,11 +25,8 @@ pub(super) struct ScanReporting<'a, 'phase> {
     pub listings: Vec<crate::model::chunk::directory::Listing>,
 }
 
-/// Collect content evidence for every pending file that does not already carry a reusable digest,
-/// and report how many could not be read.
-///
-/// `sampled` is the tier that will actually run rather than `options.sampled`, so a backend forced
-/// up to full reads reads whole files here and labels them whole in `PendingFile::into_entry`.
+/// Return the count of unread files. Read and label digests using the effective tier after range
+/// negotiation.
 pub(super) fn collect(
     vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     pending: &mut [PendingFile],
@@ -150,7 +135,7 @@ pub(super) fn collect(
                 });
             }
         });
-        pp.checkpoint()?; // a cancellation during hashing surfaces here, honestly
+        pp.checkpoint()?;
         for (p, slot) in pending.iter_mut().zip(hashes) {
             match slot.into_inner() {
                 Some(SlotOutcome::Done(h)) => p.hash = Some(h),

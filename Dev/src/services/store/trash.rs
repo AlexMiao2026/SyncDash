@@ -88,8 +88,6 @@ pub fn find(needle: &str) -> Vec<Found> {
             if !e.file_type().is_file() {
                 continue;
             }
-            // walkdir descends from run.dir, so strip_prefix cannot fail;
-            // should it ever fail, fall back to the whole path as before
             let rel = crate::foundation::path::to_rel(e.path(), &run.dir)
                 .unwrap_or_else(|| e.path().to_string_lossy().replace('\\', "/"));
             if needle.is_empty() || rel.to_lowercase().contains(&needle) {
@@ -123,7 +121,6 @@ pub fn restore(
     if hits.is_empty() {
         return Ok((0, 0, 0));
     }
-    // Take only the newest version of each rel
     let mut seen = std::collections::HashSet::new();
     let mut restored = 0u64;
     let mut skipped = 0u64;
@@ -152,7 +149,6 @@ pub fn restore(
             if let Some(p) = dst.parent() {
                 std::fs::create_dir_all(p)?;
             }
-            // Atomic write: the restore itself must not leave a half-written file either
             let mut st = crate::fs::staged::Staged::create(&dst)?;
             let mut src = std::fs::File::open(&f.stored)?;
             st.write_all_from(&mut src)?;
@@ -206,7 +202,7 @@ const INTERVALS: [(i64, i64); 4] = [
 /// A pure function, so it is easy to unit-test — the only part of the retention policy with real algorithm in it.
 pub fn staggered_removals(times_secs: &[i64], now_secs: i64) -> Vec<i64> {
     let mut times: Vec<i64> = times_secs.to_vec();
-    times.sort_unstable(); // oldest to newest
+    times.sort_unstable();
     let mut remove = Vec::new();
     let mut prev_age = 0i64;
     let mut first = true;
@@ -214,7 +210,7 @@ pub fn staggered_removals(times_secs: &[i64], now_secs: i64) -> Vec<i64> {
     for t in times {
         let age = now_secs - t;
         if max_age > 0 && age > max_age {
-            remove.push(t); // past the maximum retention period
+            remove.push(t);
             continue;
         }
         if first {
@@ -229,7 +225,6 @@ pub fn staggered_removals(times_secs: &[i64], now_secs: i64) -> Vec<i64> {
             .map(|(s, _)| *s)
             .unwrap_or(max_age);
         if prev_age - age < step {
-            // Too close to the previously kept copy → thin it out
             remove.push(t);
             continue;
         }
@@ -247,7 +242,6 @@ pub fn prune(r: &Retention, dry_run: bool) -> std::io::Result<(u64, u64)> {
     let now_ms = crate::foundation::time::now_ms() as i64;
     let mut doomed: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    // 1) past retention age
     if r.keep_days > 0 {
         let cutoff = now_ms - r.keep_days * 86_400_000;
         for run in &runs {
@@ -257,7 +251,6 @@ pub fn prune(r: &Retention, dry_run: bool) -> std::io::Result<(u64, u64)> {
         }
     }
 
-    // 2) staggered thinning
     if r.staggered {
         let times: Vec<i64> = runs.iter().map(|x| (x.at_ms / 1000) as i64).collect();
         for t in staggered_removals(&times, now_ms / 1000) {
@@ -267,7 +260,6 @@ pub fn prune(r: &Retention, dry_run: bool) -> std::io::Result<(u64, u64)> {
         }
     }
 
-    // 3) total size cap: evict oldest-first until back under the line
     if r.max_bytes > 0 {
         let mut total: u64 = runs
             .iter()
@@ -331,7 +323,6 @@ mod tests {
     #[test]
     fn staggered_thins_dense_recent_runs() {
         let now = 1_000_000_000;
-        // one copy per 10s inside the first hour → the interval demands 30s, so most should be thinned out
         let times: Vec<i64> = (0..12).map(|i| now - i * 10).collect();
         let rm = staggered_removals(&times, now);
         let kept = times.len() - rm.len();
@@ -344,7 +335,6 @@ mod tests {
     #[test]
     fn staggered_keeps_well_spaced_runs() {
         let now = 1_000_000_000;
-        // the same-day interval demands 1 hour of spacing; these are 2 hours apart → nothing should be deleted
         let times: Vec<i64> = (1..10).map(|i| now - i * 2 * H).collect();
         let rm = staggered_removals(&times, now);
         assert!(

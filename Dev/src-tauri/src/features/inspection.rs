@@ -49,8 +49,7 @@ async fn inspect<T: Send + 'static>(
         let Some(request) = target else {
             return action(None);
         };
-        // A slow network check can outlive the panel. Do not accumulate
-        // connections when it is reopened or the user switches jobs.
+        // A probe can outlive its panel. Limit connections across reopens and job switches.
         static LIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _gate = LIVE.try_lock().map_err(|_| {
             "Another connection check is in progress. Try again shortly.".to_string()

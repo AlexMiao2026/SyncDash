@@ -30,9 +30,7 @@ import {
   formatStageProgress,
 } from '#ui/pages/progress/model/progressPresentation.ts';
 
-/// The envelope is a discriminated union now, so a fixture cannot claim to be every variant at
-/// once. Building it loosely and asserting the shape at the boundary keeps these cases readable
-/// without weakening the type the production code sees.
+/// Confine loose fixture construction to the test boundary so production variants stay discriminated.
 const event = (
   kind: CompareProgressEvent['kind'],
   phase: Phase,
@@ -46,8 +44,7 @@ const errorEvent = (extra: Record<string, unknown>): CompareProgressEvent => ({
   path: '', action: 'hash', side: 'source', message: '', ...extra,
 } as unknown as CompareProgressEvent);
 
-/// A walk error event restates what the finished plan header carries in full, so counting it here
-/// too would show one denied subtree as two problems.
+/// The plan header already counts walk faults.
 test('walk errors stay out of the run faults the header already reports', () => {
   const faults = recordCompareFault(NO_COMPARE_RUN_FAULTS, errorEvent({
     action: 'walk', message: '2 subtree(s) could not be read',
@@ -55,8 +52,6 @@ test('walk errors stay out of the run faults the header already reports', () => 
   assert.deepEqual(faults, NO_COMPARE_RUN_FAULTS);
 });
 
-/// A per-file read failure appears in no header list, and the path it names is the only place the
-/// user can learn which file it was.
 test('a per-file read failure is retained with its path', () => {
   const faults = recordCompareFault(NO_COMPARE_RUN_FAULTS, errorEvent({
     path: 'a/b.dat', message: 'file changed while content evidence was being read',
@@ -72,8 +67,6 @@ test('an identical repeat still counts but is listed once', () => {
   assert.equal(two.retained.length, 1);
 });
 
-/// The cap is what makes the count and the list diverge, and the reader is told rather than shown
-/// a list that silently stopped.
 test('past the retention cap the total keeps counting', () => {
   let faults = NO_COMPARE_RUN_FAULTS;
   for (let index = 0; index < 51; index += 1) {
@@ -126,7 +119,6 @@ test('delayed worker snapshots cannot regress a compare row', () => {
   assert.equal(stages[0].bytesDone, 500);
 });
 
-/// A terminal summary, with every counter the wire type requires.
 const summary = (over: Partial<RunSummaryEvent> = {}): RunSummaryEvent => ({
   sequence: 1, kind: 'summary', run_id: 1, ts_ms: Date.now(), purpose: 'apply',
   done: 0, skipped: 0, errors: 0, bytes_done: 0, elapsed_ms: 0, paused_ms: 0, cancelled: false,

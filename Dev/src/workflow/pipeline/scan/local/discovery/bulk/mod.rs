@@ -1,8 +1,5 @@
-//! macOS directory enumeration with `getattrlistbulk(2)`.
-//!
-//! One call returns names and stat-equivalent metadata for many children. This removes the
-//! `readdir` + `lstat` syscall pair per item that dominates trees containing hundreds of thousands
-//! of small files, while preserving the local scanner's strict path and error contracts.
+//! `getattrlistbulk(2)` batches names and metadata to avoid per-entry `lstat` while retaining
+//! local scan error rules.
 
 mod compatibility;
 mod record;

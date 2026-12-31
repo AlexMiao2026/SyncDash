@@ -1,13 +1,5 @@
-//! An in-memory `Vfs`, for tests only.
-//!
-//! It intentionally exposes no retained local root, which makes `scan_root` take the generic
-//! `scan_vfs` lane instead of the local fast path, so this is the only way the VFS lane — the
-//! one every protocol backend rides — gets exercised without a live server. It also carries
-//! capability knobs, which is how the degraded-evidence consent gate is testable at all.
-//!
-//! Deliberately `#[cfg(test)]` at its `mod` declaration and nowhere reachable from `spec::parse`:
-//! a predecessor of this file was routed from a `fake://` phrase and shipped 718 lines of test
-//! fixture in the release binary. A test double must not be addressable by a user.
+//! With no retained local root, this fixture exercises protocol scanning and capability
+//! degradation offline. Keep it test-only and unreachable from `spec::parse`.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -96,8 +88,7 @@ fn default_caps() -> VfsCaps {
         file_id: Support::No,
         free_space: Support::Yes,
         read_back: Support::Yes,
-        // It stands in for a protocol backend, so it answers as one: reached over a link, and
-        // therefore not somewhere the central trash store can rename into.
+        // Protocol roots cannot rename into local trash.
         medium: Medium::NetworkShare,
         local_trash: false,
         case_sensitivity: CaseSense::Sensitive,

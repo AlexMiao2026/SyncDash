@@ -29,8 +29,7 @@ function run(args, scratch) {
   });
 }
 
-// Escape star-slash sequences inside a doc block; the real terminator line (those two characters alone) is left as is.
-// This function's own comment is deliberately a line comment — as a block comment it would hit the very bug it fixes.
+// Escape embedded JSDoc terminators but keep the standalone closing line intact.
 function sanitize(text) {
   const out = [];
   let inDoc = false;

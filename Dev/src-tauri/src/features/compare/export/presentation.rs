@@ -58,8 +58,7 @@ pub(crate) fn presented_operation(
     directed_operation(operation, &evidence, index, direction_reversed)
 }
 
-/// One row projected in the direction the operator is looking at it. Reversal reads the row's
-/// evidence, so export, reveal, and the authenticated Apply reconstruct the identical operation.
+/// Reconstruct reversals from retained evidence so export, reveal and Apply agree.
 fn directed_operation(
     operation: &Op,
     metadata: &RowMeta,

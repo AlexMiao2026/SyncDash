@@ -1,13 +1,5 @@
-//! Writing a Compare result to a chosen destination, as one transaction.
-//!
-//! The receipt is what later authorizes revealing the file in the OS file manager, so it must
-//! exist before the write starts and must not survive a write that failed. Issue → stage → seal →
-//! commit → keep, with a revoke on every failure path including a panicking worker: a receipt for
-//! a file that was never written is an authority to reveal something that is not there, or worse,
-//! whatever was there before.
-//!
-//! The write is staged and published by rename, so an interrupted export leaves the previous file
-//! intact rather than a truncated one.
+//! Issue reveal authority before writing and revoke it on every failure, including worker panic.
+//! Otherwise a stale receipt could reveal the previous file. Publish by rename to preserve it on interruption.
 
 use std::io::BufWriter;
 use std::path::PathBuf;
@@ -25,7 +17,6 @@ pub(crate) struct ExportSource {
     plan: PlanDto,
 }
 
-/// Read the retained result, or explain that it is gone.
 pub(crate) fn prepare(
     results: &CompareResultRepository,
     compare_identity: &CompareIdentity,
@@ -44,7 +35,6 @@ pub(crate) fn prepare(
     })
 }
 
-/// Issue a receipt, write the CSV, and keep the receipt only if the write succeeded.
 pub(crate) async fn write_to(
     receipts: Arc<CsvExportReceiptRepository>,
     source: ExportSource,

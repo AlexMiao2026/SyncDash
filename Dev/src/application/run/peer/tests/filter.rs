@@ -33,14 +33,7 @@ mod filter_tests {
         assert_eq!(pairs(&arguments, "--junk"), vec!["none"]);
     }
 
-    /// The whole filter has to cross, not half of it.
-    ///
-    /// `include` is an allowlist: with one set, everything outside it is *not part of this job*.
-    /// The local side applies it. If the far side never hears about it, the far side reports files
-    /// the local filter hid — and because they are then "on the target and not on the source",
-    /// `mirror` proposes a `Delete` for every one of them. That is the exact failure the sibling
-    /// `--junk none` line three lines up exists to prevent, and it is data loss, not a cosmetic
-    /// asymmetry.
+    /// Without the same allowlist, mirror would delete files the local filter hid from the source.
     #[test]
     fn every_include_crosses_the_link_too() {
         let arguments =

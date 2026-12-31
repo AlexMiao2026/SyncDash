@@ -6,12 +6,7 @@ export function isRovingFocusKey(key: string): key is RovingFocusKey {
   return (ROVING_FOCUS_KEYS as readonly string[]).includes(key);
 }
 
-/// Wrap-around focus index for one roving-focus widget: menus, the job list, and anything else
-/// whose arrow keys walk a single ring of items. `null` means the key moves nothing.
-///
-/// Both axes are accepted so no caller re-derives the modulo. Which keys a widget consumes is still
-/// the widget's decision — a vertical menu deliberately ignores ArrowLeft/ArrowRight because those
-/// belong to submenu traversal — but the arithmetic has one owner.
+/// Widgets choose which axes they consume. Wrap accepted keys and return null for no movement.
 export function rovingFocusIndex(
   key: RovingFocusKey,
   current: number,

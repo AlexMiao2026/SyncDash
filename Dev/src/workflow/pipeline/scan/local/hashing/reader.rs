@@ -1,5 +1,3 @@
-//! Stable content reads and post-read identity verification for local files.
-
 use crate::foundation::path::RootRelativePath;
 use crate::fs::local_root::LocalRoot;
 use crate::model::digest::Blake3Digest;
@@ -7,12 +5,8 @@ use crate::model::digest::Blake3Digest;
 /// Read granularity, and therefore how often cancel and pause are honored mid-file.
 const READ_CHUNK: u64 = 8 * 1024 * 1024;
 
-/// The file a content read is about, together with the identity that read is only valid for.
-///
-/// The five values travel as one because the post-read verification is what makes the digest
-/// trustworthy: a read that returns a hash without proving the bytes still belong to the size,
-/// mtime, and inode the walk recorded has produced evidence for a file that no longer exists.
-/// Threading them separately let a caller supply four of the five.
+/// Bind reads to observed size, raw mtime and optional file ID so post-read checks can reject a
+/// replaced file.
 pub(in crate::pipeline::scan::local) struct LocalFileRead<'a> {
     pub root: &'a LocalRoot,
     pub relative: &'a RootRelativePath,
@@ -100,9 +94,7 @@ fn verify_opened_file(file: &std::fs::File, target: &LocalFileRead<'_>) -> std::
     Ok(())
 }
 
-/// …and so does the name, re-stated through the capability root. Both checks are needed: the
-/// handle cannot see a replacement published under the same path, and the path cannot see a
-/// truncation of the object that was actually read.
+/// Recheck the path for replacements and the open handle for truncation of the object read.
 fn verify_current_file(target: &LocalFileRead<'_>) -> std::io::Result<()> {
     let metadata = target.root.metadata_path(target.relative)?;
     if !metadata.is_file()

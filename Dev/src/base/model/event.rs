@@ -1,15 +1,6 @@
-//! L0 the event vocabulary: what the engine can say about a run.
-//!
-//! Vocabulary, not machinery — the same reason `plan` lives here. `settings` needs `LogLevel`
-//! for its one config field, and it is a service module that must not depend on the
-//! observability stack; with these enums living in `obs::progress` that single import was
-//! enough to make `obs` and `store` mutually dependent.
-//!
-//! These types are exported to TypeScript by ts-rs, so they are the IPC contract as well:
-//! `ProgressEvent` is a discriminated union tagged on `kind`, and it reaches the webview
-//! flattened into the desktop's `RunEventDto` rather than as a binding of its own.
-//!
-//! The transport (sinks, the registry) and the control plane (cancel/pause) stay in `obs`.
+//! Share event types here so settings can use `LogLevel` without depending on `obs`. The ts-rs IPC
+//! contract flattens `ProgressEvent`, tagged by `kind`, into `RunEventDto`. Sinks and cancellation
+//! stay in `obs`.
 
 use serde::{Deserialize, Serialize};
 

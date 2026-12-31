@@ -1,5 +1,4 @@
-// Advanced-filter editing is a transaction: raw control text stays outside retained workspace
-// state, and this module is the only boundary that converts it into executable scope criteria.
+// Convert raw filter text to executable criteria only when committing the edit.
 
 import { EMPTY_ADVANCED_SCOPE_FILTER, parseScopeMasks } from '#core/domain/compare/runScope.ts';
 import type { AdvancedScopeFilter } from '#core/domain/compare/runScope.ts';

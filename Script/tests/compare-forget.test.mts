@@ -328,8 +328,7 @@ test('a confirmation that is opened and cancelled discards nothing', () => {
   });
   const request = { scopeKey: scopeKeyA, resultKey: keyA };
 
-  // Opening the confirmation only resolves the request; the evidence and its review state are
-  // removed by the `result_forgotten` transition alone, which cancelling never reaches.
+  // Cancelling never reaches result_forgotten, the only transition that discards evidence.
   const resolution = resolveCompareResultForget(edited, request, IDLE_GATE);
   assert.equal(resolution.status, 'forget');
 

@@ -1,7 +1,4 @@
-//! Recovery delivery: version history, the local trash, and the mount-point marker.
-//!
-//! Recovering from the trash and recovering from a version both report the same three counts under
-//! the same dry-run label, so that line is written once here.
+//! Trash and version recovery share counts and dry-run labels.
 
 mod marker;
 mod restore;

@@ -1,9 +1,5 @@
-//! Replacing an archive without losing the one it replaces.
-//!
-//! The previous archive is copied aside and a receipt records both digests before the new one is
-//! published. An archive is the only record of what the two sides last agreed on: losing it turns
-//! the next sync's conflicts into silent overwrites, so a half-finished replacement has to be
-//! recognisable afterwards rather than merely unlikely.
+//! Preserve the previous archive and record both digests before publication. An interrupted
+//! replacement must be detectable or the next sync could silently overwrite conflicts.
 
 use super::target::{ArchiveLock, ArchiveMigrationReceipt, ArchiveTarget};
 use crate::model::digest::Blake3Digest;

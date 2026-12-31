@@ -1,7 +1,4 @@
-//! Rewriting the archive after a successful apply.
-//!
-//! A conflicting observation never becomes the baseline. When one file was deleted and
-//! the other edited, only their previous common version can establish the conflict again.
+//! Keep the previous common version so edit-versus-delete conflicts survive refresh.
 
 use super::agreement::reconcile;
 use super::binding::{check, job_binding};
@@ -13,11 +10,8 @@ use crate::model::plan::Plan;
 use crate::model::table::TableArtifact;
 use crate::pipeline::scan;
 
-/// Scan both roots only when there is an archive to publish. The caller owns the target
-/// transport, including the live session when the far end runs SyncDash itself.
-///
-/// Use the effective comparison options because archive digests are only comparable within
-/// the same evidence tier.
+/// The caller owns the target transport, including any live peer session. Archive digests require
+/// the same evidence tier as Compare.
 pub(crate) fn refresh_archive_with(
     job: &Job,
     plan: &Plan,

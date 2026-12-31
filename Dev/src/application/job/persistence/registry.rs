@@ -203,8 +203,7 @@ pub(super) struct JobMutationLock {
 
 pub(super) fn lock_job_mutations(dir: &Path) -> std::io::Result<JobMutationLock> {
     std::fs::create_dir_all(dir)?;
-    // The lock file carries no content; it is opened only to hold an advisory lock. Truncation is
-    // named explicitly so a concurrent holder's open descriptor is never emptied out from under it.
+    // Another process may hold the advisory lock on this file.
     let file = std::fs::OpenOptions::new()
         .create(true)
         .read(true)

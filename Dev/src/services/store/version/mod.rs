@@ -1,18 +1,11 @@
-//! Optional in-root history for deleted and overwritten files.
+//! With `versioning = true`, both clients can recover originals from `<root>/.version_syncDash/`.
+//! Each `index.jsonl` row records ID, `ts_ms`, host, operations, preserved count and bytes. Under
+//! `<id>/`, `plan.jsonl` records executed operations and `manifest.json` maps paths to payloads,
+//! hashes, original mtime and mode.
 //!
-//! With `versioning = true`, preserved content lives in that root's `.version_syncDash/`, so the
-//! history remains available from either machine that can access the root.
-//!
-//! Directory layout:
-//!   <root>/.version_syncDash/
-//!     index.jsonl                  one line per version {id, ts_ms, host, ops, preserved, bytes}
-//!     <id>/plan.jsonl              the op list this run executed (audit trail)
-//!     <id>/manifest.json           preserved entries: rel → whole|rdelta + the hashes + original mtime/mode
-//!     <id>/files/<rel>             whole-file copy of the original (small files and deleted files)
-//!     <id>/rdelta/<rel>            reverse-patch blob (overwritten files ≥4MB whose new content can serve as a reference)
-//!
-//! FastCDC reverse patches express the old file as chunks from the current file plus old-only blob
-//! chunks. Restore verifies the current base hash and the reconstructed old hash.
+//! `files/<rel>` holds whole originals. Eligible overwrites from 4 MiB through 1 GiB use
+//! `rdelta/<rel>` for FastCDC chunks missing from the current file. Restore verifies the base hash
+//! and reconstructed original hash.
 
 mod content;
 mod model;

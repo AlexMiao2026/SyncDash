@@ -1,5 +1,3 @@
-/* At one row per file, borders become thousands of competing rectangles. A glyph and semantic
-   color preserve the result type while leaving paths dominant. */
 .plan-row-action {
   display: flex;
   align-items: center;
@@ -9,26 +7,19 @@
   font-size: var(--fs-sm);
   font-weight: 500;
   line-height: var(--lh-tight);
-  border-radius: var(--r-xs);   /* only so the hover ring has a shape to follow */
+  border-radius: var(--r-xs);
 }
 button.plan-row-action { width: 100%; padding: 0; border: 0; background: none; text-align: left; }
 .plan-row-action-direction, .plan-row-action-result { width: 12px; flex: none; display: inline-flex; justify-content: center; }
-/* The label is the only elastic item, and it ellipsizes rather than widening anything: the column
-   width comes from <colgroup> and must not depend on which rows happen to be mounted. */
+/* The colgroup owns widths so mounting different rows cannot resize the table. */
 .plan-row-action-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-row-action.reversible { cursor: pointer; }
-/* The ring, not a background: tr:hover already paints --bg-3 across the whole row, so a background
-   cue on the cell would be invisible exactly when you are pointing at it. */
+/* Row hover already paints the background. Use a ring to keep reversal visible. */
 .plan-row-action.reversible:hover { box-shadow: var(--ring); }
-/* "This row's direction was reversed", replacing the pill's dashed border — moved onto the thing it
-   is actually about, the direction arrow. outline, not border: it paints outside the box, so it
-   cannot change the row height the virtual scroller measures. The row tint below is the primary
-   signal; this is the confirmation you look for once the tint has caught your eye. */
+/* An outline preserves the fixed row height required by virtual scrolling. */
 .plan-table tr.reversed .plan-row-action-direction { outline: 1px dashed currentColor; outline-offset: 1px; border-radius: var(--r-xs); }
 
-/* Compare results are ordered by meaning: result set, query/view controls, then the execution
-   scope they produce. The scope summary spans the bar because it must remain visible when the
-   side panel is collapsed. */
+/* Keep the scope summary visible when the side panel collapses. */
 .result-bar {
   display: grid;
   grid-template-columns: minmax(311px, 1fr) minmax(0, 1.1fr);
@@ -115,8 +106,7 @@ button.plan-row-action { width: 100%; padding: 0; border: 0; background: none; t
   box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-/* Run Scope is an execution facet, not a second file browser. Counts and bars are shares of all
-   differences; transfer and deletion bytes remain separately named secondary facts. */
+/* Counts and bars use all differences as their denominator. */
 .run-scope-panel {
   width: clamp(202px, 17vw, 230px); flex: none; display: flex; flex-direction: column; min-width: 0;
   background: var(--fill-list); border-right: 1px solid var(--border);
@@ -207,12 +197,10 @@ thead th {
 }
 tbody td { padding: 4px 10px; border-bottom: 1px solid var(--border-subtle); line-height: var(--lh-tight); }
 td { user-select: text; }
-/* Zebra striping is applied by JS using the real row index: under virtual scrolling
-   :nth-child counts "which row in the window", so the whole pattern flips on every scroll */
+/* Stripe by logical index. Virtualization changes nth-child on scroll. */
 .plan-table tbody tr.alternating:not(:hover) { background: var(--fill-list); }
 tbody tr:hover { background: var(--bg-3); }
-/* An unticked row recedes by color, never by alpha — the reason column still has to be
-   readable to explain why you unticked it */
+/* Use color to preserve readable reasons on excluded rows. */
 .plan-table tbody tr.excluded td { color: var(--text-2); }
 .plan-table tbody tr.excluded td.c-reason, .plan-table tbody tr.excluded td.c-size, .plan-table tbody tr.excluded td.c-time { color: var(--text-3); }
 .plan-table tbody tr.reversed td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
@@ -220,22 +208,16 @@ tbody tr:hover { background: var(--bg-3); }
 .synchronize-selection-header { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
 .synchronize-selection-header > span:first-child { font-size: var(--fs-micro); color: var(--text-2); }
 .plan-table .c-action { width: 124px; }
-/* Shared with the Identical panel, which lays out automatically and does rely on this width. The
-   diff table overrides it through <colgroup> under fixed layout, so the number here is that panel's. */
+/* Identical uses this width. The fixed-layout diff table overrides it through colgroup. */
 .c-size { width: 92px; text-align: right; }
 td.c-size { text-align: right; color: var(--text-2); font-variant-numeric: tabular-nums; }
-/* The reason column is why this row is in the list — it is read to make a decision, so it stays
-   on --text-2 rather than dropping to the disabled tier */
 td.c-reason { color: var(--text-2); font-size: var(--fs-sm); }
 .c-time { text-align: right; white-space: nowrap; }
 td.c-time { color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 /* Identical uses this shared width for each source/target timestamp column. */
 .c-meta { width: 160px; text-align: right; white-space: nowrap; }
 td.c-meta { color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-/* The newer side, wherever the responsive ladder has left it. PlanTable picks the cell (the most
-   specific of that side's columns still on screen, path last), so every column that can receive it
-   needs the rule — otherwise the class lands on a cell no selector paints and the hint is silently
-   lost at exactly the widths the fallback exists for. */
+/* PlanTable moves the newer cue to the most specific visible cell, falling back to the path. */
 td.c-time.newer, td.c-size.newer, td.c-meta.newer, td.c-path.newer { color: var(--c-green); }
 td.c-path { max-width: 330px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-table th .sort-button { display: inline-flex; align-items: center; border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; user-select: none; }
@@ -244,8 +226,7 @@ td.c-path { max-width: 330px; overflow: hidden; text-overflow: ellipsis; white-s
 .plan-table th .sort-button .sort-indicator { display: inline-flex; vertical-align: middle; margin-left: 2px; }
 .plan-table tbody tr[tabindex]:focus-visible,
 .plan-table tbody tr[tabindex]:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* Hierarchical directory tree. Folder and file rows carry a zero-based --tree-depth; the virtual
-   scroller still sees one fixed folder height because indentation is horizontal only. */
+/* Horizontal indentation preserves virtual row height. Tree depth is zero-based. */
 .plan-table tr.folder-group { background: var(--fill-banner); cursor: pointer; user-select: none; color: var(--sky); }
 .plan-table tr.folder-group:hover { background: var(--bg-3); }
 .plan-table tr.folder-group td { padding: 5px 10px; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
@@ -259,19 +240,12 @@ td.c-path { max-width: 330px; overflow: hidden; text-overflow: ellipsis; white-s
 .plan-table tr.folder-group .folder-group-icon { color: var(--accent); display: inline-flex; width: 17px; flex: none; }
 .plan-table tr.folder-group .folder-group-name { color: var(--sky); font-family: var(--mono); }
 .plan-table tr.folder-group .folder-group-summary { color: var(--text-2); margin-left: 10px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-micro); font-variant-numeric: tabular-nums; }
-/* A direct file is one step beyond its owning folder. Hooked on the source path column by name:
-   :first-of-type would mean the checkbox, and the target-side path may describe a move origin in a
-   different directory rather than this tree position. */
+/* Indent the source path. The first cell is a checkbox and a move's target path may belong elsewhere. */
 .plan-table tr.in-folder-group td.c-source-path { padding-left: calc(59px + var(--tree-depth) * 18px); }
-/* Virtual scrolling: only the screenful of rows in the viewport is mounted. A bounded canvas owns
-   the physical scroll range; the hook projects it onto the complete logical row range. The body
-   table stays one screen tall and moves only inside that bounded coordinate space.
-   That requires equal row heights and column widths independent of "which rows are mounted".
-   Which columns exist and how wide they are lives in model/planTableColumns.ts (COLUMN_DEFINITIONS):
-   both change with the container width, so the model owns them — including min-width, which is the current
-   column set's pinned total plus a floor per path column. Below it the table holds its width and
-   scrolls sideways instead of crushing the paths to nothing, and because the floor moves with the
-   set it is a real constraint in every column layout rather than only the narrowest one. */
+/*
+ * Virtual scrolling needs fixed row heights and widths independent of mounted rows.
+ * COLUMN_DEFINITIONS in model/planTableColumns.ts owns responsive widths and the minimum path space.
+ */
 .plan-table { table-layout: fixed; }
 .plan-table-column { width: var(--plan-table-column-width); }
 .plan-table-canvas {
@@ -295,13 +269,9 @@ td.c-path { max-width: 330px; overflow: hidden; text-overflow: ellipsis; white-s
   will-change: transform;
   transform: translate3d(0, var(--plan-table-body-top), 0);
 }
-/* Row height must stay constant — a wrap in any column throws off the precomputed height and
-   rows drift out of place. Under fixed layout, overflow is not clipped automatically and smears
-   into the neighbouring column, so every column clips itself. */
+/* Clip each cell to prevent overlap and preserve the virtual row height. */
 .plan-table td.c-reason, .plan-table tr.folder-group td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Older timestamps include the year ("2025-07-26 16:51"), which is
-   wider than the column sized for the yearless form — unclipped it smears into the neighbour (the
-   tooltip has it all) */
+/* Older timestamps include the year. The tooltip retains the full value. */
 .plan-table td.c-time, .plan-table td.c-size { overflow: hidden; text-overflow: ellipsis; }
 .plan-table thead th { overflow: hidden; text-overflow: ellipsis; }
 
@@ -352,15 +322,14 @@ td.c-path { max-width: 330px; overflow: hidden; text-overflow: ellipsis; white-s
 .stagerow .st-detail { flex: 1; color: var(--text-2); font-variant-numeric: tabular-nums; text-align: right; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .stagerow.active { border-color: var(--accent); }
 .stagerow.done .st-ico { color: var(--c-green); }
-/* Fixed-width grid so a stage that gains a number does not shove the whole row sideways */
+/* Fixed tracks prevent shifts when counters appear. */
 .cmp-rows .stagerow.cmp2 { display: grid; grid-template-columns: 20px 112px 1fr 52px 136px 184px 92px; align-items: center; gap: 9px; }
 .cmp2 .st-bar { height: 6px; background: var(--bg-3); border-radius: 3px; overflow: hidden; }
 .cmp2 .st-bar > i { display: block; height: 100%; width: var(--compare-progress-width, 0%); background: var(--accent); transition: width 0.25s linear; }
 .cmp2.done .st-bar > i { background: var(--c-green); }
 .cmp2 .st-pct { text-align: right; font-variant-numeric: tabular-nums; }
 .cmp2 .st-items, .cmp2 .st-bytes, .cmp2 .st-rate { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; }
-/* On a narrow window the compare rows shed bytes and rate before the progress bar collapses;
-   the item counter stays — it is the progress the bar cannot show */
+/* Keep the item count visible when the bar cannot show progress. */
 @media (max-width: 1279px) {
   .cmp-rows .stagerow.cmp2 { grid-template-columns: 20px 112px 1fr 52px 136px; }
   .cmp2 .st-bytes, .cmp2 .st-rate { display: none; }

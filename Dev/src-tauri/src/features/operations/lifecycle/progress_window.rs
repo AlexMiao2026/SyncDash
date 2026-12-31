@@ -1,18 +1,6 @@
-//! Bringing the progress window up and proving it is listening before a run starts.
-//!
-//! Five phases, and the ordering is the safety property: reserve a launch id, prepare the mount
-//! channel *before* building the window, build it, wait for the webview to report mounted, then
-//! arm it and wait for the acknowledgement. Only after the acknowledgement may the caller start
-//! writing. A run whose progress window never armed would execute with no visible progress and no
-//! reachable cancel control.
-//!
-//! Both waits are bounded at five seconds, and once the window exists every failure path tears it
-//! down. A half-built progress window left on screen is worse than none: it looks like a run that
-//! is being watched.
-//!
-//! This is desktop lifecycle policy, not delivery: it is the only place that builds the progress
-//! window and the only place that removes one. Nothing can put one on screen without completing
-//! this handshake, and nothing can take one away without settling the close it belonged to.
+//! Reserve the launch and register the mount channel before building the window.
+//! Writes require a mounted webview and arm acknowledgement so progress and Cancel are available.
+//! Each wait has a five-second limit. This module owns creation and teardown, including failed handshakes.
 
 use std::sync::mpsc::Receiver;
 
@@ -21,17 +9,13 @@ use tauri::{Emitter, Manager};
 use crate::features::operations::lifecycle::RunLifecycle;
 use crate::window::PROGRESS_WINDOW_LABEL;
 
-/// How long the mount and acknowledgement signals may take before the launch is abandoned.
 const WINDOW_SIGNAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 const MOUNT_FAILURE: &str = "Progress window did not load; synchronization was not started";
 const ACKNOWLEDGEMENT_FAILURE: &str =
     "Progress window did not acknowledge this run; synchronization was not started";
 
-/// What arming and teardown do to the progress window. `tauri::WebviewWindow` is the only
-/// production implementation; the trait exists because whether a failed handshake leaves a window
-/// on screen — and whether it leaves the lifecycle able to start another run — has to be provable
-/// without a webview.
+/// Test failed handshakes and subsequent launch eligibility without a live webview.
 pub(super) trait ProgressWindowSurface {
     fn emit_arm(&self, launch_id: u64) -> Result<(), String>;
     fn destroy_window(&self) -> Result<(), String>;
@@ -59,14 +43,11 @@ async fn wait_for_window_signal(
     received.map_err(|_| failure.to_string())
 }
 
-/// Show or build the progress window, then arm it for `launch_id` and wait for it to acknowledge.
 pub(crate) async fn prepare(
     app: &tauri::AppHandle,
     lifecycle: &RunLifecycle,
     launch_id: u64,
 ) -> Result<(), String> {
-    // Acquisition only. Nothing that fails here has put a window on screen: the reuse branch found
-    // one that was already there, and the build branch has not built one yet.
     let (window, mounted_rx) = match app.get_webview_window(PROGRESS_WINDOW_LABEL) {
         Some(window) => {
             window.show().map_err(|error| error.to_string())?;
@@ -74,8 +55,7 @@ pub(crate) async fn prepare(
             (window, None)
         }
         None => {
-            // The mount channel is prepared before the build, so a webview that loads fast cannot
-            // report mounted into a channel that does not exist yet.
+            // Register first so a fast webview cannot report its mount before a receiver exists.
             let mounted_rx = lifecycle.prepare_progress_window_mount(launch_id)?;
             let window = tauri::WebviewWindowBuilder::new(
                 app,
@@ -93,9 +73,7 @@ pub(crate) async fn prepare(
     arm(&window, lifecycle, launch_id, mounted_rx).await
 }
 
-/// A window exists from here on, so one place decides its fate rather than each `?` deciding for
-/// itself: anything the handshake reports, including a step a later edit adds to it, tears the
-/// window down.
+/// Every handshake failure after acquisition must tear down the window.
 pub(super) async fn arm(
     window: &impl ProgressWindowSurface,
     lifecycle: &RunLifecycle,
@@ -111,8 +89,6 @@ pub(super) async fn arm(
     }
 }
 
-/// Wait for the mount signal when this call built the window, then arm it for `launch_id` and wait
-/// for the acknowledgement.
 async fn handshake(
     window: &impl ProgressWindowSurface,
     lifecycle: &RunLifecycle,
@@ -127,7 +103,6 @@ async fn handshake(
     wait_for_window_signal(ready_rx, ACKNOWLEDGEMENT_FAILURE).await
 }
 
-/// Destroy the progress window and close out its lifecycle, if it is still open.
 pub(crate) fn destroy(app: &tauri::AppHandle, lifecycle: &RunLifecycle) -> Result<(), String> {
     tear_down(
         app.get_webview_window(PROGRESS_WINDOW_LABEL).as_ref(),
@@ -135,14 +110,8 @@ pub(crate) fn destroy(app: &tauri::AppHandle, lifecycle: &RunLifecycle) -> Resul
     )
 }
 
-/// The one place a progress window stops existing.
-///
-/// `progress_window_closing` is raised by the progress webview and lowered only by
-/// `destroy_progress_window`, which is role-gated to that same webview. Removing the window
-/// anywhere else therefore used to kill the only party that could lower it again, and
-/// `reserve_progress_launch` refuses every Apply while it is raised — for the life of the process.
-/// Removing the window and settling its close are one operation, and every route that removes the
-/// window comes through here.
+/// Only the progress webview can request its own destruction. Settle any pending close here
+/// even when teardown races that request, or every later Apply will be blocked.
 fn tear_down(
     window: Option<&impl ProgressWindowSurface>,
     lifecycle: &RunLifecycle,

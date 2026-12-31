@@ -1,18 +1,8 @@
 #!/usr/bin/env node
-// Type-check the syncdash library and CLI for the foreign supported hosts, so platform-seam
-// drift surfaces on the author's machine instead of when the other machine next boots.
-//
-// Outcomes per target, in order of authority:
-//   PASS        cargo check completed — our code type-checks for that host.
-//   FAIL        our workspace code failed to compile — exit 1, fix before handoff.
-//   UNVERIFIED  a dependency's build script needs a cross C toolchain (ring and blake3 compile
-//               native code) that this machine lacks — exit 2 unless another target fails.
-//               Installing LLVM clang usually unblocks the Linux target; the authoritative gate
-//               for unverified targets remains a native `cargo check --workspace --all-targets`
-//               on the other machine, as AGENTS.md requires for platform-seam changes.
-//
-// The desktop crate is deliberately out of scope: its Linux dependency stack (gtk/webkit sys
-// crates) probes pkg-config at build time and cannot cross-check from a foreign host.
+// Cross-check library and CLI only. Desktop GTK and WebKit probes require native tooling.
+// Exit 1 on compilation failures, 2 for unverified targets unless another target failed.
+// LLVM clang may unblock native dependencies on Linux. Verify unresolved targets natively
+// with cargo check --workspace --all-targets.
 
 import { spawnSync } from "node:child_process";
 

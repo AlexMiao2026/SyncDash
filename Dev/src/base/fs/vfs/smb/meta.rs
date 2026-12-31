@@ -1,5 +1,3 @@
-//! Translating SMB file information into the VFS metadata shape.
-
 use super::super::VMeta;
 use super::super::VfsEntryKind;
 

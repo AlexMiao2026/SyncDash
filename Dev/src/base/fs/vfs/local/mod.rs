@@ -1,18 +1,6 @@
-//! The local backend, confined to one retained root directory handle.
-//!
-//! Every operation resolves segment-by-segment from that handle, so a path can never address
-//! outside the root it was opened against. `read_dir` delegates to `LocalRoot::read_directory`,
-//! which reports a name that is not valid Unicode separately instead of returning it: such a name
-//! has no faithful rel, and `to_string_lossy` would name a different, nonexistent file. Every one
-//! dropped is logged here.
-//!
-//! Those logs are not what makes the drop accountable to a scan, because scanning does not come
-//! through this path: `scan_root` sends every root that answers `local_root()` — which a
-//! `LocalVfs` always does — down the local lane, which reads `LocalRoot` directly and turns each
-//! unrepresentable name into a walk error. That is what the scan reports out loud and what
-//! downgrades its coverage to `Partial`. What reaches this `read_dir` is apply's directory sweep
-//! and the conformance harness, where the consequence stays visible a different way: a directory
-//! held open by a name we cannot spell fails `remove_dir` as NotEmpty and is reported as kept.
+//! Resolve every segment from a retained root handle. Lossy Unicode substitution could address
+//! another file. Scans read `LocalRoot` directly and mark unrepresentable names as walk errors
+//! with `Partial` coverage. Apply logs skipped names and retains nonempty directories.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -27,9 +15,7 @@ pub struct LocalVfs {
     /// The root exactly as the job spelled it — `identity()` must reproduce it so
     /// existing hash-cache / mtime-fix files keep their names.
     root_str: String,
-    /// Filled on first `caps()`, not on `connect()`: `apply` and the conformance harness build a
-    /// `LocalVfs` and use it without connecting, and a capability sheet that depends on whether
-    /// someone remembered to connect is a capability sheet that lies.
+    /// Apply and conformance can call `caps()` without first calling `connect()`.
     vol: OnceLock<Volume>,
 }
 
@@ -304,7 +290,6 @@ impl Vfs for LocalVfs {
     }
 }
 
-/// The backend's own behavior, as distinct from the classification tables it consults.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,7 +311,6 @@ mod tests {
                 &crate::foundation::dirs::data_dir(),
             )
         );
-        // Probing twice must not re-probe or disagree with itself
         assert_eq!(v.volume(), v.volume());
     }
 }

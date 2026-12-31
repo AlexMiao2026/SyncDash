@@ -155,8 +155,7 @@ export function useAutoScanTicketLifecycle({
       && observed.job_id === ticket.jobId
       && observed.config_revision === ticket.configRevision
       && observed.target_index === ticket.targetIndex) {
-      // The trigger event is itself the newest backend cursor. Materialize it into status so a
-      // delayed completion for N cannot race an event for N+1 merely because no status event exists.
+      // Advance the status cursor on the trigger itself so a delayed completion cannot overwrite newer work.
       acceptStatus({
         ...observed,
         latest_ticket_id: ticket.ticketId,

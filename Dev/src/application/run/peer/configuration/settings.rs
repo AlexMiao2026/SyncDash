@@ -7,10 +7,8 @@ pub(in crate::run::peer) struct PeerLinkSettings {
     pub(in crate::run::peer) mount: Option<std::path::PathBuf>,
 }
 
-/// Restore a peer root to the absolute path the far side will resolve.
-///
-/// The phrase parser strips the first slash. Preserve absolute Windows drive paths
-/// and restore the slash on POSIX so the peer never resolves a root relative to its login directory.
+/// The parser strips the leading slash. Restore it for POSIX roots to avoid resolving relative to
+/// the login directory. Windows drive paths are already absolute.
 pub(in crate::run::peer) fn absolute_peer_root(root: &str) -> String {
     let b = root.as_bytes();
     if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {

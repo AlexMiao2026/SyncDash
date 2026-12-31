@@ -79,7 +79,6 @@ pub(super) fn check(
         let Some(replies) =
             vfs.directory_proofs(batch, Vec::new(), &mut || progress.checkpoint())?
         else {
-            // A backend without the SSH helper continues through normal VFS scanning.
             return Ok(verified);
         };
         if replies.len() != expected.len() {

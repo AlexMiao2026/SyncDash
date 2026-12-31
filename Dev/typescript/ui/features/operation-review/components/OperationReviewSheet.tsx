@@ -101,11 +101,7 @@ export function OperationReviewDetails({ state }: { state: OperationReviewState 
   );
 }
 
-/**
- * Compare only reads, so its review is either authorized directly — in which case this sheet never
- * opens — or it reports why Compare cannot run. Nothing here is approvable, so the sheet offers no
- * approval control.
- */
+/** Directly authorized Compare skips this sheet. Only refusals reach it. */
 export function CompareReviewSheet({
   state,
   onCancel,

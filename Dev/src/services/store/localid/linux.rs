@@ -1,11 +1,5 @@
-//! Volume identity on Linux.
-//!
-//! Linux can offer a durable answer — a filesystem UUID plus a unique mount instance — and falls
-//! back to a process-scoped ephemeral identity when it cannot. The distinction matters because a
-//! scan state bound to an ephemeral identity must not be reused after a restart.
-//!
-//! The module is ungated so its pure classification helpers stay compiled for the macOS test
-//! suite; each item carries the narrowest gate its imports allow.
+//! Use a filesystem UUID and unique mount instance when available. Process-scoped fallback
+//! identities forbid reuse after restart. Pure classifiers compile for cross-platform tests.
 
 #[cfg(target_os = "linux")]
 use super::PlatformIdentity;

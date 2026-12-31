@@ -11,9 +11,7 @@ use crate::features::autoscan::worker::observation::mark_shared_inactive;
 use crate::features::compare::evidence::model::verification::CompareVerificationTicket;
 use crate::window::MAIN_WINDOW_LABEL;
 
-/// Cancel whatever verification a generation still owns and mark its shared status inactive.
-/// Stopping a generation and dropping the controller must terminalize it the same way, so both
-/// take that step from here and add only their own extra cleanup around it.
+/// Stop and Drop must cancel outstanding verification and deactivate the same generation.
 pub(super) fn deactivate_generation(
     execution: &AutoScanExecutionServices,
     active: &ActiveAutoScan,

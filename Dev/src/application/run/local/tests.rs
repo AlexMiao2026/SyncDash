@@ -327,16 +327,12 @@ fn escalate_vfs_pair(ambiguous_parent: bool, target_path: &str) -> Plan {
 fn vfs_lane_compares_and_classifies_every_drift() {
     let sv = MemVfs::new("cmp-src");
     let tv = MemVfs::new("cmp-tgt");
-    // byte-identical on both sides — must produce no op at all
     sv.seed_file("a/same.bin", 10_000, 1_000_000);
     tv.seed_file("a/same.bin", 10_000, 1_000_000);
-    // source-only -> copy; target-only -> delete (mirror)
     sv.seed_file("a/new.bin", 5_000, 1_000_000);
     tv.seed_file("a/gone.bin", 7_000, 1_000_000);
-    // same path, different size -> update
     sv.seed_file("a/changed.bin", 9_000, 2_000_000);
     tv.seed_file("a/changed.bin", 8_000, 1_000_000);
-    // an excluded directory on both sides must be pruned AND counted
     sv.seed_file("skipme/x.bin", 100, 0);
     tv.seed_file("skipme/x.bin", 100, 0);
 
@@ -451,10 +447,7 @@ fn preflight_rejects_a_plan_for_different_resolved_roots() {
     assert_eq!(execution.into_result().unwrap().errors, 1);
 }
 
-/// A capability shortfall is a list entry, not a refusal: the run starts and the operation that
-/// actually needs the missing primitive is the thing that fails. Only a health refusal still
-/// stops an apply before the write lane, and it must classify as before-write so the reviewed
-/// Compare result survives.
+/// A health refusal must count as before-write so the reviewed Compare remains available.
 #[test]
 fn a_capability_shortfall_reaches_the_write_lane_while_health_still_refuses_before_it() {
     let source = Arc::new(MemVfs::new("gate-source")) as Arc<dyn Vfs>;
@@ -553,14 +546,10 @@ fn entering_the_local_write_lane_is_never_a_safe_rejection() {
     assert_eq!(outcome.done, 1);
 }
 
-/// A backend that cannot serve ranged reads degrades the sampled evidence tier. The degradation
-/// is reported and the run proceeds, and it must ride on the snapshot rather than being inferred
-/// from the log — a table that does not carry its own evidence tier cannot be reasoned about later.
 #[test]
 fn degraded_caps_are_reported_and_land_on_the_table() {
     let sv = MemVfs::new("ack-src");
     let tv = MemVfs::new("ack-tgt").without(|c| c.ranged_read = crate::fs::vfs::Support::No);
-    // Big enough that the sampled tier would sample, identical on both sides
     sv.seed_file("big.bin", 5 * 1024 * 1024, 1_000);
     tv.seed_file("big.bin", 5 * 1024 * 1024, 1_000);
     let j = Job {
@@ -570,8 +559,7 @@ fn degraded_caps_are_reported_and_land_on_the_table() {
     };
     let (sv, tv) = (Arc::new(sv) as Arc<dyn Vfs>, Arc::new(tv) as Arc<dyn Vfs>);
 
-    // BOTH sides upgrade to full — a one-sided upgrade would make the identical file look
-    // different — and the plan stays empty.
+    // Upgrading only one side would make identical files look different.
     let out = compare_resolved(&j, &sv, &tv, &RunCtx::null()).unwrap();
     assert_eq!(out.source.header.evidence, TableEvidence::Full);
     assert_eq!(out.target.header.evidence, TableEvidence::Full);
@@ -654,12 +642,7 @@ fn terminal_summary_observes_a_last_moment_cancel_request() {
     ));
 }
 
-/// The equality window a Compare result publishes is the one the comparison was made with.
-///
-/// `MTIME_SLACK_MS` is a floor: a backend whose timestamps are coarser than it (an FTP LIST root
-/// reports whole minutes) widens the window before `compare` runs, and every later reader —
-/// escalation, the capability list, and the desktop's evidence — has to read the widened number
-/// rather than the policy default.
+/// Every consumer must use the published window even when minute-precision timestamps widen it.
 #[test]
 fn the_published_equality_window_is_the_one_the_comparison_used() {
     let job = Job {
@@ -722,7 +705,6 @@ fn a_coarse_backend_widens_the_window_the_equality_decision_applies() {
         "a 30 s difference is the same instant on a minute-precision backend"
     );
 
-    // Past the widened window the same pair is a real difference again.
     let outside = compare_drift(90_000);
     assert_eq!(
         outside

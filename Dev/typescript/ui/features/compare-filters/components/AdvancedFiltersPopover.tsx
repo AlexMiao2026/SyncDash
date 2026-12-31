@@ -56,9 +56,7 @@ export function AdvancedFiltersPopover(props: AdvancedFiltersPopoverProps) {
     handlers: { dismiss: () => dismiss(true) },
   });
 
-  // Both axes are clamped because opening this tall panel near the bottom of a short window would
-  // otherwise leave its action buttons unreachable, and validation messages change its height while
-  // it is open — hence `observeSelf`.
+  // Recheck both axes after validation messages resize the panel so its actions stay reachable.
   useFloatingPosition(
     popoverRef,
     (element) => ({

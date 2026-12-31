@@ -236,11 +236,8 @@ fn same_endpoint(a: &EndpointSpec, b: &EndpointSpec) -> bool {
 
 fn comparable_local_root(raw: &str) -> ComparableRoot {
     let unified = raw.trim().replace('\\', "/");
-    // Case folding is decided per root spelling, plus one true host fact: on a Windows host every
-    // local root passes through Win32 name folding regardless of how it is spelled. The host check
-    // deliberately stops there — a UNC or drive-lettered spelling folds on any host, and a posix
-    // spelling on macOS is left alone because APFS may be case-sensitive; overlap detection here
-    // may claim less than the volume folds, never more than the spelling proves.
+    // Fold Windows spellings on every host and all local paths on Windows. POSIX paths may be
+    // case-sensitive even on APFS.
     let windows = crate::foundation::host::HostOs::CURRENT
         == crate::foundation::host::HostOs::Windows
         || unified.starts_with("//")

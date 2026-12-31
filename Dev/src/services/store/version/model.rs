@@ -1,8 +1,5 @@
-//! The persisted vocabulary of a version store: what a preserved entry is, and how it is indexed.
-//!
-//! These shapes are written to disk and read back by a later build, so they are a format rather
-//! than an implementation detail. Kept apart from the writer that produces them and the restore
-//! that consumes them, because a reader must be able to understand an index without linking either.
+//! Version manifests and indexes must remain readable across builds independently of the writer
+//! and restore logic.
 
 use serde::{Deserialize, Serialize};
 

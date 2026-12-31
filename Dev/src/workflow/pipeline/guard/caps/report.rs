@@ -1,10 +1,5 @@
-//! What a backend cannot do, expressed as reviewable items.
-//!
-//! An item is not an error and it is not a gate. It says what the job asked for, what this backend
-//! actually offers, and what that means for the run. The list is shown before the run and the run
-//! then proceeds — a single operator working on their own machines does not need the engine to
-//! withhold their data until they countersign its own findings. Severity orders the list by how
-//! much the run departs from what the job asked for; nothing consumes it as a decision.
+//! Each item explains the requested capability, backend support and consequence. Severity orders
+//! the display only.
 
 use serde::{Deserialize, Serialize};
 

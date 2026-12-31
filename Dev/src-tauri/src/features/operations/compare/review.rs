@@ -69,8 +69,7 @@ pub(crate) async fn review_compare(
                 ),
                 None => CompareOrigin::Interactive,
             };
-            // Compare only ever reads. Its capability list rides along with the authorization so
-            // the workspace can show what this comparison will and will not be able to see.
+            // Compare capabilities describe visibility limits for review. They do not gate reads.
             let authorization = build_compare_authorization(&target, origin)?;
             let issued = authorizations.issue_compare_authorization(authorization)?;
             Ok(OperationReviewDto::DirectAuthorized {

@@ -59,8 +59,7 @@ test('new direct Node files route without adding a matrix entry', () => {
 
 test('every Rust export source independently requires bindings and typechecking', () => {
   assert.ok(exportSources.length > 0);
-  // Omit the dynamic export overlay so it cannot hide a missing rule. Inspect each
-  // path before the union, where another source could satisfy its missing checks.
+  // Inspect each path without dynamic export rules. Either overlay or union could hide missing checks.
   const plan = select(matrix, { paths: exportSources, stage: 'handoff' });
   assert.equal(plan.rows.length, exportSources.length);
   for (const row of plan.rows) {

@@ -1,7 +1,4 @@
-//! Cross-cutting filename rules and every metadata name SyncDash writes itself.
-//!
-//! Internal names live here because filters and writers must agree exactly. Windows name faults
-//! live here because both compare-time planning and apply-time validation need the same classifier.
+//! Filters and writers share metadata names. Compare and Apply share Windows name classification.
 
 use crate::foundation::path::RootRelativePath;
 
@@ -69,11 +66,8 @@ impl WindowsNameFault {
     }
 }
 
-/// Classify a path that cannot be handled faithfully under Windows naming semantics.
-///
-/// Colons and trailing dots or spaces are address-mangling: operations can report success against
-/// a different object. Reserved device names remain addressable through verbatim paths, but are
-/// classified separately because Explorer and common Win32 tools cannot manage them reliably.
+/// Colons and trailing dots or spaces may address a different object. Verbatim paths can reach
+/// reserved device names that Explorer and Win32 tools cannot reliably manage.
 pub fn windows_name_fault(relative: &str) -> Option<(WindowsNameFault, String)> {
     const RESERVED_DEVICE_NAMES: [&str; 24] = [
         "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
@@ -123,9 +117,7 @@ pub fn windows_name_fault(relative: &str) -> Option<(WindowsNameFault, String)> 
     None
 }
 
-/// Whether a validated root-relative path belongs to SyncDash rather than synchronized content.
-/// The rule matches `self_excludes`: internal directories and marker names are reserved at every
-/// depth, while lock-ledger and staging artifacts reserve their complete name prefixes.
+/// Match `self_excludes` at every depth, including entire ledger and staging prefixes.
 pub fn is_internal_artifact_path(path: &RootRelativePath) -> bool {
     path.as_str().split('/').any(|segment| {
         segment == APP_DIR
@@ -154,8 +146,7 @@ mod tests {
     #[test]
     fn self_excludes_cover_every_artifact_we_write() {
         let v = self_excludes();
-        // These are the regression gate for "the filter must recognize our own files": lose any one
-        // of them and the tool's metadata gets treated as syncable content and shipped to the far side.
+        // Missing an internal name here would sync metadata to the other root.
         assert!(v.iter().any(|s| s.contains(APP_DIR)));
         assert!(v.iter().any(|s| s.contains(VERSION_STORE_DIR)));
         assert!(v.iter().any(|s| s.contains(LOCK_NAME)));

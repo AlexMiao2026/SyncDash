@@ -2,22 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 // The element is passed directly because a ref object's stable identity cannot signal replacement.
 
-/// Height of the sticky section heading. The activation line sits just under it, so a section
-/// becomes current when its *heading* reaches the top of the pane, not when its first row does.
-/// Tracks the sticky heading in styles/overlays.css.
+/// Match the sticky heading height in styles/overlays.css so activation tracks the heading.
 const STICKY_H = 30;
 
-/// Ceiling on how long the rail stays pinned to a clicked section during the smooth scroll, for the
-/// case where the pane never reaches the exact target (a short last section cannot scroll far
-/// enough). Released as soon as it does land, so this is not a delay in the normal case.
+/// Release the smooth-scroll pin on arrival or timeout. Short final sections may never reach the target.
 const SMOOTH_SCROLL_HOLD_MS = 600;
 
 interface ScrollSpy {
   /// The section in view, or the target while smooth scrolling is in progress.
   active: string;
-  /// Callback ref for a section element. Stable per ID: an inline callback would be a new
-  /// function every render, and React responds to a changed ref identity by detaching with null
-  /// and reattaching — so every render would rebuild the map this hook reads on every scroll frame.
+  /// Stable callbacks prevent React from rebuilding the section map on each render.
   register: (sectionId: string) => (element: HTMLElement | null) => void;
   scrollTo: (sectionId: string, smooth?: boolean) => void;
 }
@@ -62,8 +56,7 @@ export function useScrollSpy(scrollPane: HTMLElement | null, sectionIds: string[
       }
     }
 
-    // The last section is the shortest and its top can never reach the activation line, so without
-    // this it would never highlight however far you scrolled.
+    // A short final section may never reach the activation line.
     if (scrollPane.scrollTop + scrollPane.clientHeight >= scrollPane.scrollHeight - 2) {
       setActiveSectionId(sectionIds[sectionIds.length - 1]);
       return;

@@ -212,28 +212,13 @@ impl LocalDirectory {
         capability_fs::remove_file(&self.handle, Path::new(name))
     }
 
-    /// `remove_file`, clearing the read-only attribute on a PermissionDenied retry — **on Windows**.
+    /// Retry `PermissionDenied` after clearing the DOS read-only attribute only on Windows.
+    /// Windows and some SMB servers reject deletion of read-only Git objects with OS error 5.
+    /// Never retry symlinks because changing permissions follows the target.
     ///
-    /// Git marks loose objects `r--r--r--`, and Windows (plus SMB servers honoring the DOS
-    /// attribute) refuses to delete such files — a real sync against a `.git`-carrying tree failed
-    /// thousands of deletes with os error 5 exactly this way.
-    ///
-    /// The retry is Windows-only because it is only *correct* on Windows, where the read-only DOS
-    /// attribute really is the cause and clearing it really is the remedy. It is tempting to think
-    /// the retry simply never fires on unix, but that is wrong about the trigger: `unlink` returns
-    /// EACCES when the **parent directory** is not writable, under a sticky-bit directory you do
-    /// not own, or on a `chflags uchg` file — measured, errno 13. And on unix
-    /// `set_readonly(false)` is not an attribute, it is `mode |= 0o222`: measured, 0600 becomes
-    /// 0622. So in the commonest case the chmod succeeded (you own the file), the retry failed
-    /// again (the parent is still not writable), and the file was left group- and world-writable
-    /// permanently. Mirroring into `/Users/Shared` or another user's tree widened one more file on
-    /// every failed delete.
-    ///
-    /// On unix the original PermissionDenied propagates untouched. That is both the loud failure
-    /// and the honest diagnosis: the file's own mode was never the problem.
-    ///
-    /// A symlink stays failed rather than being retried: std has no `lchmod`, so clearing
-    /// permissions would chmod the **target**.
+    /// On Unix, an unwritable parent, sticky directory or `chflags uchg` can cause EACCES (13).
+    /// `set_readonly(false)` adds `0o222` (observed 0600 to 0622) even when unlink still fails,
+    /// permanently exposing the file. Propagate the original error.
     pub(super) fn remove_file_force(&self, name: &OsStr) -> std::io::Result<()> {
         match self.remove_file(name) {
             #[cfg(windows)]
@@ -276,15 +261,9 @@ impl LocalDirectory {
         capability_fs::remove_dir(&self.handle, Path::new(name))
     }
 
-    /// The directory half of [`Self::remove_file_force`], and a distinct case: on Windows the
-    /// read-only attribute on a *directory* is nominally a "this folder is customized" flag, but
-    /// `RemoveDirectory` still refuses it. Measured on Win11 26200: removing an empty directory
-    /// carrying the attribute fails with `PermissionDenied` (os error 5), the same wording users
-    /// saw on the read-only file case.
-    ///
-    /// Windows-only for the same reason as the file case: on unix the retry turned 0755 into 0777.
-    ///
-    /// This never becomes a recursive delete — a non-empty directory still reports NotEmpty.
+    /// Windows 11 build 26200 rejects read-only empty directories with OS error 5. Retry as in
+    /// [`Self::remove_file_force`] only on Windows. On Unix this widened 0755 to 0777. Nonempty
+    /// directories still return NotEmpty without recursion.
     pub(super) fn remove_directory_force(&self, name: &OsStr) -> std::io::Result<()> {
         match self.remove_directory(name) {
             #[cfg(windows)]
@@ -322,13 +301,8 @@ impl LocalDirectory {
         self.rename_windows(source_name, destination_parent, destination_name, true)
     }
 
-    /// `rename`, with the same read-only-clearing retry on the source. NTFS moves read-only files
-    /// fine, but an SMB server mapping unix modes may refuse.
-    ///
-    /// Windows-only, as in [`Self::remove_file_force`] — and this is the variant that hid the unix
-    /// permission widening the hardest, because an earlier ambient version discarded the chmod's
-    /// own failure with `let _ =`, so a rename could widen the source mode and still report the
-    /// original error.
+    /// SMB servers mapping Unix modes may refuse read-only sources even when NTFS permits them.
+    /// Retry as in [`Self::remove_file_force`] only on Windows to avoid widening Unix permissions.
     pub(super) fn rename_force(
         &self,
         source_name: &OsStr,
@@ -406,16 +380,10 @@ impl LocalDirectory {
         self.rename_noreplace_by_claim(&source_name, destination_parent, &destination_name)
     }
 
-    /// The no-replace rename for macOS volumes whose driver has no `renameatx_np` at all.
-    ///
-    /// Measured on macOS 27 (Darwin 27.0.0): the FSKit exFAT driver answers `ENOTSUP` for every
-    /// `RENAME_EXCL` caller, so an exFAT root cannot take a lock lease or publish a single file
-    /// through the primitive path. `O_CREAT|O_EXCL`, `mkdirat`, and `symlinkat` are implemented
-    /// there and each fails when the name is taken, so claiming the destination first expresses
-    /// the same exclusion: one writer wins the claim and only that winner performs the replacing
-    /// rename it now owns. Publication stays atomic — the rename still swaps a complete entry into
-    /// place — and the claim narrows the exclusion guarantee only against writers that bypass this
-    /// protocol entirely, which `RENAME_EXCL` never covered either.
+    /// On macOS 27 (Darwin 27.0.0), FSKit exFAT returns `ENOTSUP` for `renameatx_np` with
+    /// `RENAME_EXCL`. Reserve the destination with `O_CREAT|O_EXCL`, `mkdirat` or `symlinkat`
+    /// according to entry kind. Only the winner may atomically rename over its claim. Writers
+    /// bypassing this protocol can interfere.
     #[cfg(target_os = "macos")]
     fn rename_noreplace_by_claim(
         &self,
@@ -513,17 +481,12 @@ impl LocalDirectory {
         self.rename_windows(source_name, destination_parent, destination_name, false)
     }
 
-    /// Both Windows rename flavors submit `FILE_RENAME_INFORMATION` to `NtSetInformationFile`
-    /// directly. The Win32 wrapper (`SetFileInformationByHandle`) accepts the same record only
-    /// with `RootDirectory = NULL` and a full destination path; handing it a real directory
-    /// handle fails with `ERROR_INVALID_PARAMETER` (measured on Win11 26200). Only the NT call
-    /// performs the directory-relative form, which keeps the destination anchored to the held
-    /// handle instead of a re-resolved path.
+    /// Use `NtSetInformationFile` with `FILE_RENAME_INFORMATION` to anchor the destination to the
+    /// held directory. On Windows 11 build 26200, `SetFileInformationByHandle` requires a full
+    /// path and null `RootDirectory`, otherwise `ERROR_INVALID_PARAMETER`.
     ///
-    /// Failures surface as the Win32 error `RtlNtStatusToDosError` assigns, so a taken
-    /// destination under `replace_existing = false` reports `AlreadyExists`
-    /// (`STATUS_OBJECT_NAME_COLLISION` → `ERROR_ALREADY_EXISTS`), which no-replace callers
-    /// match on.
+    /// Map NT failures with `RtlNtStatusToDosError`. No-replace callers need
+    /// `STATUS_OBJECT_NAME_COLLISION` to become `ERROR_ALREADY_EXISTS` (`AlreadyExists`).
     #[cfg(windows)]
     pub(super) fn rename_windows(
         &self,
@@ -664,12 +627,9 @@ impl LocalDirectory {
         self.handle.sync_all()
     }
 
-    /// `FlushFileBuffers` demands a write-access handle, and the held directory handle is opened
-    /// without write access — flushing through it fails with `ERROR_ACCESS_DENIED` (measured on
-    /// Win11 26200). The flush therefore goes through a second handle produced by `NtOpenFile`
-    /// with the held handle as `RootDirectory` and an empty relative name, which reopens the same
-    /// directory object without consulting any path, so a concurrent rename of the tree cannot
-    /// retarget the flush.
+    /// `FlushFileBuffers` requires write access (`ERROR_ACCESS_DENIED` on Windows 11 build 26200).
+    /// Reopen the held directory via `NtOpenFile` using it as `RootDirectory` with an empty name
+    /// so concurrent renames cannot redirect the flush.
     #[cfg(windows)]
     pub(super) fn sync_all(&self) -> std::io::Result<()> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle};

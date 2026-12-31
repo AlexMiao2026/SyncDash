@@ -1,6 +1,4 @@
-/* minmax(0, 1fr), not bare 1fr: a bare 1fr track refuses to go below its content's min-content,
-   and one nowrap line (the status counts) is enough to shove the whole main column past the
-   window edge. */
+/* A bare 1fr lets nowrap status counts push the main column beyond the window. */
 .app { display: grid; grid-template-columns: clamp(198px, 19vw, 250px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); background: var(--window); }
 .app.jobs-hidden .sidebar { display: none; }
 .app.jobs-hidden { grid-template-columns: minmax(0, 1fr); }
@@ -29,16 +27,12 @@
   flex: 1;
   overflow: auto;
   min-width: 0;
-  /* React replaces the mounted row window while scrolling. The browser must not counter-adjust
-     scrollTop around those replacements, and momentum at either edge must stay inside this pane. */
+  /* Disable scroll anchoring as React replaces virtual rows. Contain momentum in this pane. */
   overflow-anchor: none;
   overscroll-behavior: contain;
 }
 
-/* A toolbar mark, not a block above the table. The results viewport is what the window is for,
-   and this text is as long as the number of denied directories — rendered inline it took the most
-   valuable rows on screen and grew without bound on exactly the tree that needed reading. The mark
-   is always visible; the detail is one click away and overlays instead of displacing. */
+/* Overlay unbounded fault details to preserve space for results. */
 .scanfault { position: relative; flex: none; }
 .scanfault-mark {
   display: inline-flex;
@@ -61,17 +55,14 @@
 .scanfault-mark:hover { background: color-mix(in srgb, var(--c-orange) 16%, var(--bg)); }
 .scanfault-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .scanfault-mark b { font-variant-numeric: tabular-nums; }
-/* Red only when the plan would act on the gap. An unread subtree took no part in the comparison,
-   so that plan is safe to run — it is smaller than the user asked for, not wrong, and spending the
-   alarm colour on it would train the reader to ignore the colour. */
+/* Red indicates risk to the other side's data. Unread subtrees are excluded from Compare. */
 .scanfault.unsafe .scanfault-mark {
   border-color: var(--c-red);
   background: color-mix(in srgb, var(--c-red) 9%, var(--bg));
   color: var(--c-red);
 }
 .scanfault.unsafe .scanfault-mark:hover { background: color-mix(in srgb, var(--c-red) 16%, var(--bg)); }
-/* Right-anchored: the mark lives at the right end of the toolbar, so a left-anchored panel would
-   run off the window. */
+/* Anchor to the toolbar's right edge to keep the panel onscreen. */
 .scanfault-pop {
   position: absolute;
   top: calc(100% + 5px);
@@ -100,7 +91,6 @@
 .scanfault-pop section { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .scanfault-pop section b { color: var(--text-1); font-weight: 600; }
 .scanfault-pop span { color: var(--text-2); }
-/* The samples are paths, so they wrap rather than widening the panel */
 .scanfault-pop ul { margin: 2px 0 0; padding-left: 16px; min-width: 0; }
 .scanfault-pop li { color: var(--text-1); font-family: var(--mono); overflow-wrap: anywhere; }
 .scanfault-act { color: var(--c-red); }
@@ -162,7 +152,7 @@
 .jrow2 .dot.ok { color: var(--c-green); }
 .jrow2 .dot.warn { color: var(--c-orange); }
 .jrow2 .dot.err { color: var(--c-red); }
-/* A run older than a week: the age *is* the warning, so it is said in color rather than words */
+/* Stale means older than one week. */
 .jrow2.stale { color: var(--c-red); }
 .jedit { position: absolute; right: 6px; background: none; border: none; color: var(--text-2); padding: 4px; flex: none; display: inline-flex; bottom: 6px; border-radius: var(--r-xs); }
 .jedit:hover { color: var(--accent); background: var(--fill-hover); }
@@ -184,13 +174,10 @@
 .tb-job { min-width: 0; max-width: clamp(110px, 16vw, 320px); margin-right: 6px; font-size: var(--text-title); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .btn.mode-btn { font-weight: 600; padding: 0 12px; letter-spacing: 0; }
 .tb-run { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
-/* Everything that stands beside a run rather than being one. Pinned right by the auto margin,
-   which keeps working per line — on a narrow window the pair drops to its own row, still
-   right-aligned. */
+/* Keep secondary actions right-aligned even when they wrap. */
 .tb-side { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .toolbar .autoscan-btn { min-width: 0; max-width: min(280px, calc(100vw - 24px)); }
 .autoscan-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Wrap-tolerant: the segments reflow instead of tearing mid-number */
 .stats {
   display: flex;
   flex-wrap: wrap;
@@ -201,20 +188,13 @@
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-sm);
 }
-/* One count and its icon. Zeros recede by color rather than alpha — the number still has to be
-   readable to say "nothing of this kind". */
 .st { display: inline-flex; gap: 3px; align-items: center; }
-/* Neutral totals inherit .stats; executable result segments receive a result-type color. */
 .st b { font-weight: 600; color: var(--result-type-color, currentColor); }
 /* Must stay after .st b so zero remains muted regardless of result type. */
 .st.zero, .st.zero b { color: var(--text-3); }
 
 .pathline { display: flex; flex-direction: column; gap: 6px; padding: 9px 14px 7px; border-bottom: 1px solid var(--border); font-size: var(--fs-sm); min-width: 0; }
-/* The two roots are the primary content of this row. A grid, not a flex row: wide = one line
-   with the two inputs splitting the free space symmetrically; narrow = the same DOM re-flows
-   into two lines, each root getting the full width (the swap button stays on the source line).
-   Below ~36 characters per side, side-by-side paths stop being readable — that is the
-   breakpoint, nothing magic. */
+/* Stack roots when each path would have fewer than about 36 visible characters. */
 .prow {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto auto minmax(0, 1fr) auto;
@@ -261,7 +241,6 @@
 .root-edit-actions .root-action.save { border-color: var(--accent); color: var(--accent); }
 .root-save-error { color: var(--c-red); font-size: var(--fs-sm); }
 .pwarn { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); padding-left: 2px; }
-/* The icon sits on the text's line rather than above it — these are one-line remarks, not headings */
 .vwarn, .vnote, .vok { display: flex; align-items: center; gap: 4px; }
 .vwarn { color: var(--c-orange); }
 .vnote { color: var(--text-2); }
@@ -279,8 +258,7 @@
 @media (max-width: 760px) {
   .compare-workspace-notice { align-items: flex-start; flex-direction: column; }
 }
-/* A target selector occupies its own row under the target. Bound its track so long roots
-   cannot widen either input. */
+/* Bound the selector track so long roots cannot widen either input. */
 .target-sel {
   grid-column: 6 / -1; justify-self: start; min-width: 0; max-width: min(100%, 300px);
   background: var(--surface); color: var(--text-1); border: 1px solid var(--accent);
@@ -294,7 +272,6 @@
   display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 7px;
   background: var(--fill-toolbar); border: 0; border-radius: var(--radius-segment);
   color: var(--text-1); font-size: var(--text-small); transition: border-color 0.12s, background 0.12s;
-  /* A pill wider than the row shrinks and ellipsizes its value rather than overflowing the window */
   min-width: 0; max-width: 100%;
 }
 .cfgpill:hover:not(:disabled) { background: var(--accent-soft); }
@@ -307,8 +284,7 @@
 }
 .lp-head { max-height: calc(100% - 70px); overflow-y: auto; flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .lp-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); letter-spacing: 0.8px; }
-/* Native select / input take no theme of their own — under a light scheme an unstyled control is
-   white-on-white against the panel, so both get the same token treatment as every other field */
+/* Native light-theme controls can render white on white without explicit field colors. */
 .lp-head select, .lp-head input {
   background: var(--bg); color: var(--text-1);
   border: 1px solid var(--border-strong); border-radius: var(--r-sm);
@@ -359,16 +335,10 @@
 .status.err { color: var(--c-red); }
 .status.ok { color: var(--c-green); }
 .statusmsg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0; }
-/* Shrinkable with an ellipsis (the full line lives in the tooltip): on a narrow window the
-   counts and the status message share the squeeze instead of the right end running off screen.
-   Always rendered, even when empty — it carries the margin-left:auto that pushes the zoom
-   stepper over, and dropping the element would let the stepper slide back to the left. */
+/* Keep empty counts mounted. Their auto margin positions the zoom stepper. */
 .counts { margin-left: auto; color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* A filter having swallowed a whole tree is the one entry in that line that is a warning rather
-   than a statistic */
 .count-warn { color: var(--c-orange); }
-/* Zoom stepper. The webview scales natively (the same mechanism as Ctrl +/- in a browser), so
-   borders and layout scale with the text instead of the type drifting out of its boxes. */
+/* Native webview zoom scales text and geometry together. */
 .zoombox { display: flex; align-items: center; gap: 2px; flex: none; }
 .zoombox .zbtn {
   display: inline-flex; align-items: center; justify-content: center;

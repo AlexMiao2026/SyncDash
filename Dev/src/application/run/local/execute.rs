@@ -11,8 +11,7 @@ pub fn run_local_job(
     do_apply: bool,
     verbose: bool,
 ) -> std::io::Result<(u64, u64, u64, u64)> {
-    // 1:N (the original requirement): one source → each target compared and executed independently.
-    // One plan and one run log per target; source-side hashing is absorbed by the cache (in the fast tier, near-zero reads from the second target on).
+    // Each target gets an independent plan and run log. Source hashes can be reused.
     job.validate()
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
     let multi = job.targets.len() > 1;

@@ -1,9 +1,5 @@
-//! L1 on-disk state that outlives a single run.
-//!
-//! `settings` is app-level configuration, `trash` the local recycle store and its retention,
-//! `version` the per-root version history, `hashcache` and `mtimefix` the two per-root tables the
-//! scanner and the applier hand each other. All of them are best-effort: failing to record
-//! something must never fail the sync itself.
+//! Persistent configuration, recovery stores and scanner tables outlive individual runs. Scan and
+//! Apply share hash and timestamp corrections.
 
 pub(crate) mod atomic;
 pub mod hashcache;

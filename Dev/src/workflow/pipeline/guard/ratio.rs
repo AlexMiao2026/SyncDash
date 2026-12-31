@@ -1,7 +1,5 @@
-//! The deletion-share observation. A plan that deletes most of a root is far more often a wrong
-//! filter, a swapped source and target, or an unmounted share than an intended mass delete — so it
-//! is stated prominently and the review panel colors it. It does not withhold the run: the operator
-//! reading the panel is the one who knows which of those it is.
+//! A wrong filter, reversed roots or an unmounted share can resemble an intentional mass deletion.
+//! Report the share for review.
 
 use super::stats::SideStats;
 use super::Guards;
@@ -47,7 +45,6 @@ mod tests {
     use super::super::Guards;
     use super::*;
 
-    /// The share is evidence for the operator, not a decision the engine makes for them.
     #[test]
     fn a_mass_deletion_is_reported_without_withholding_the_run() {
         let side = SideStats {

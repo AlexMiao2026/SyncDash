@@ -6,12 +6,8 @@ use crate::job::model::Job;
 // This is the schema number in the v2 configuration hash domain.
 const HASH_SCHEMA: u32 = 4;
 
-/// Stable identity of one effective job configuration.
-///
-/// Hash the migrated, current-schema `Job` value rather than the TOML bytes on disk: formatting,
-/// comments, and key order are not configuration changes, while every field the engine can observe
-/// is. `job_id` is registry metadata rather than engine policy, so it is cleared before encoding.
-/// The domain prefix versions this canonical encoding independently of the job-file schema.
+/// Hash the effective configuration independently of TOML formatting, registry ID and file schema.
+/// The domain prefix versions the canonical encoding.
 pub fn config_revision(job: &Job) -> Result<String, String> {
     for (field, value) in [
         ("min_free_pct", job.min_free_pct),

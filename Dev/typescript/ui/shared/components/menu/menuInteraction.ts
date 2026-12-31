@@ -14,8 +14,7 @@ export function moveMenuFocus(
   event: ReactKeyboardEvent<HTMLElement>,
   panel: HTMLElement,
 ): boolean {
-  // Vertical only: ArrowLeft/ArrowRight stay free for submenu traversal even though the shared
-  // index helper understands them.
+  // Reserve horizontal arrows for submenu traversal.
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return false;
   const menuItems = directMenuItems(panel);
   const currentIndex = menuItems.indexOf(document.activeElement as HTMLElement);
@@ -47,7 +46,6 @@ export function useOutsidePointerDismissal(
     };
     document.addEventListener('mousedown', handleMouseDown);
     return () => document.removeEventListener('mousedown', handleMouseDown);
-    // `inside` is a fresh array literal each render; the refs inside it are stable, which is what
-    // actually matters, so it is deliberately not a dependency.
+    // Only the wrapper array changes each render. Its refs are stable.
   }, [open]);
 }

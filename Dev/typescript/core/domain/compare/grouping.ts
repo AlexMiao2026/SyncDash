@@ -1,17 +1,11 @@
-// Display order for the diff table: which rows, in what sequence, under which directory nodes.
-//
-// runScope.ts decides membership and returns plan order. This file is the only display sequencer: it
-// builds a directory trie, sorts rows and sibling folders, and flattens the result for the virtual
-// table. Apply deliberately ignores this order because directory deletion must follow its children.
+// Display order is independent of Run Scope. Apply keeps engine order so children precede directory deletion.
 
 import { relativePathBaseName } from '#core/shared/format.ts';
 import { owningFolderOf, ROOT_FOLDER_PATH } from './folders.ts';
 import { effectiveOperation, keySpec, isExecutableOperation, resolutionSteps, sortValue, type Resolutions } from './plan.ts';
 import type { PlanDto, Sort } from './plan.ts';
 
-/// One rendered line. Normal rows stay bare plan indices: at hundreds of thousands of operations,
-/// allocating an object per file would erase much of the virtual table's memory saving. Folder
-/// rows are few enough to carry their presentation and subtree-range metadata.
+/// Use bare indices to avoid a presentation object per file in large plans.
 export type RowSpec =
   | number
   | {
@@ -19,8 +13,7 @@ export type RowSpec =
     /// Stable full relative path. Empty string is the first-class root-level result bucket.
     folderPath: string;
     depth: number;
-    /// The folder's descendants occupy one range in PlanLayout.displayOrder. This lets a parent checkbox
-    /// address its whole in-scope subtree without copying every descendant index onto every ancestor.
+    /// One contiguous subtree range supports recursive selection without duplicating indices per ancestor.
     start: number;
     end: number;
     count: number;
@@ -28,10 +21,8 @@ export type RowSpec =
     bytes: number;
   };
 
-/// The first `directCount` entries of a subtree's range are its own operations. Aggregates cover the
-/// complete in-scope subtree. The synthetic forest root is not represented. A root-path node is
-/// shown only when root-level files exist and remains a sibling of real top-level folders, rather
-/// than becoming a select/collapse handle for the whole tree.
+/// Direct rows precede descendants. Aggregates cover the in-scope subtree.
+/// Root-level files form a sibling of top-level folders. The synthetic root stays hidden.
 export interface FolderNode {
   path: string;
   depth: number;
@@ -67,8 +58,7 @@ export interface LayoutInput {
   sort: Sort | null;
 }
 
-/// Ranks two entries by precomputed keys. A missing side sorts last in both directions, while the
-/// caller supplies a stable plan-order tie-break.
+/// Missing sides sort last in both directions. The caller breaks ties in plan order.
 type Rank = (left: number, right: number) => number;
 
 function numericRank(
@@ -97,11 +87,8 @@ function textRank(
   );
 }
 
-/// Rows in display order, plus a directory forest when tree grouping is on.
-///
-/// Explicit sorts are hierarchical: direct rows are sorted inside their folder, and child folders
-/// are sorted among their siblings using a fold over each complete subtree. Without a sort, first
-/// appearance in plan order remains the ordering contract.
+/// Sort direct rows within folders and siblings by subtree aggregates.
+/// Without an explicit sort, preserve first appearance in plan order.
 export function buildLayout(input: LayoutInput): PlanLayout {
   const { plan, reversedRows, inScopeIndices, grouped, sort } = input;
   const operationCount = plan.ops.length;
@@ -132,7 +119,6 @@ export function buildLayout(input: LayoutInput): PlanLayout {
 
   const roots: WorkFolder[] = [];
   const folderByPath = new Map<string, WorkFolder>();
-  // These per-folder buckets are scratch storage. Only displayOrder survives the build.
   const directByFolder: number[][] = [];
 
   const makeFolder = (
@@ -151,11 +137,9 @@ export function buildLayout(input: LayoutInput): PlanLayout {
     return node;
   };
 
-  /// Ensures every ancestor of `folderPath` exists exactly once. The empty path is intentionally a leaf
-  /// pseudo-folder for root files, never the parent of the real top-level nodes.
+  /// The empty path owns root files only. Real top-level folders are its siblings.
   const ensureFolder = (folderPath: string, firstPlanIndex: number): WorkFolder => {
-    // The dominant large-tree case is many files sharing one directory. Avoid splitting and
-    // rebuilding every prefix for every one of those rows after the node already exists.
+    // Reuse known directories to avoid rebuilding prefixes for each file.
     const exact = folderByPath.get(folderPath);
     if (exact) {
       if (firstPlanIndex < exact.firstPlanIndex) exact.firstPlanIndex = firstPlanIndex;
@@ -182,9 +166,7 @@ export function buildLayout(input: LayoutInput): PlanLayout {
     directByFolder[owner.id].push(index);
   }
 
-  // Folder sort aggregates are held once in compact parallel arrays. Keeping a descendant-index
-  // array on every ancestor would grow as rows x path depth on exactly the large trees that need
-  // virtualization most.
+  // Per-folder aggregates avoid duplicating descendant indices at every depth.
   const folderMissing = new Int8Array(sort ? directByFolder.length : 0);
   const folderNumber = new Float64Array(sort && !isText ? directByFolder.length : 0);
   const folderText: string[] = new Array(sort && isText ? directByFolder.length : 0);
@@ -194,8 +176,7 @@ export function buildLayout(input: LayoutInput): PlanLayout {
       ? textRank(folderMissing, folderText, sort.dir)
       : numericRank(folderMissing, folderNumber, sort.dir);
 
-  // Explicit postorder: VFS and long-path inputs can be thousands of directories deep, beyond the
-  // JavaScript call stack even though the path itself is valid for that backend.
+  // VFS paths can exceed JavaScript's recursion limit.
   const postorder: WorkFolder[] = [];
   const pending: WorkFolder[] = [...roots];
   while (pending.length > 0) {
@@ -274,8 +255,7 @@ export function buildLayout(input: LayoutInput): PlanLayout {
     || left.firstPlanIndex - right.firstPlanIndex
   ));
 
-  // One shared DFS order makes every subtree a compact range. It powers CSV order, recursive
-  // checkbox state, and rendering while storing each operation index only once.
+  // One DFS order keeps subtrees contiguous for CSV, selection and rendering.
   const displayOrder: number[] = new Array(inScopeIndices.length);
   let cursor = 0;
   const preorder: WorkFolder[] = [];
@@ -287,7 +267,6 @@ export function buildLayout(input: LayoutInput): PlanLayout {
     node.start = cursor;
     // Do not spread: a single flat directory can hold more rows than V8 accepts as call arguments.
     for (const index of directByFolder[node.id]) displayOrder[cursor++] = index;
-    // DFS makes the subtree contiguous, and count was already aggregated bottom-up.
     node.end = node.start + node.count;
     for (let childIndex = node.children.length - 1; childIndex >= 0; childIndex--) {
       preorder.push(node.children[childIndex]);
@@ -297,8 +276,7 @@ export function buildLayout(input: LayoutInput): PlanLayout {
   return { displayOrder, folderTree: roots };
 }
 
-/// Flattens the directory forest into the virtual table's line list. Collapsing one node suppresses
-/// both its direct rows and every descendant node, while leaving check state and display order intact.
+/// Collapse hides a whole subtree without affecting check state or display order.
 export function flattenLayout(layout: PlanLayout, collapsed: ReadonlySet<string>): RowSpec[] {
   if (!layout.folderTree) return layout.displayOrder;
   const rows: RowSpec[] = [];
@@ -324,7 +302,6 @@ export function flattenLayout(layout: PlanLayout, collapsed: ReadonlySet<string>
   return rows;
 }
 
-/// Every currently shown directory key, recursively, for collapse/expand-all and stale-state checks.
 export function layoutFolderPaths(layout: PlanLayout): string[] {
   if (!layout.folderTree) return [];
   const folderPaths: string[] = [];

@@ -29,14 +29,8 @@ interface ConfirmSheetProps {
 export function ConfirmSheet(props: ConfirmSheetProps) {
   const { job, totals, reviewState, onCancel, onConfirm, onReviewAgain } = props;
   const blocked = reviewState.review?.status === 'blocked';
-  // The deletion share is the engine's rule, recomputed here over the reviewed rows so the sheet
-  // can mark the row before the preflight answers: `delete` rows only, per side, against that
-  // side's own snapshot entry count. The engine checks each side on its own and can raise two
-  // findings, so each flagged side gets its own caption naming itself. It colors the row and names
-  // the numbers; it never decides whether Apply may run.
-  //
-  // These two visual hints use the displayed target total. The engine also
-  // checks combined updates and deletes against each side independently.
+  // Update and move hints use the target total. The engine checks combined updates and deletes per side.
+  // Deletion hints match per-side checks. All highlighting is advisory.
   const updateIsHigh = planShareIsHigh(totals.updateCount, totals.targetEntries, job.max_delete_ratio);
   const moveIsHigh = planShareIsHigh(totals.moveCount, totals.targetEntries, job.max_delete_ratio);
   const flaggedDeletions = flaggedDeletionSides(totals, job.max_delete_ratio);

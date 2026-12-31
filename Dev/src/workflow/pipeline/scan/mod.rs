@@ -1,18 +1,7 @@
-//! scan: walk a root and produce a snapshot table — the first of the three stages.
-//!
-//! Two lanes sit behind one entry point. A backend with a retained `LocalRoot` takes the platform
-//! metadata walker and rayon fast path; anything else takes the generic VFS lane. The split is
-//! which primitives are available, not how far away the bytes are: an OS-mounted SMB root is local.
-//!
-//! Both speak the same filter contract and the same exclusion accounting, and both emit the same
-//! events; the difference is only how bytes are reached.
-//!
-//! Content evidence is blake3, cached by `(path, size, mtime)` in `store::hashcache` so an
-//! unchanged tree is not re-read. `digest` holds the sampled variant used by the fast tier.
-//!
-//! What the lanes may not each decide for themselves lives here rather than in either of them:
-//! `model` owns the row under construction and the evidence label it becomes, `state` owns how the
-//! acceleration tables are read, and `evidence_tier` owns the header's tier.
+//! A retained `LocalRoot` selects platform traversal and Rayon even for OS-mounted shares. Other
+//! roots stream through the VFS. Both lanes share filters, exclusion counts, events and `(path,
+//! size, mtime)` hash-cache rules. `model` classifies observations, `state` interprets cached data
+//! and `evidence_tier` labels snapshots.
 
 pub mod digest;
 pub mod local;
@@ -30,13 +19,8 @@ use local::scan_local_root_impl;
 use metrics::ScanMetrics;
 use vfs::scan_vfs;
 
-/// The evidence tier a scan actually ran at, from the two facts that decide it.
-///
-/// One mapping, three readers: both lanes stamp it into `TableHeader.evidence`, and
-/// `run::evidence_label` renders the same decision for the archive check and for the peer lane's
-/// `--evidence` argument. `sampled` is passed rather than read off `ScanOptions` because the
-/// generic lane may have been forced down a tier by a backend that cannot do ranged reads; the
-/// header has to record what ran, not what was asked for.
+/// Use the actual tier for snapshot headers, archives and peer `--evidence`. Backends without
+/// ranges force full reads despite a sampling request.
 pub fn evidence_tier(hash: bool, sampled: bool) -> TableEvidence {
     if !hash {
         TableEvidence::None
@@ -95,13 +79,12 @@ fn scan_local_path(
 
 pub struct ScanOptions {
     pub hash: bool,
-    /// Sampled evidence: files ≥4MB are not read whole but get a sampled digest (size + blake3 of 256KB at head/middle/tail);
-    /// its typed observation keeps it strictly apart from a full hash. Files <4MB are hashed in full. Cloud placeholders hydrate
-    /// only those three windows. Not a byte-for-byte equality proof —— the escalation rule (same digest, different mtime → full rehash) backstops it.
+    /// For files ≥4 MiB, hash size plus three 256 KiB windows at head, midpoint and tail. Smaller
+    /// files use full hashes. Sampling limits placeholder reads but cannot prove equality.
+    /// Escalation can rehash matching samples with divergent mtimes.
     pub sampled: bool,
-    /// Whether to trust the (path,size,mtime) cache. **The ladder's decisive axis**:
-    /// fast/balanced = true (only the changed surface is really read; the unchanged surface is cache memory);
-    /// standard/paranoid = false (every file is really read this run —— "identical ✓" is measured now, not remembered).
+    /// Fast and balanced reuse `(path, size, mtime)` digests. Standard and paranoid read fresh
+    /// content.
     pub use_cache: bool,
     /// symlinks="direct": record the link itself (its target string); otherwise symlinks are ignored
     pub symlinks_direct: bool,
@@ -147,11 +130,8 @@ pub fn scan_ctx(
     scan_local_path(root, opt, None, Some((ctx, stage)))
 }
 
-/// Route a root to the right scan lane: a local (or locally-translated) root keeps the
-/// platform-native local fast path; everything else runs the generic VFS lane. Both lanes speak
-/// the same filter contract and the same exclusion accounting —
-/// `both_lanes_produce_the_same_table_for_the_same_tree` scans one tree through both and compares
-/// the tables entry for entry.
+/// Select the native walker when a local handle exists. Both lanes must produce equivalent tables
+/// and exclusion counts.
 pub fn scan_root(
     vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     opt: &ScanOptions,
@@ -167,9 +147,8 @@ pub fn scan_root(
                 Some((ctx, stage)),
                 vfs.caps().max_parallel_streams,
             )?;
-            // The local lane used to leave this empty, which meant a table could not say whether
-            // its root was a disk on this machine or a share on another — the very fact that
-            // decides where its deletions were preserved.
+            // Mounted shares can use the local walker but need a different preservation
+            // destination.
             snap.header.vfs = Some(vfs_note(vfs.as_ref()));
             Ok(snap)
         }
@@ -177,13 +156,8 @@ pub fn scan_root(
     }
 }
 
-/// The local lane's refusal when the root itself cannot be read.
-///
-/// It is one sentence in one place because the alternative — returning the bare I/O error — lets an
-/// unreachable root arrive at compare as an empty table, and an empty table is a mass deletion. The
-/// caller's error `kind()` is preserved so a retry can still classify the failure. The generic lane
-/// refuses on the same grounds through `vfs::discovery`, which cannot separate the root from any
-/// other unreadable directory and so reports both with its half-table sentence.
+/// An unreadable root must never yield an empty table because mirror would delete the other tree.
+/// Preserve the error kind for retries.
 pub(crate) fn root_unreadable_error(root: &Path, error: std::io::Error) -> std::io::Error {
     std::io::Error::new(
         error.kind(),
@@ -194,11 +168,7 @@ pub(crate) fn root_unreadable_error(root: &Path, error: std::io::Error) -> std::
     )
 }
 
-/// A snapshot's self-description, written by both lanes so they cannot drift.
-///
-/// `sampled` is passed rather than read off `opt` because the generic lane may have been forced
-/// down a tier by a backend that cannot do ranged reads; the note has to record what ran, not
-/// what was asked for.
+/// Both scan lanes record the backend's observed capabilities.
 pub(crate) fn vfs_note(vfs: &dyn crate::fs::vfs::Vfs) -> crate::model::table::VfsNote {
     let caps = vfs.caps();
     crate::model::table::VfsNote {

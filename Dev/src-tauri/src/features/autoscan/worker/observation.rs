@@ -22,8 +22,7 @@ pub(in crate::features::autoscan) fn mark_shared_inactive(
     shared: &mut AutoScanShared,
     detail: impl Into<String>,
 ) -> AutoScanStatusDto {
-    // Preserve generation, ticket cursor, and bound display identity as an orderable tombstone.
-    // Only the never-started controller uses the all-zero inactive snapshot.
+    // Retain generation, ticket and identity to order late events. Only a never-started monitor is all zeros.
     shared.status.active = false;
     shared.status.detail = detail.into();
     shared.ticket = AutoScanTicketLifecycle::Idle;
@@ -105,9 +104,8 @@ pub(super) fn publish_trigger(
         let _ = app.emit_to(MAIN_WINDOW_LABEL, "autoscan-status", snapshot);
         return false;
     }
-    // Dirty the executable evidence before any trigger or stopped-status event is observable.
-    // `with_fresh_execution_eligibility` uses the same repository lock, so final Apply reservation
-    // either precedes this observation or fails; an Apply review issued first is revoked below.
+    // Dirty evidence before publishing status. Apply reserves under the same repository lock,
+    // so it must reserve first or fail. Revoke any earlier review below.
     let verification = match begin_observed_trigger(binding, execution) {
         Ok(verification) => verification,
         Err(error) => {
@@ -163,8 +161,7 @@ pub(super) fn publish_trigger(
         if !shared.status.active || shared.status.generation != observation.generation {
             false
         } else {
-            // New work supersedes any completed, claimed, or authorized predecessor before the event
-            // becomes observable. A missed event is recoverable from this exact status snapshot.
+            // Supersede prior tickets before delivery so the status snapshot can recover missed events.
             shared.status.latest_ticket_id = observation.ticket_id;
             shared.status.job_name = Some(trigger.job_name.clone());
             shared.status.mode = Some(observation.mode.into());

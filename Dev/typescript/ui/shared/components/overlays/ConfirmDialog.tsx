@@ -13,8 +13,7 @@ export function ConfirmDialog({ title, message, action, onCancel }: {
   action: ConfirmAction;
   onCancel: () => void;
 }) {
-  // A destructive confirmation opens with Cancel focused, so Enter never carries out the
-  // destruction the dialog exists to question. A disabled action cannot be the safe default either.
+  // Focus Cancel for destructive or disabled actions so Enter cannot trigger them.
   const dangerConfirmation = action.danger && !action.disabled;
   return (
     <Sheet

@@ -1,8 +1,5 @@
-//! VFS error taxonomy. The load-bearing distinction is `Transient` vs `NotFound`:
-//! a dropped connection reported as "file gone" turns into a reverse delete on the
-//! next compare — the one failure mode this tool exists to never have. Backends must
-//! only return `NotFound` after confirming absence (for protocols where a missing-file
-//! error is ambiguous, that means listing the parent and checking the name is really gone).
+//! A dropped connection mistaken for `NotFound` can trigger a reverse deletion. Confirm ambiguous
+//! protocol errors against the parent listing or return `Transient`.
 
 use std::fmt;
 
@@ -123,12 +120,9 @@ impl std::error::Error for VfsError {
 impl From<std::io::Error> for VfsError {
     fn from(e: std::io::Error) -> VfsError {
         use std::io::ErrorKind as K;
-        // Windows raw codes that std leaves as `Uncategorized` — measured, not assumed:
-        // a file held with share_mode(0) (what Word, Excel, Outlook and a running .exe do)
-        // fails delete, rename *and* read with kind()==Uncategorized, raw 32. Left in the
-        // default arm it lands in `Io`, i.e. "a real local failure"; it is in fact the most
-        // common transient condition on Windows and succeeds on the next run. 1314 is the
-        // symlink privilege, which is not transient but is a specific, actionable refusal.
+        // Windows share_mode(0) was observed to block reads, deletes and renames with raw 32
+        // (`Uncategorized`), a transient sharing violation. Code 1314 indicates missing symlink
+        // privilege.
         #[cfg(windows)]
         if let Some((kind, hint)) = match e.raw_os_error() {
             Some(17) => Some((VfsErrorKind::CrossDevice, "source and destination are on different volumes")),
@@ -159,20 +153,11 @@ impl From<std::io::Error> for VfsError {
                 source: Some(Box::new(e)),
             };
         }
-        // The Darwin counterpart of the block above: errnos std does not give a distinct
-        // ErrorKind, where the difference is actionable.
-        //
-        // **EPERM is deliberately not classified here.** It is the errno a TCC denial produces —
-        // ~/Desktop, ~/Documents, an external volume — but it is equally the errno for chmod of a
-        // file you do not own, a sticky directory, and a `chflags uchg` file. Asserting "grant Full
-        // Disk Access" on every EPERM would be a guess, and a wrong one often enough to send the
-        // user after a checkbox that is not the problem. It stays PermissionDenied via the shared
-        // match, with Privacy & Security offered as *one* possibility in the wording.
+        // Keep EPERM under PermissionDenied. TCC, ownership, sticky directories and immutable
+        // flags can all cause it, so mention Privacy & Security only as a possibility.
         #[cfg(target_os = "macos")]
         if let Some((kind, hint)) = match e.raw_os_error() {
-            // ESTALE: a /Volumes share that dropped and remounted. The handle is dead, the volume
-            // is not — retrying is the correct response, and classifying it Io meant a network
-            // blip was reported as a permanent local failure.
+            // ESTALE after a share remount invalidates the handle. A retry can succeed.
             Some(70) => Some((VfsErrorKind::Transient, "the network volume was remounted and this handle is stale; it will be retried on the next run")),
             // EPERM, only where the shared match would already say PermissionDenied — this adds
             // the possibilities, it does not claim one.
@@ -189,9 +174,7 @@ impl From<std::io::Error> for VfsError {
             K::Unsupported => VfsErrorKind::Unsupported,
             K::DirectoryNotEmpty => VfsErrorKind::NotEmpty,
             K::Interrupted => VfsErrorKind::Cancelled,
-            // A volume mounted read-only (an NTFS external, a DMG, a Time Machine snapshot) is a
-            // permission problem, not an unclassified I/O one — every op against it will fail the
-            // same way, so it must read as a refusal rather than as bad luck.
+            // Read-only volumes reject every write, so retries cannot help.
             K::ReadOnlyFilesystem => VfsErrorKind::PermissionDenied,
             // A stale handle is the portable spelling of the ESTALE case above.
             K::StaleNetworkFileHandle => VfsErrorKind::Transient,
@@ -307,11 +290,7 @@ mod tests {
         assert!(v.detail.contains("remounted"), "{}", v.detail);
     }
 
-    /// EPERM must stay PermissionDenied and must **not** assert a cause. It is what a TCC denial
-    /// produces, and equally what a chflags-locked file, a sticky directory and a foreign-owned
-    /// file produce — naming Full Disk Access as the answer would send the user after the wrong
-    /// checkbox most of the time. The wording offers the possibilities; the classification does
-    /// not pick one.
+    /// EPERM alone cannot distinguish TCC from immutable flags, sticky directories or ownership.
     #[cfg(target_os = "macos")]
     #[test]
     fn eperm_offers_causes_without_claiming_one() {
@@ -329,8 +308,6 @@ mod tests {
         );
     }
 
-    /// A read-only volume (an NTFS external, a mounted DMG, a Time Machine snapshot) fails every
-    /// op the same way. That is a refusal, not bad luck.
     #[test]
     fn a_read_only_volume_reads_as_a_refusal() {
         let v: VfsError = std::io::Error::from(std::io::ErrorKind::ReadOnlyFilesystem).into();

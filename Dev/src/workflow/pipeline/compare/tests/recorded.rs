@@ -93,7 +93,6 @@ fn replay(name: &str, newly_blocked: u64) -> PlanStats {
         assert_eq!(measured, row_meta(&original, meta.as_ref()), "{}", op.path);
         match original.action {
             Action::Copy if original.hash.is_none() => {
-                // This build must never repeat the historical blind copy.
                 let file = file_at(&source, &op.path);
                 assert!(file.identity.is_unreadable());
                 assert!(!op.action.is_executable());

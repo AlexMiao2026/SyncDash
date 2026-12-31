@@ -1,11 +1,5 @@
-//! The lock ledger's on-disk format: its record bodies and its file-name grammar.
-//!
-//! This is a **user-visible format**, not an implementation detail. When a root is occupied the
-//! error names these files and tells the user to remove them by hand, so the grammar is part of
-//! the product's surface — renaming a component here breaks instructions people have already
-//! followed. `protocol` is versioned for the same reason.
-//!
-//! Pure: no `Vfs`, no threads, no I/O. Everything here can be checked without acquiring anything.
+//! Ledger record and filename formats are versioned and user-visible in manual recovery
+//! instructions. Decoding must require no lease or I/O.
 
 use serde::{Deserialize, Serialize};
 

@@ -51,19 +51,14 @@ fn slot() -> &'static Slot {
     CURRENT.get_or_init(|| std::sync::RwLock::new(None))
 }
 
-/// Install the "current run" sink; when the guard lands the sink is removed and the previous one restored.
-///
-/// **Must be RAII**: leaking the guard cross-contaminates the next run's log directory.
-/// The desktop's `RunLifecycle` permits one active-run lease and the CLI runs `run --all`
-/// sequentially, so a process-wide single slot is safe.
+/// Hold the guard for the run and drop it to restore the prior sink. A single process slot assumes
+/// the desktop's exclusive run lease and sequential CLI `run --all`.
 #[must_use = "the sink is removed the moment the guard lands — bind it to the run's lifetime"]
 pub struct SinkGuard {
     prev: Option<Arc<dyn ProgressSink>>,
 }
 
-/// The current sink, if any. `run::history::Recorder` uses it to thread the **existing** sink into its own
-/// MultiSink — capturing to file during a run is **layered on top of**, not a replacement for, what
-/// is already there: the StderrSink the CLI installs at process start must keep talking during apply.
+/// Recording must preserve the current sink so CLI stderr remains active during Apply.
 pub fn current() -> Option<Arc<dyn ProgressSink>> {
     slot().read().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -122,12 +117,8 @@ pub struct RunCtx {
 }
 
 impl RunCtx {
-    /// No-UI case: no cancel, no pause — every thin shim over an old signature uses this.
-    ///
-    /// Events go into the void, but **diagnostics do not**: the sink picks up the process's ambient
-    /// sink (the StderrSink the CLI installs at startup) and only falls back to NullSink when none is
-    /// installed. "No interface" does not mean "no need to talk" — this used to hard-code NullSink,
-    /// which is exactly how the mount-point warning during a CLI compare got lost.
+    /// Disable cancellation and pause while preserving ambient diagnostics, including CLI mount
+    /// warnings. Use `NullSink` only when no sink is installed.
     pub fn null() -> RunCtx {
         RunCtx {
             ctl: RunCtl::new(),
@@ -195,17 +186,8 @@ impl ApplyOutcome {
         (self.done, self.skipped, self.errors)
     }
 
-    /// Emit this run's one terminal event and return the outcome it reported.
-    ///
-    /// Every apply invocation has exactly one Summary, including failures that never reach
-    /// `Phase::Apply`. The progress window derives its running state from this boundary: without
-    /// it a refused run keeps spinning after the engine has already released the run slot.
-    ///
-    /// The rule lives on the type that owns the counters so both lanes must pass through it. It
-    /// was previously written out once per lane, which is one place too many for "exactly one".
-    ///
-    /// The cancellation fold is applied here rather than by the caller. `|=` makes it idempotent,
-    /// so a lane that already folded its own cancellation loses nothing.
+    /// Emit exactly one Summary per Apply, including refusals before `Phase::Apply`, so the
+    /// progress window stops. Folding cancellation again is idempotent.
     pub fn finish(mut self, ctx: &RunCtx, started: std::time::Instant) -> Self {
         self.cancelled |= ctx.ctl.cancelled();
         ctx.sink.emit(crate::model::event::ProgressEvent::Summary {

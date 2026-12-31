@@ -1,16 +1,5 @@
-//! Which side of an operation a Windows naming fault actually endangers.
-//!
-//! The gate runs twice by design — compare refuses a bad name at plan time so the user sees it as
-//! a conflict, and apply refuses it again at execution time so a hand-edited or stale plan cannot
-//! smuggle one through. Running it twice is correct. *Maintaining* it twice is not: the two copies
-//! computed the same three facts from the same inputs, and a name fault decides whether an
-//! operation can address or delete the wrong file, so a drift between them is a silent
-//! data-safety divergence.
-//!
-//! What is shared here is the decision. What is deliberately **not** shared is the wording: compare
-//! renders "(executing side)" into a conflict reason a user reads in the plan, apply renders
-//! "executing and reading" into a refusal string. Those are two different surfaces with two
-//! different audiences, and folding them together would change messages for no benefit.
+//! Compare flags unsafe Windows names as conflicts. Apply repeats the same decision for stale or
+//! imported plans. Keep diagnostics specific to each stage.
 
 use crate::foundation::names::WindowsNameFault;
 use crate::fs::vfs::NameRules;
@@ -68,16 +57,9 @@ impl HazardSides {
     }
 }
 
-/// Whether `fault` endangers the executing root, the reading root, or both, when the roots in
-/// question follow `against` naming rules.
-///
-/// Called once with `NameRules::Windows` (a refusal) and, by compare only, once with
-/// `NameRules::Unknown` (a note): a protocol that will not reveal the server's OS cannot prove the
-/// name is safe, and a warning is the honest answer rather than a refusal or a silent success.
-///
-/// A fault that merely makes a name hard to manage counts only where the operation *creates* it;
-/// a fault that changes which path is addressed counts wherever the name is used, because an
-/// operation can then report success against a different object.
+/// Refuse Windows hazards and warn during Compare for unknown server rules. Management faults
+/// matter only at creation. Address mangling endangers every read or mutation because it can
+/// succeed on another file.
 pub(crate) fn hazard_sides(
     fault: WindowsNameFault,
     roles: NameRoles,
@@ -183,7 +165,6 @@ mod tests {
         );
         assert!(!sides.any());
 
-        // The same call asked about Unknown rules is what compare uses to raise a note.
         let unknown = hazard_sides(
             WindowsNameFault::Mangled,
             NameRoles::of(&Action::Copy),

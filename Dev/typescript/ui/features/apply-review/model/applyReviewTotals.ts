@@ -18,10 +18,8 @@ export interface ApplyReviewTotals {
 }
 
 /**
- * The engine's own deletion-share inputs for one side, as `guard/ratio.rs` receives them from
- * `guard/mod.rs`: the `delete` rows executing on that side, against that side's own snapshot entry
- * count. `delete_dir` is not in the numerator because the engine keeps directory removals in a
- * separate field (`guard/stats.rs`) and never feeds them to the ratio.
+ * Match guard/ratio.rs by counting file deletions against the same side's snapshot entries.
+ * The engine records directory removals separately.
  */
 export interface DeletionSideTotals {
   side: 'source' | 'target';
@@ -76,9 +74,7 @@ export function summarizeApplyReview(
       } else if (operation.action === 'delete' || operation.action === 'delete_dir') {
         totals.deleteCount++;
         totals.deletionBytes += operation.size ?? 0;
-        // The share counts what the engine counts, and the engine keeps directory removals out of it.
-        // Reversal has already moved the row to the other side, exactly as `reverse_op` does before
-        // the engine splits its statistics by side.
+        // Reversals have already changed the executing side.
         if (operation.action === 'delete') deletesBySide[operation.side]++;
       }
     }
@@ -95,32 +91,15 @@ export function summarizeApplyReview(
 }
 
 /**
- * How much of what a side already holds a category of the run displaces.
- *
- * Measured against that side's entry count rather than the plan's own size: "1000 of 1000 rows are
- * deletes" says nothing on its own, while "1000 of 1200 entries" is the number that distinguishes a
- * deliberate cleanup from a wrong filter, a swapped source and target, or an unmounted share. The
- * count and the entries have to describe the same side, or the result is not a share of anything:
- * source-side deletes measured against the target's entries printed "900% of target deleted" for a
- * plan that deleted nothing on the target.
- *
- * Only pass a count of operations that displace existing data. A plain copy publishes onto a name
- * the target does not have, so it is not part of any share — counting copies here reported
- * "792350% of target" for a first mirror onto a near-empty disk, which is arithmetic rather than
- * information. Returns null when there is nothing to measure against, so a caller shows no share at
- * all rather than a made-up zero.
+ * Measure displaced entries against that side's snapshot. Copies create new names and do not count.
+ * Return null when there is no denominator.
  */
 export function planShare(count: number, entries: number): number | null {
   if (count <= 0 || entries <= 0) return null;
   return count / entries;
 }
 
-/**
- * Whether a category is large enough that the review panel should color it.
- *
- * A threshold outside (0, 1) is the job switching the highlight off, matching how the engine reads
- * the same number. This marks a row for attention; it never withholds the run.
- */
+/** Thresholds outside (0, 1) disable this advisory highlight. */
 export function planShareIsHigh(
   count: number,
   entries: number,
@@ -136,14 +115,7 @@ export function formatPlanShare(count: number, targetEntries: number): string {
   return share === null ? '' : `${Math.round(share * 100)}% of target`;
 }
 
-/**
- * Every deletion side over the mark, in the order the engine checks them, and empty when neither is.
- *
- * `guard/mod.rs` runs its per-side check twice and can raise two independent findings, so this
- * returns both rather than choosing between them: naming only the larger share dropped a fact the
- * engine had already stated in the same sheet's warning list. Which side is being emptied is part of
- * the statement — a sync plan can delete most of the source while the target loses nothing.
- */
+/** Preserve both findings in engine order when both sides exceed the threshold. */
 export function flaggedDeletionSides(
   totals: ApplyReviewTotals,
   threshold: number,

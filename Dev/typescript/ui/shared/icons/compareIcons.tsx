@@ -6,8 +6,7 @@ import type { ResultType, ActionDirection } from '#core/domain/compare/plan.ts';
 export const RESULT_TYPE_ICON: Record<ResultType, ReactNode> = {
   copy: <Copy size={12} />,
   update: <Pencil size={12} />,
-  // Not MoveRight: the direction arrow sits immediately to its left, and two arrows side by side
-  // read as one confused glyph. The corner arrow says "relocated" and is used nowhere else.
+  // Use a corner arrow to distinguish moves from the adjacent direction arrow.
   move: <CornerUpRight size={12} />,
   delete: <Trash2 size={12} />,
   conflict: <Zap size={12} />,

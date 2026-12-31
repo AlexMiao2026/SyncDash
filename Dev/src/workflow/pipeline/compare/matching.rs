@@ -1,7 +1,4 @@
-//! How two entries are judged the same file, and how a path becomes a comparison key.
-//!
-//! The key folding is the cross-platform part: macOS writes NFD, Windows NFC, and the same file
-//! typed on either machine has to land in the same bucket or every path looks like a rename.
+//! Normalize NFC and NFD to one comparison key to avoid false cross-platform renames.
 
 pub(super) mod moves;
 pub(super) mod name_rules;
@@ -23,12 +20,8 @@ pub(crate) fn files_equal(a: &ObservedEntry, b: &ObservedEntry, win_ms: i64) -> 
     let (Some(a), Some(b)) = (a.as_file(), b.as_file()) else {
         return false;
     };
-    // Evidence that was asked for and not obtained must never resolve to "equal". The size+mtime
-    // line below is the *intended* judgment when hashing was not requested; reaching it because a
-    // read failed is a silent downgrade, and it is the one direction that loses data — a file whose
-    // content changed under a preserved size and mtime would be declared identical forever.
-    // Answering "not equal" here is the safe half; the decision sites turn it into a Conflict so it
-    // is not merely re-copied every run.
+    // Size and mtime suffice only when hashing was never requested. A failed read must become a
+    // conflict even if both metadata fields match.
     if a.identity.is_unreadable() || b.identity.is_unreadable() {
         return false;
     }
@@ -96,16 +89,9 @@ pub(super) fn generation_of(
     previous.map_or(Generation::New, |index| Generation::Known(index + 1))
 }
 
-/// The subtrees excluded on both sides, folded to comparison keys.
-///
-/// A scan that could not read a directory records it rather than aborting, which leaves that
-/// directory in the table with zero children. Zero children is indistinguishable from "children
-/// deleted", so every decision site has to be blind to those paths — on *both* sides, not just the
-/// side that could not read them, because the whole risk is the other side's copies being planned
-/// away against evidence nobody gathered.
-///
-/// A separate scope for colliding spellings keeps those subtrees out of planning and identical
-/// pages without counting them as scan errors.
+/// Suppress unread subtrees on both sides by folded key. An unread directory can appear empty and
+/// trigger false deletions. Track spelling collisions separately so they affect neither planning
+/// nor identical pages and never count as scan errors.
 pub(crate) struct PathScope {
     prefixes: Vec<String>,
     case_insensitive: bool,

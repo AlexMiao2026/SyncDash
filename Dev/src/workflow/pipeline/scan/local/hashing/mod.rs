@@ -1,5 +1,3 @@
-//! Bounded parallel content-evidence collection over discovered local files.
-
 pub(super) mod reader;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,11 +14,7 @@ pub(super) struct HashOutcome {
     pub errors: u64,
 }
 
-/// Where one collection pass reports what it is doing.
-///
-/// The three travel together because they are only meaningful together: the phase stream places an
-/// event in the run, the callback drives the legacy CLI meter, and `side` is what tells a reader
-/// which root a hash error happened on.
+/// Keep the legacy CLI meter and phase events associated with the root that produced each error.
 pub(super) struct ScanReporting<'a, 'phase> {
     pub phase: Option<&'a crate::obs::progress::PhaseProgress<'phase>>,
     pub callback: Option<ProgressFn<'a>>,

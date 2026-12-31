@@ -1,8 +1,4 @@
-//! Reading and staged writing against a retained root handle.
-//!
-//! Named to match the sibling backends: `smb/staged.rs`, `ftp/staged.rs`, `sftp/staged.rs` all own
-//! the same responsibility for their protocol. A staged write is published by rename, so a reader
-//! sees either the previous content or the complete new content and never a partial file.
+//! Publish by rename under the retained root so readers never see a partial file.
 
 use super::super::error::VfsResult;
 use super::super::{CommitReport, ReadStream, WriteHint, WriteStaged};

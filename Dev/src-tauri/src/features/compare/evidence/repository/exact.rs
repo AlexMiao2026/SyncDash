@@ -15,9 +15,7 @@ impl CompareResultRepository {
         self.load_exact_locked(&mut store, identity)
     }
 
-    /// The exact result, or the one refusal that explains its absence. Every caller that cannot
-    /// proceed without the evidence goes through here, so a forgotten or evicted result is always
-    /// reported the same way.
+    /// Report forgotten and evicted results consistently to callers that require evidence.
     pub(crate) fn require_exact(
         &self,
         identity: &CompareIdentity,

@@ -11,13 +11,10 @@ use super::super::model::result::RetainedCompareResult;
 use super::super::model::scope::CompareScope;
 use super::{CompareResultRepository, CompareWorkspaceJobState};
 
-/// The largest identical page a single request may materialize.
 const IDENTICAL_PAGE_LIMIT: usize = 2000;
 
 impl CompareResultRepository {
-    /// Keep the freshness lock through a short reservation edge, so a newer verification cannot
-    /// invalidate the result between the check and reservation. The callback must not call back
-    /// into this repository.
+    /// Hold the freshness lock through reservation. The callback must not reenter this repository.
     pub(crate) fn with_fresh_execution_eligibility<T>(
         &self,
         identity: &CompareIdentity,
@@ -52,8 +49,7 @@ impl CompareResultRepository {
         )
     }
 
-    /// One page of the rows this exact result judged identical. The page size is capped here
-    /// rather than at the caller, so no request can ask for the whole identical table at once.
+    /// Cap the page here so callers cannot materialize the entire identical table.
     pub(crate) fn identical_page(
         &self,
         identity: &CompareIdentity,

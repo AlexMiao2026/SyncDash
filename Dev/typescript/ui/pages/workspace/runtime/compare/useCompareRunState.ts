@@ -8,9 +8,7 @@ import type { StatusApi } from '#ui/shared/status/useStatus.ts';
 export function useCompareRunState(setStatus: StatusApi['setMessage']) {
   const [active, setActive] = useState(false);
   const [stages, setStages] = useState<CompareStage[]>([]);
-  /// Held in page state rather than only announced through the status line: the status line is one
-  /// slot that the next message overwrites, so an error raised at 30% of a five-minute scan was
-  /// gone long before the user could read it.
+  /// Keep scan errors after later messages replace the status line.
   const [faults, setFaults] = useState<CompareRunFaults>(NO_COMPARE_RUN_FAULTS);
   const [cancelling, setCancelling] = useState(false);
   // The 0.7/0.3 EMA prevents per-file size swings from dominating the compare rate.

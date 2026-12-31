@@ -1,8 +1,5 @@
-//! Metadata discovery over the `Vfs` trait, independent from content evidence collection.
-//!
-//! Engine-driven DFS rather than a backend-provided walker: the engine decides which directories
-//! are worth a round trip, so a pruned subtree costs none. The filter contract and the exclusion
-//! accounting are the local lane's, entry for entry — `scan::tests` compares the two tables.
+//! Prune before requesting children to avoid VFS round trips. Match local filtering and exclusion
+//! counts.
 
 use std::collections::HashSet;
 
@@ -15,11 +12,7 @@ use crate::store::mtimefix::MtimeCorrections;
 use super::super::model::PendingFile;
 use super::super::{state as rules, ScanOptions};
 
-/// What one traversal found, before any byte of content has been read.
-///
-/// Seven fields against the local lane's ten: iCloud eviction, dataless files, and their samples
-/// are properties of a local macOS filesystem, and a root reached over a protocol has no such
-/// state to report.
+/// Protocol scans cannot report local macOS eviction or dataless state.
 pub(super) struct VfsDiscovery {
     pub entries: Vec<ObservedEntry>,
     pub listings: Vec<crate::model::chunk::directory::Listing>,
@@ -51,17 +44,9 @@ fn validated(rel: &str) -> RootRelativePath {
     RootRelativePath::try_from(rel).expect("every queued rel was validated when it was discovered")
 }
 
-/// Walk the whole root, recording what it was not allowed to see.
-///
-/// The error discipline matches the local lane entry for entry. An entry-level NotFound is a scan
-/// race (counted and sampled, like local walk errors). A directory-level Transient/Auth/Protocol
-/// failure is *unread*, not absent: the subtree is named in `unread_paths` so compare suppresses
-/// it on both sides, because a table that recorded such a directory with zero children would make
-/// its real contents read as deletions. Only an unreadable root still aborts — there is no
-/// evidence left to suppress against.
-///
-/// `sampled` is the tier that will actually run rather than `options.sampled`; see
-/// `scan::state::reusable_cached_digest` for why a cache row is judged against it.
+/// Count and sample vanished entries. Mark unread directories for suppression on both sides and
+/// abort if the root is unreadable. Check cache entries against the actual `sampled` tier, which
+/// can differ from `options.sampled`.
 pub(super) fn discover(
     vfs: &std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     options: &ScanOptions,
@@ -187,7 +172,7 @@ pub(super) fn discover(
                         if pass || child_might_match {
                             stack.push(rel);
                         } else {
-                            found.excluded_dirs += 1; // whole subtree pruned — and never even listed
+                            found.excluded_dirs += 1;
                         }
                     }
                     VfsEntryKind::Symlink => {

@@ -39,8 +39,7 @@ pub(super) fn set_aside_directory() -> RootRelativeDir {
     RootRelativeDir::new(SET_ASIDE_DIRECTORY_NAME).expect("constant set-aside directory is valid")
 }
 
-/// The `attempt`-th name for a set-aside artifact; later attempts exist only so that setting a
-/// result aside never replaces one set aside earlier under the same ID.
+/// Retry names to preserve earlier artifacts with the same result ID.
 pub(super) fn set_aside_path(result_id: &str, attempt: u32) -> std::io::Result<RootRelativePath> {
     validate_result_id(result_id)?;
     let name = if attempt == 0 {

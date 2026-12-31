@@ -1,7 +1,5 @@
-//! TOML codec, ordered schema migrations, registered-job lookup, and atomic mutations.
-//!
-//! The registry serializes all job-directory mutations through one advisory lock. File decoding is
-//! separate from registry identity materialization so direct-path CLI reads never mutate a file.
+//! One advisory lock serializes registry mutations. Direct-path CLI reads decode without
+//! persisting identity.
 
 mod codec;
 mod migration;

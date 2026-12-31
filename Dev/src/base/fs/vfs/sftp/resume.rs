@@ -366,10 +366,8 @@ async fn open_existing_stage(
     Ok((file, identity))
 }
 
-// AsyncWrite can return before the server acknowledges a packet. Limit each
-// request ourselves, even when a server offers larger writes. Retain everything
-// that could still be outstanding plus an overlap with acknowledged data.
-// This avoids forcing an expensive remote fsync at every checkpoint.
+// `AsyncWrite` can precede acknowledgment. Bound packets and retain all possible outstanding bytes
+// plus acknowledged overlap to avoid remote fsync per checkpoint.
 const PACKET: usize = 256 * 1024;
 const OUTSTANDING: usize = super::handshake::IN_FLIGHT_WRITES * PACKET;
 

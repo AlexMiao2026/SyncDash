@@ -1,5 +1,3 @@
-//! Low-level identity checks, claims, rollback, and commit reports for file transactions.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::foundation::names::TEMP_PREFIX;

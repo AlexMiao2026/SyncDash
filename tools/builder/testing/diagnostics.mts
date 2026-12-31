@@ -1,5 +1,4 @@
-// The synchronous inventory parsers need stdout only. Spool both streams independently so
-// even an oversized discovery result can be diagnosed without repeating its command.
+// Spool streams separately so oversized discovery output can be diagnosed without rerunning it.
 import { spawnSync } from 'node:child_process';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { constants } from 'node:os';

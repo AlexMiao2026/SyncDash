@@ -1,12 +1,7 @@
-//! AutoScan change subscriptions and in-memory snapshot lifetime.
-//!
-//! The trigger remains a pure state machine. An adapter first subscribes
-//! every root, calls [`WatchTrigger::arm`] with the resulting position, and only then asks for the
-//! bootstrap ticket.  That ordering closes the otherwise unavoidable gap between "initial scan"
-//! and "watch started".
-//!
-//! Changed paths authorize a scoped read only. Fresh-evidence policies,
-//! discontinuities and periodic deadlines always require a whole-tree scan.
+//! Subscribe every root, call [`WatchTrigger::arm`] with the resulting position, then request
+//! bootstrap so no event falls between subscription and the initial scan. Changed paths authorize
+//! scoped reads only. Fresh-evidence policies, discontinuities and periodic deadlines require full
+//! scans.
 
 pub mod roots;
 pub mod snapshots;
@@ -48,9 +43,7 @@ pub enum Invalidation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FullScanReason {
     Bootstrap,
-    /// A backend-owned maximum verification interval elapsed without a native change event.
-    /// Native events are only trigger hints, so periodically rebuilding the full snapshot keeps
-    /// the automation honest even when a platform journal is unavailable or incomplete.
+    /// Periodically verify the whole tree because native journals can miss changes.
     Periodic,
     EvidencePolicy(RigorPolicy),
     WatchInvalidated(Invalidation),
@@ -76,10 +69,7 @@ pub struct WorkTicket {
     pub coverage: WorkCoverage,
 }
 
-/// One changed relative path, qualified by the watcher stream that produced it.
-///
-/// Source and target can report the same relative spelling independently; keeping the stream in
-/// the key prevents path aggregation from erasing which tree changed.
+/// Include the stream so identical relative paths on opposite roots remain distinct.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ChangedPath {
     pub stream: String,

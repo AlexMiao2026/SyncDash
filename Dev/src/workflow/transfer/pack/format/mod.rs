@@ -1,5 +1,3 @@
-//! Versioned package wire model and validation-aware tar decoding.
-
 pub(in crate::transfer::pack) mod codec;
 mod validation;
 

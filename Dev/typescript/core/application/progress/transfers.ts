@@ -35,8 +35,7 @@ export function applyTransferEvent(transfers: Transfers, event: Snapshot | Retry
     return true;
   }
 
-  // Match the desktop replay buffer. One recent result remains inspectable,
-  // even for a run with thousands of completed files.
+  // Match desktop replay by retaining only one completed transfer.
   if (terminalTransfer(event.state)) {
     for (const [key, file] of files) {
       if (terminalTransfer(file.latest.state)) files.delete(key);

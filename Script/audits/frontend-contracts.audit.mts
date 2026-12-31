@@ -94,9 +94,7 @@ test('frontend dependency layers follow the Dev tree', async () => {
       if (!target) continue;
 
 
-      // Window authority: each window may reach only its own command surface. The comment on
-      // commands/main.ts used to be the only statement of this rule, which meant deleting that
-      // file would have deleted the rule.
+      // Each window can reach only its own commands.
       const PROGRESS_ONLY = 'Dev/typescript/core/infrastructure/tauri/commands/progress.ts';
       const MAIN_ONLY = /^Dev\/typescript\/core\/infrastructure\/tauri\/commands\/(?:apply|autoscan|compare|jobs|logs|operations|paths|settings)\.ts$/;
       const inProgressWindow = /^Dev\/typescript\/ui\/(?:pages|windows)\/progress\//.test(repositoryPath);

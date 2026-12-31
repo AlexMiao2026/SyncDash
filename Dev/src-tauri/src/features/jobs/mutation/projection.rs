@@ -1,8 +1,4 @@
-//! Projecting a completed job mutation onto its wire shape.
-//!
-//! The status-delivery warnings are the reason this is worth a test: a save that succeeded but
-//! could not notify every listener must report both facts, and dropping the warnings on the way
-//! out would present a partially-delivered save as a clean one.
+//! A successful save can still fail to notify listeners. Preserve both facts in the response.
 
 use syncdash::job;
 

@@ -28,9 +28,7 @@ pub(super) struct LifecycleState {
 }
 
 impl LifecycleState {
-    /// Anything that must finish before the registry or settings may be mutated and before the
-    /// main window may close: a run, a reserved progress launch, an in-flight run command, or a
-    /// mutation already holding the lease.
+    /// Busy state blocks registry and settings mutations and main-window close.
     pub(super) fn is_busy(&self) -> bool {
         self.active_run.is_some()
             || self.pending_progress_launch.is_some()
@@ -39,8 +37,7 @@ impl LifecycleState {
     }
 }
 
-/// Refusals shared by launch reservation and run admission, which check the same state from two
-/// entry points and must not drift into two different explanations of the same situation.
+/// Share refusal messages between reservation and run admission.
 pub(super) const ANOTHER_RUN_IS_ACTIVE: &str =
     "Another run is already in progress — cancel it or wait for it to finish";
 pub(super) const LAUNCH_IS_NO_LONGER_ACTIVE: &str =

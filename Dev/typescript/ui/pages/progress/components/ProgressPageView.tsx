@@ -20,8 +20,7 @@ import type {
 import { Graph } from './Graph.tsx';
 import { TransferPanel } from './TransferPanel.tsx';
 
-// Issues are append-only within a run. Keep the length in the memo key so a clock tick
-// can reuse the list, while a new issue still reaches an already expanded panel.
+// Issues are append-only per run. Include length so memoization skips clock ticks but catches new entries.
 const ProgressIssues = memo(function ProgressIssues({ open, issues, count }: {
   open: boolean;
   issues: RunState['errors'];

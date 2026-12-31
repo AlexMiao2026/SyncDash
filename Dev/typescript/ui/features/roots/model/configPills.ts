@@ -7,9 +7,7 @@ export interface Pill { key: string; value: string; group: string; title: string
 
 const formatPercentage = (value: number) => `${Math.round(value * 100)}%`;
 
-/// `exclude` is the whole exclude policy, so this pill can answer "what does this job exclude" by
-/// naming the presets rather than reporting a count of opaque strings. A preset only counts as on when
-/// every one of its patterns is present; a partly-present one is called out as such rather than rounded.
+/// Manual edits can leave partial presets. Derive their state from exclude.
 function filterSummary(job: JobFull, presets: JunkPresetDto[]): string {
   if (!job.exclude.length) return 'nothing excluded';
   if (!presets.length) return `${job.exclude.length} excluded`;
@@ -22,13 +20,7 @@ function filterSummary(job: JobFull, presets: JunkPresetDto[]): string {
   return parts.length ? parts.join(' · ') : `${job.exclude.length} excluded`;
 }
 
-/// Config overview on the main screen: only the settings that change the outcome; clicking a pill jumps
-/// to the matching editor group. Data comes from get_job as a full Job — JobDto is left alone so we don't
-/// contend with other changes over the same struct.
-///
-/// A pill states the setting and its value; what the value *means* is in the tooltip. These sit on
-/// the main screen, where a parenthetical explanation costs a column of the diff table to say
-/// something you only need once.
+/// Pills link to editor groups. Explain values in tooltips to preserve table space.
 export function configPills(
   job: JobFull,
   peerLink: PeerLinkDto | null,
@@ -80,14 +72,8 @@ export function configPills(
         : 'Without an archive, sync mode cannot tell a delete from a file that was never there — deletes and moves are not attributed.',
     });
   }
-  // The link used to live in three job fields; it is in the target phrase now, which the box above
-  // already shows in full. So the pill reports only what the phrase does not make obvious: that
-  // this job pushes to a peer, and whether it declared a mount to pull back through.
-  //
-  // Both facts arrive derived, from `run::peer_pull_mount` and the router's own peer test. The pill
-  // used to read the phrase itself, with `startsWith('peer://')` and a `|mount=` match, and said
-  // the opposite of what Apply would do for an upper-case scheme, a spaced `| mount = /x`, and an
-  // empty `|mount=`.
+  // Use the router's peer verdict and run::peer_pull_mount. Parsing here would mishandle
+  // uppercase schemes, spaced options and empty mounts.
   if (peerLink) {
     const mounted = peerLink.pull_mount !== null;
     pills.push({

@@ -1,5 +1,3 @@
-//! Connecting, authenticating, and holding the FTP session.
-
 use super::super::error::{VfsError, VfsErrorKind, VfsResult};
 use super::super::spec::EndpointSpec;
 use super::super::{cred, Credentials};

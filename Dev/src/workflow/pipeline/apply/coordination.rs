@@ -1,5 +1,3 @@
-//! Apply-session coordination after plan validation.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -54,7 +52,6 @@ pub(super) fn execute(
             };
         }
     };
-    // Apply's totals are known before it starts: the UI percentage formula is valid from t=0
     let items_total = ops.iter().filter(|o| o.action.is_executable()).count() as u64;
     let bytes_total: u64 = ops
         .iter()
@@ -64,7 +61,6 @@ pub(super) fn execute(
     let pp = PhaseProgress::begin(ctx, Phase::Apply, None, items_total, bytes_total);
     let acc = Counters::default();
 
-    // Conflict/Note are report-only and unrelated to the execution phases — get them out of the way first
     for op in ops {
         match op.action {
             Action::Conflict => {
@@ -123,10 +119,8 @@ pub(super) fn execute(
     let source_local_root = source.local_root().cloned();
     let target_local_root = target.local_root().cloned();
     let trash = opt.trash.clone().unwrap_or_else(default_trash);
-    // `local_trash` describes only the normal store. Callers may configure another path, so the
-    // actual batch directory decides reachability for every retained local root. Protocol roots
-    // have no local capability and therefore always retain originals inside themselves.
-    // Shared originals must be reachable when the other client starts an undo.
+    // Check the configured batch directory because `local_trash` only covers the default. Protocol
+    // roots preserve in place. Either client must be able to undo shared changes.
     let shared_trash = history.is_some() && undo.is_some();
     let source_trash_ok = !shared_trash
         && source_local_root.as_ref().is_some_and(|root| {
@@ -137,10 +131,9 @@ pub(super) fn execute(
             crate::foundation::volume::same_device(root.display_path(), &trash)
         });
 
-    // Lock both roots before touching either one, so two machines cannot apply to the same
-    // directory concurrently. The immutable generation claim proves ownership; its heartbeat
-    // timestamp remains visible during Pause but never authorizes stale takeover. Backends without
-    // exclusive staged-file publication are blocked by capability preflight and fail closed here too.
+    // Acquire both leases before mutation. An immutable no-replace claim establishes ownership.
+    // Paused heartbeats never authorize takeover. Reject unsupported backends even after
+    // preflight.
     let lease_guard = {
         let recovery = match super::lease::recovery_store(source.as_ref(), target.as_ref()) {
             Ok(root) => root,
@@ -445,18 +438,9 @@ pub(super) fn execute(
     out
 }
 
-/// Finalize one side's retained version history, or deliberately leave it unindexed.
-///
-/// `lease_healthy` is sampled once before either side runs, and the lease is re-checked here as
-/// well — and again inside `finish` for every entry it indexes. All three checks are load-bearing
-/// and none replaces another: the sample decides whether finalization is attempted at all, this
-/// check catches a lease lost between the two sides, and the closure catches one lost part-way
-/// through indexing.
-///
-/// Losing the lease is not an error. The staging directory is left in place and the loss is
-/// logged, because the alternative — indexing into a root another process now owns, or deleting
-/// content that is the only remaining copy of an overwritten file — is worse than a directory the
-/// user can see and remove.
+/// Check the lease before finalization, between sides and during each index write. On loss, log
+/// and leave the stage unindexed. Another process may own the root and the stage may hold the only
+/// surviving original.
 #[allow(clippy::too_many_arguments)] // each is a distinct decision the wrap-up has already made
 fn finalize_version_side(
     side: Side,

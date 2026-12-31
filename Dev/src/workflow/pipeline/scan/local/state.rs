@@ -1,10 +1,5 @@
-//! This root's binding to the scanner acceleration tables: which identity they belong to, when
-//! they may be reused at all, and publishing what the scan observed back into them.
-//!
-//! The interpretation rules themselves are `scan::state`, shared with the generic lane. What is
-//! local here is the `LocalScanStateIdentity` — the `_local` store entry points, and
-//! `file_ids_stable`, which is a fact this filesystem reports about itself rather than a scanning
-//! decision, and so does not belong in a rule both lanes run.
+//! Bind shared `scan::state` rules to `LocalScanStateIdentity` and the filesystem's file-ID
+//! stability.
 
 use std::collections::{HashMap, HashSet};
 

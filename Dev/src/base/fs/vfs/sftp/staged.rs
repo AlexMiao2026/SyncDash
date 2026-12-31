@@ -13,13 +13,10 @@ use super::connection::Connection;
 use super::resume::{stream_error, ReadPurpose, SessionPin, SftpRead, Upload};
 use super::{attrs_none, map_sftp_err};
 
-/// The staged write on an sftp root: temp name in the destination's own directory
-/// (server-side rename stays same-volume), opened CREATE|EXCL so the server's own
-/// O_EXCL refuses collisions. Ordinary commit uses the server’s no-clobber rename.
-/// Exclusive publication requires OpenSSH's hard-link extension, whose link creation is the
-/// cross-session atomic publish primitive. A server without it is rejected during preflight and
-/// fails closed here as a second line of defense. Set requested permissions on the open
-/// staging handle before fsync. An mtime correction can still be reported after publication.
+/// Use same-directory CREATE|EXCL staging for collision safety and same-volume rename. Ordinary
+/// commit uses no-clobber rename. Exclusive publication requires OpenSSH hard links across
+/// sessions. Reject missing support here and at preflight. Set mode before fsync and report mtime
+/// corrections after publication.
 pub(super) struct SftpStaged {
     pub(super) connection: Arc<Connection>,
     pub(super) upload: Upload,
@@ -118,9 +115,8 @@ impl SftpStaged {
                 Err(e) => return Err(e),
             };
             if hardlinked {
-                // The destination is visible as soon as the link succeeds. Mark the commit before
-                // best-effort temp cleanup so a cleanup failure cannot make Drop remove published
-                // data or make a lock caller report a successful exclusive acquisition as failed.
+                // A successful link is already visible. Mark committed before cleanup so Drop
+                // cannot remove published data or invalidate a successful lease claim.
                 self.committed = true;
                 let temp = self.tmp_abs.clone();
                 if let Err(error) = session.command(

@@ -1,8 +1,5 @@
-//! Atomic, identity- and revision-fenced mutations of registered jobs.
-//!
-//! Every entry point here takes the job-directory lock, verifies that the file on disk is still
-//! the one the caller reviewed, and publishes through a staged write. The fence is separated from
-//! the mutations so that all four share one implementation of "is this still the job you saw".
+//! Registry mutations share a directory lock and identity and revision checks. Publish file
+//! changes through staged writes.
 
 mod delete;
 mod fence;

@@ -1,6 +1,5 @@
 use crate::job::Job;
 
-/// Build the peer-side scan command from the job's fully resolved evidence and filter policy.
 pub(in crate::run::peer) fn build_peer_scan_arguments(job: &Job, peer_root: &str) -> Vec<String> {
     // The job's own tier, not a narrowed one: this process holds no handle on the far root, so there
     // is no second backend to negotiate down to.

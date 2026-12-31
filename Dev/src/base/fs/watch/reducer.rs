@@ -1,9 +1,5 @@
-//! Pure reduction of raw FSEvents records into cursors, triggers, and invalidations.
-//!
-//! Only the macOS backend produces these records, so the module is absent on platforms without
-//! FSEvents. It stays compiled under `test` everywhere because the reduction rules — dropped
-//! events, journal resets, and device-path translation — are deliberately free of timing and of any
-//! mounted volume, and they keep that coverage on every platform.
+//! Keep FSEvents reduction independent of clocks and mounts so every host can test dropped events,
+//! journal resets and device-path translation.
 
 use std::collections::{BTreeMap, BTreeSet};
 

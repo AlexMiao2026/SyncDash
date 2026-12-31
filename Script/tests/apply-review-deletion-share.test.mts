@@ -66,7 +66,6 @@ test('selected counts and bytes include only scoped actions in their reviewed di
   assert.equal(totals.reversedCount, 3);
 });
 
-// The original 900 source deletions appeared as 900% of the untouched target.
 test('a deletion share is measured against the entries of the side it deletes from', () => {
   const totals = totalsOf(deletions('source', 9), { source: 10, target: 1 });
   assert.deepEqual(flaggedDeletionSides(totals, 0.5).map(formatDeletionShare), ['90% of source']);

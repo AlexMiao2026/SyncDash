@@ -1,8 +1,5 @@
-// Explicit removal of one exact result from the workspace index.
-// This is the only transition that discards retained evidence, so it also has to remove every
-// reference that would outlive it: the execution authority the result owned, the AutoScan
-// publication cursor, and any dismissal recorded against it. A surviving pointer to a forgotten
-// result would silently re-enter publication and lookup decisions that assume the key resolves.
+// Forget must clear every reference, including authority, AutoScan cursors and dismissals.
+// Publication and lookup assume all remaining keys resolve.
 
 import type {
   CompareResultKey,
@@ -26,9 +23,7 @@ function forgetWithinScope(
     && !cursorForgotten
     && !executionForgotten) return scope;
 
-  // A candidate exists only as the newer alternative to an active result. When the active result
-  // is the one being forgotten there is nothing left to choose between, so the candidate takes the
-  // slot rather than being stranded behind an empty workspace.
+  // Promote the candidate when its active alternative disappears.
   return {
     ...scope,
     active: activeForgotten ? scope.candidate?.workspace ?? null : scope.active,

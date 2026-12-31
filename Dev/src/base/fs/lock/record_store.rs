@@ -1,8 +1,5 @@
-//! Reading and publishing ledger records through a `Vfs`.
-//!
-//! The only place lock state touches a backend. Every write is a no-replace commit: a claim that
-//! loses the race fails rather than overwriting the winner, which is what makes contention safe
-//! without any locking primitive from the filesystem.
+//! Only this module accesses ledger storage. No-replace commits prevent losing contenders from
+//! overwriting the winning claim.
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;

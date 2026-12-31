@@ -1,12 +1,6 @@
-//! Credentials live in the OS store (Windows Credential Manager / macOS Keychain),
-//! never in a job file, never in a phrase. The phrase *derives* the account key, so
-//! there is nothing to store per job and nothing that can leak through git, sync,
-//! logs or table headers. FFS's `|pass64=` (base64 in the config) was considered and
-//! refused: it looks like encryption without being any, and job files travel.
-//!
-//! The OS stores cannot enumerate our entries, so `set`/`rm` maintain a plain-text
-//! *account index* (names only, zero secrets) under the config dir — that is what
-//! `syncdash cred ls` lists.
+//! Phrases derive account keys. Secrets stay in Windows Credential Manager or macOS Keychain,
+//! never in phrases or jobs. `set` and `rm` maintain a names-only index for `cred ls` because the
+//! stores cannot enumerate these entries.
 
 use std::io::Write as _;
 
@@ -16,10 +10,8 @@ use super::Credentials;
 
 const SERVICE: &str = "syncdash";
 
-/// The keyring account for an endpoint spec: `{scheme}://{user}@{host}:{port}` with the
-/// host folded to lowercase and the port always explicit — same canonicalization as
-/// `EndpointSpec::identity`, so one server is one entry no matter how the phrase spells it.
-/// None when the phrase names no user: nothing to look up, and never a guessed account.
+/// Use `{scheme}://{user}@{host}:{port}` with lowercase host and explicit port as in
+/// `EndpointSpec::identity`. Without a user there is no lookup.
 pub fn account_for(spec: &EndpointSpec) -> Option<String> {
     let user = spec.user.as_deref()?;
     Some(format!(
@@ -87,8 +79,6 @@ pub fn delete_secret(account: &str) -> VfsResult<bool> {
     Ok(existed)
 }
 
-// ---- the names-only index (what `cred ls` shows) ----
-
 fn index_file() -> std::path::PathBuf {
     crate::foundation::dirs::config_dir().join("cred-index.txt")
 }
@@ -132,15 +122,8 @@ fn index_remove(account: &str) {
     write_index(v);
 }
 
-// ---- what the engine lanes resolve ----
-
-/// The credentials for an endpoint, read from the OS store and never prompted for.
-///
-/// The key file option passes through and the password comes from the store
-/// when present. This never prompts and never invents: a backend that still lacks a required
-/// secret raises `Auth` naming `syncdash cred set "<phrase>"` as the remedy, which is what a
-/// headless or watch run needs. Backends call it lazily at connect time, so a root that is never
-/// reached never touches the store.
+/// At connect time, pass through the key option and query the OS password store without prompting.
+/// Missing required secrets raise `Auth` with a `syncdash cred set` remedy.
 pub fn credentials_for(spec: &EndpointSpec) -> VfsResult<Credentials> {
     let keyfile = spec.opt("key").map(expand_tilde);
     let password = match account_for(spec) {
@@ -186,7 +169,6 @@ mod tests {
         let b = account_for(&spec("sftp://ben@mac-mini:22/other/root")).unwrap();
         assert_eq!(a, b, "same server+user = same entry, root plays no part");
         assert_eq!(a, "sftp://ben@mac-mini:22");
-        // no user, no account — never a guessed one
         assert!(account_for(&spec("ftp://nas/pub")).is_none());
     }
 

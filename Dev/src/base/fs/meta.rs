@@ -1,14 +1,6 @@
-//! Snapshot facts read off entry metadata, spelled once.
-//!
-//! The unix mode and file-id a scan records participate in compare evidence: two lanes spelling
-//! the same fact differently would make an unchanged file read as changed, or an unmoved file as
-//! renamed. Each fact therefore has one capture site per metadata flavor, and the flavors agree by
-//! construction. Windows deliberately publishes neither: NTFS file indices can be reused after a
-//! deletion, so eligibility is a volume capability (`vfs::local::volume::file_ids_stable_for_fs`)
-//! rather than a host assumption, and Win32 has no unix permission bits to preserve.
-//!
-//! `standard_` reads `std::fs::Metadata`, `capability_` reads the `cap_primitives` record a
-//! confined root yields — the same prefixes the local scan lane uses for its mtime readers.
+//! Standard and confined metadata must encode Unix mode and file ID identically for Compare.
+//! Windows reports neither. Win32 lacks Unix mode bits and NTFS can reuse deleted file indices. ID
+//! stability is a volume capability (`vfs::local::volume::file_ids_stable_for_fs`).
 
 /// The persisted `device:inode` spelling stored by snapshot tables and hashing evidence.
 #[cfg(unix)]

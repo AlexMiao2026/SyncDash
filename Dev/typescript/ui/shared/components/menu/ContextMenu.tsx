@@ -20,7 +20,6 @@ export function ContextMenu({ at, onClose, children }: {
     handlers: { dismiss: onClose },
   });
 
-  // Anchored to the pointer, not to an element: scrolling closes this menu instead of moving it.
   useFloatingPosition(
     panel,
     (panelElement) => ({

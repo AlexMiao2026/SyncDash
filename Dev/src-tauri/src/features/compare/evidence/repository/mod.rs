@@ -45,8 +45,7 @@ impl Default for CompareResultRepository {
 }
 
 impl CompareResultRepository {
-    /// Opens this machine's retained results. A stored result that fails validation does not fail
-    /// the opening: it is set aside, and the caller is handed each one to report.
+    /// Report invalid results individually while opening the remaining store.
     pub(crate) fn open_default(
     ) -> Result<(Self, Vec<SetAsideCompareResult>), CompareResultRepositoryError> {
         let (persistence, loaded) = CompareResultPersistence::open_default()

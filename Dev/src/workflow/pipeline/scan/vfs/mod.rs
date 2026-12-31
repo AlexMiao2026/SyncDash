@@ -1,12 +1,5 @@
-//! Generic-lane façade: discover metadata, collect content evidence, and publish one snapshot.
-//!
-//! Every protocol backend rides this code. It has no local fast path available to it, so it
-//! streams, and it must produce a snapshot indistinguishable from the local lane's for the same
-//! content — including the exclusion counts, which the UI reports.
-//!
-//! Same shape as `scan::local`, for the same reason: traversal and content reads change for
-//! unrelated causes, so `discovery` owns the walk and `hashing` owns the reads, while this façade
-//! alone owns their ordering, the acceleration-table lifetime, and the snapshot contract.
+//! Coordinate streamed discovery and hashing with the same snapshot and exclusion accounting as
+//! local scans.
 
 mod discovery;
 mod hashing;
@@ -36,14 +29,9 @@ pub(super) fn scan_vfs(
     let mut metrics = ScanMetrics::default();
     let identity = vfs.identity();
     let caps = vfs.caps();
-    // A backend without ranged reads cannot sample — the tier upgrades to full reads. Never
-    // silent: preflight already put a NeedsAck line in front of the user, and `header.evidence`
-    // below records the tier that actually ran rather than the one that was asked for. (The
-    // downgrade sentence itself lands in `VfsNote.degraded`, but only on the compare path —
-    // `run::local::compare` fills it from the caps report; archive refresh and the peer lane do
-    // not.) `run::effective_scan_opts` normally clears `sampled` before this lane is entered; this
-    // is the guard that keeps a caller who does not from stamping Unreadable on every file ≥4MB,
-    // because a backend like ftp refuses `read_range` outright.
+    // Callers bypassing `run::effective_scan_opts` still need full reads on backends without
+    // ranges. Record the actual tier in `header.evidence`. Only `run::local::compare` populates
+    // `VfsNote.degraded`.
     let sampled = opt.sampled && caps.ranged_read.yes();
     let measured = std::time::Instant::now();
     // A no-cache scan must not reuse these hashes, but it still needs the previous table in order
@@ -176,9 +164,7 @@ pub(super) fn scan_vfs(
             walk_errors: discovered.walk_errors,
             walk_err_samples: discovered.walk_error_samples,
             unread_paths: discovered.unread_paths,
-            // iCloud eviction is a property of a local macOS filesystem. A root reached over
-            // sftp/smb/ftp has no such state to report, and inventing a zero that means "checked
-            // and found none" would be a different claim from "not applicable here".
+            // Only the local macOS walker can observe iCloud eviction.
             icloud_stubs: 0,
             icloud_stub_samples: Vec::new(),
             dataless_files: 0,

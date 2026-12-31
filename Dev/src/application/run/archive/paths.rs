@@ -1,5 +1,3 @@
-//! Where a destination's archive file lives.
-
 use std::io::{self};
 use std::path::Path;
 

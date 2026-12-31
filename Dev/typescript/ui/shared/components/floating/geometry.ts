@@ -1,4 +1,3 @@
-/// Keep a floating panel visibly separated from every edge of the webview.
 export function clampFloatingPanel(
   left: number,
   top: number,

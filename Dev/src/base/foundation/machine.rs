@@ -1,25 +1,12 @@
-//! What this machine reports about itself, and how to spell it inside a filename.
-//!
-//! These three facts are stamped into snapshots, plans, lock ledgers, retained versions, root
-//! markers and transfer packages — six persisted formats owned by four different layers. They lived
-//! in the snapshot format module, so a lock file and a package each reached into `model::table` to
-//! learn the hostname, which reads as if the table format owned machine identity.
-//!
-//! `safe_host` belongs with them rather than with general text handling: it exists because a
-//! hostname is written into conflict-copy filenames, and a host containing `/`, `:` or a space
-//! would otherwise produce a name no filesystem accepts — the rule is about identity reaching a
-//! filename, not about text.
+//! Persist machine identity consistently across artifacts. Sanitize hostnames before placing them
+//! in conflict-copy filenames.
 
 /// The operating system this build is running on, as recorded in snapshot headers.
 pub fn os_name() -> String {
     std::env::consts::OS.to_string()
 }
 
-/// This machine's hostname, or `"unknown"` when it cannot be determined.
-///
-/// A failure degrades rather than propagates: every caller is stamping provenance into an artifact
-/// it is about to write, and refusing to write a snapshot because the hostname is unreadable would
-/// trade a cosmetic gap for a lost run.
+/// Use `"unknown"` for unavailable hostnames so missing provenance cannot abort a run.
 pub fn host_name() -> String {
     hostname::get()
         .map(|host| host.to_string_lossy().into_owned())
@@ -54,7 +41,6 @@ mod tests {
             "an already-safe host maps to itself"
         );
         assert_eq!(safe_host("my.host:2222"), "my-host-2222");
-        // Fixture data: the assertion is that non-ASCII host characters each collapse to '-'.
         assert_eq!(safe_host("主机"), "--");
     }
 

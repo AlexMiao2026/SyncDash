@@ -110,9 +110,7 @@ pub(super) fn bind_entries(index: &ComparisonIndex<'_>, ci: bool, ops: &mut [Op]
     }
 }
 
-/// Copy and Move are the actions that bring a *new* name into existence on the side they run on.
-/// Update writes a name the destination snapshot already holds, so it is covered by the existing-
-/// entry branch below rather than by the planned-write grouping.
+/// Updates use the existing-entry check because they introduce no destination name.
 fn creates_a_destination_name(operation: &Op) -> bool {
     matches!(operation.action, Action::Copy | Action::Move)
 }

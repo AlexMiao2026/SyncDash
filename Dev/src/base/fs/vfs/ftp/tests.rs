@@ -57,8 +57,6 @@ fn an_unavailable_store_is_distinct_from_an_absent_password() {
     assert_eq!(error.detail, "store unavailable");
 }
 
-/// The trust store has to actually yield roots on this machine, or every `ftps://` connection
-/// fails at verification for a reason that looks like the server's fault.
 #[test]
 fn the_os_trust_store_yields_usable_roots() {
     assert!(

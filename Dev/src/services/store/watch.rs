@@ -1,12 +1,6 @@
-//! Crash-safe persistence for filesystem-watcher cursors.
-//!
-//! The persisted position is the native watcher cursor itself, including journal UUID, epoch, and
-//! event ID for every root.  A cursor is useful only when every stream still belongs to the same
-//! watcher journal.  The loader therefore distinguishes a missing checkpoint from an invalid one;
-//! callers must turn an invalid checkpoint into a full-tree bootstrap instead of silently treating
-//! it as replayable.
-//! Writes use the same staged, fsynced, same-directory rename as the scanner caches, so a crash
-//! leaves either the previous complete generation or the new complete generation on disk.
+//! Persist each root's journal UUID, epoch and event ID with a staged, fsynced, same-directory
+//! rename. Distinguish missing and invalid checkpoints. Any journal mismatch requires a full-tree
+//! bootstrap.
 
 use std::path::{Path, PathBuf};
 

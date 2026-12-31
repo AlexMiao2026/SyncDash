@@ -1,6 +1,4 @@
-//! Root phrase parsing: one string names where a sync root lives.
-//!
-//! Grammar (FFS path-phrase shape, minus its credential-in-string parts):
+//! Root phrase grammar without embedded secrets.
 //!
 //! ```text
 //! endpoint := scheme "://" [user "@"] host [":" port] ["/" path] {"|" opt}
@@ -9,21 +7,9 @@
 //! opt    := key ["=" value]
 //! ```
 //!
-//! `peer://` is the odd one: it does not name a protocol this process speaks, it names a machine
-//! running its own syncdash. It lives in the same grammar anyway because it answers the same
-//! question — *where does this root live* — and that question is supposed to have one answer in
-//! one place.
-//!
-//! Everything that is not a known scheme is a local path — with one deliberate
-//! exception: `xyz://` with an *unknown* scheme parses to `UnknownScheme` instead of
-//! falling through to local. Treating a typo like `sfpt://host/x` as a relative local
-//! path would silently create a directory literally named `sfpt:` — the class of quiet
-//! wrong-turn this project's no-silent rule exists to prevent. The error is raised by
-//! config validation / `open()`, not here: parsing never fails, so a half-typed phrase
-//! in an editor field stays representable.
-//!
-//! Root phrases may reference a local identity file. The OS credential store or
-//! system OpenSSH client owns authentication secrets.
+//! `peer://` delegates to another SyncDash. Keep unknown schemes representable while editing, but
+//! reject them during validation or `open()` so a typo cannot create a local directory. Phrases
+//! may name a local identity file. The OS credential store or system OpenSSH owns secrets.
 
 use std::path::PathBuf;
 
@@ -161,10 +147,8 @@ impl EndpointSpec {
         s
     }
 
-    /// Canonical identity: cache keys, the mtime-correction table and lock ownership
-    /// hang off this. Host is folded to lowercase (DNS is case-insensitive), the user
-    /// is kept as-is. For OpenSSH an omitted port belongs to the host configuration and
-    /// may differ from 22. Other transports can normalize their fixed default ports.
+    /// Cache, mtime and lock keys lowercase the host and retain user case. Normalize fixed default
+    /// ports but leave omitted OpenSSH ports to host configuration.
     pub fn identity(&self) -> String {
         let mut s = format!("{}://", self.scheme);
         if let Some(u) = &self.user {
@@ -194,9 +178,7 @@ impl EndpointSpec {
         self.options.iter().any(|(k, _)| k == key)
     }
 
-    /// How long one operation may take before it counts as connection trouble. Every protocol
-    /// backend reads the same `timeout=` option and shares the same default, so the phrase means
-    /// one thing regardless of which backend the root routes to.
+    /// The shared `timeout=` applies per operation across protocols.
     pub fn timeout(&self) -> std::time::Duration {
         self.opt("timeout")
             .and_then(|t| t.parse::<u64>().ok())
@@ -227,26 +209,18 @@ pub fn default_port(scheme: &str) -> u16 {
 
 pub const KNOWN_SCHEMES: &[&str] = &["ssh", "sftp", "ftp", "ftps", "smb", "peer"];
 
-/// Whether this scheme names a root a **peer syncdash** owns rather than one this process reaches.
-///
-/// The distinction is the transport, not the protocol: `sftp://` also travels over ssh, but this
-/// process does the reading and writing. `peer://` means the far side scans its own disk and
-/// applies a package against it.
+/// Only `peer://` delegates scanning and Apply. SFTP runs here even over SSH.
 pub fn is_peer_scheme(scheme: &str) -> bool {
     scheme == "peer"
 }
 
-/// Whether a root phrase names a peer root. The one place this question is asked.
-///
-/// It used to be asked of a `remote_host` field on the job instead — a second, unrelated place to
-/// say where a root lives, which `validate_roots` then had to keep from contradicting the phrase.
+/// Determine peer ownership from the parsed root phrase.
 pub fn is_peer(phrase: &str) -> bool {
     matches!(parse(phrase), RootSpec::Endpoint(r) if is_peer_scheme(&r.scheme))
 }
 
-/// Parse a root phrase. Never fails and never panics: anything unparseable in the
-/// endpoint grammar still comes back as a representable value, and the error (if it is
-/// one) is raised where it can carry context — config validation or `open()`.
+/// Represent incomplete or invalid input without failing. Validation or `open()` supplies
+/// contextual errors.
 pub fn parse(raw: &str) -> RootSpec {
     let s = raw.trim();
 
@@ -298,7 +272,6 @@ fn parse_endpoint(scheme: &str, rest: &str) -> EndpointSpec {
         })
         .collect();
 
-    // authority [/ path]
     let (authority, path) = match head.find('/') {
         Some(i) => (&head[..i], &head[i + 1..]),
         None => (head, ""),
@@ -363,7 +336,6 @@ fn parse_hostport(s: &str) -> (String, Option<u16>) {
 fn normalize_root(p: &str) -> String {
     let unified = p.replace('\\', "/");
     let mut segs: Vec<&str> = unified.split('/').filter(|s| !s.is_empty()).collect();
-    // "." segments carry no meaning here
     segs.retain(|s| *s != ".");
     segs.join("/")
 }
@@ -512,7 +484,6 @@ mod tests {
         let r2 = endpoint("sftp://ben@[::1]/data");
         assert_eq!(r2.host, "::1");
         assert_eq!(r2.port, None);
-        // display puts brackets back so the output re-parses
         assert_eq!(r.display(), "sftp://ben@[fe80::1]:2222/data");
     }
 
@@ -535,7 +506,6 @@ mod tests {
         let a = endpoint("sftp://ben@Mac-Mini/Code");
         let b = endpoint("sftp://ben@mac-mini:22/Code/");
         assert_eq!(a.identity(), b.identity());
-        // but the user stays case-sensitive
         let c = endpoint("sftp://Ben@mac-mini/Code");
         assert_ne!(a.identity(), c.identity());
     }
@@ -568,7 +538,6 @@ mod tests {
         assert_eq!(r.opt("exe"), Some("~/bin/syncdash"));
         // The mount is a Windows path; splitting on '|' before anything else keeps it intact
         assert_eq!(r.opt("mount"), Some(r"\\mac\share\Code"));
-        // …and no option ever reaches a display string
         assert_eq!(r.display(), "peer://mac/Users/ben/Code");
     }
 
@@ -576,7 +545,6 @@ mod tests {
     fn peer_is_recognized_only_by_its_own_scheme() {
         assert!(is_peer("peer://mac/Users/ben/x"));
         assert!(is_peer_scheme("peer"));
-        // sftp also rides ssh, but there this process does the reading and writing
         assert!(!is_peer("sftp://ben@mac/Users/ben/x"));
         assert!(!is_peer(r"D:\Code\x"));
         assert!(!is_peer(r"\\mac\share\x"));

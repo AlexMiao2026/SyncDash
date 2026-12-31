@@ -1,8 +1,7 @@
 import { Check, Info, TriangleAlert } from 'lucide-react';
 import type { PathInspectionState } from '#ui/features/roots/hooks/usePathVerdict.ts';
 
-/// Warnings from inspect_paths plus the marker confirmation, in the shape both the main path row
-/// (.pwarn) and the job editor (.ed-verdict) render.
+/// Share path warnings and marker confirmation between the main row and editor.
 export function PathVerdictBox({ inspection, className }: { inspection: PathInspectionState; className: string }) {
   if (inspection.status === 'inactive' || inspection.status === 'debouncing') return <div className={className} />;
   if (inspection.status === 'checking') {

@@ -1,5 +1,3 @@
-//! Measurements shared by the local and VFS walkers.
-
 #[derive(Default)]
 pub(crate) struct ScanMetrics {
     pub cache_load_ms: u64,

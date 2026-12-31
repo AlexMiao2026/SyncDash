@@ -160,7 +160,6 @@ fn openssh_loopback() {
     let server_root = proof_root.clone();
     runtime.spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
-            // Close exactly the selected handshakes before any SSH negotiation.
             if remaining
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
                 .is_ok()
@@ -455,7 +454,6 @@ fn exercise_reconnect(
     assert!(late.commit_noreplace().is_err());
     assert!(!root.join("late.bin").exists());
 
-    // Lose the original channel before the server can create the next stage.
     disconnect();
     let mut checked = false;
     let mut fresh = remote

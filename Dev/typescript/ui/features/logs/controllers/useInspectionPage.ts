@@ -42,8 +42,7 @@ export function useInspectionPage<T extends { total: number }>(
     void request(() => load(offset, target));
   }, [load, offset, request]);
 
-  // Navigation and remounts may reload local data. A live probe is a
-  // one-shot action and must never be replayed by React or by pagination.
+  // Navigation may reload local data but must never repeat a live probe.
   useEffect(() => read(), [read]);
 
   function navigation(count: number) {

@@ -1,20 +1,10 @@
-//! The virtual filesystem a sync root lives on.
+//! One `Vfs` serves one root. `""` names the root. Other paths are validated `RootRelativePath`
+//! values with `/` separators and no surrounding slashes. The engine owns traversal, filters and
+//! copy loops. Scan translates entry kinds into table observations.
 //!
-//! One `Vfs` instance = one root. Every path is a table rel: '/'-separated, no
-//! leading or trailing '/', and `""` names the root itself. Ingress parses non-root values as
-//! `RootRelativePath` before the engine walks, prunes, counts exclusions, or drives copy loops;
-//! a backend only answers per-directory and per-file primitives.
-//!
-//! Filesystem entry kinds stay in this layer; table observations translate them into their own
-//! closed artifact schema at the scan boundary.
-//!
-//! Backend contracts:
-//! - capabilities are declared by `caps()`, so preflight can reject or report degradation;
-//! - `stat` returning `Ok(None)` is a **confirmed** absence; ambiguous protocol
-//!   errors resolve to `Transient`;
-//! - writes stage into a temp name and land by rename (`WriteStaged`), so an
-//!   interruption anywhere leaves either the old file or the new one, never half;
-//! - an mtime that fails to stick is reported by `CommitReport`, not treated as a failed copy.
+//! Declare capabilities through `caps()`. `stat` may return `Ok(None)` only for confirmed absence.
+//! Ambiguity is `Transient`. Stage writes before atomic publication. Report mtime discrepancies
+//! via `CommitReport` without failing a completed copy.
 
 mod absence;
 mod partial;
@@ -173,12 +163,8 @@ pub enum CaseSense {
     Unknown,
 }
 
-/// What kind of storage a root sits on.
-///
-/// A local *path* says nothing about this: `D:\photos` and `\\nas\photos` are both
-/// `RootSpec::Local` and both take the local fast path, yet only one of them can have its
-/// deletions renamed into a trash store on this machine. Local roots probe it on first use
-/// (`local::LocalVfs::volume`); protocol backends know it by construction.
+/// A local path may reach a network share. Probe local volumes before deciding trash placement.
+/// Protocol backends know the medium directly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Medium {
     FixedDisk,
@@ -200,15 +186,9 @@ impl Medium {
     }
 }
 
-/// Which naming rules a write to this root is subject to.
-///
-/// **This is a property of the path layer the write travels through, not of the far machine.**
-/// A Windows client writing to a Linux Samba box over a mounted `\\host\share` still gets Win32
-/// parsing — `a:b` turns into an alternate-data-stream write on the client side before a single
-/// packet leaves — and such a root is a plain `RootSpec::Local`, so it reports the host's rules.
-/// The protocol backends bypass that layer entirely and put the name on the wire as spelled, so
-/// what governs is the *server's* rules and its OS is not visible from here: smb, sftp and ftp
-/// all report `Unknown`.
+/// Naming follows the path layer. Mounted Windows UNC paths use Win32 parsing even against Samba,
+/// so `a:b` may target an alternate data stream. SMB, SFTP and FTP send names directly and report
+/// `Unknown` server rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameRules {
     /// Reserved device names; no `< > : " | ? *`; no trailing dot or space.
@@ -284,17 +264,11 @@ pub struct VfsCaps {
     /// What kind of storage this root sits on. Local roots measure it; protocol backends
     /// report `NetworkShare` by construction.
     pub medium: Medium,
-    /// The central trash store may take this root's deletions.
-    ///
-    /// False does **not** mean "cannot preserve" — it means "preserving here would copy the
-    /// bytes off this root", so the originals are renamed into `<root>/.syncdash/trash/<run>/`
-    /// instead. That prevents both network downloads and full cross-volume copies from removable
-    /// or secondary disks.
+    /// When false, rename originals into `<root>/.syncdash/trash/<run>/` to avoid downloads or
+    /// cross-volume copies.
     pub local_trash: bool,
-    /// What this root measures about its own case handling. It never decides matching — the job's
-    /// `case_sensitive` declaration does that, all the way through planning. Its one consumer is
-    /// `guard::case_sensitivity`, which reports the single case where the two disagree on a fact:
-    /// a declared-sensitive job against a measured `Insensitive` root.
+    /// Only the job decides matching. `guard::case_sensitivity` reports declared-sensitive jobs on
+    /// known insensitive roots.
     pub case_sensitivity: CaseSense,
     /// Naming rules writes to this root must satisfy. Drives the plan-time legality
     /// preflight; `Unknown` downgrades that from a refusal to a visible warning.
@@ -350,12 +324,8 @@ pub trait ReadStream: std::io::Read + Send {
     }
 }
 
-/// A staged write: the abstract twin of `fs::staged::Staged`. Data goes to a temp
-/// name (based on `foundation::names::TEMP_PREFIX` — never a `~` prefix, some FTP
-/// servers silently rewrite those) and only `commit` makes it visible.
-///
-/// Drop removes an uncommitted temp unless Apply has explicitly retained it
-/// under a durable checkpoint. Publication always requires a separate commit.
+/// Stage under `foundation::names::TEMP_PREFIX` because some FTP servers rewrite `~`. Only
+/// `commit` publishes. Drop removes the temp unless Apply retained it under a durable checkpoint.
 pub trait WriteStaged: Send {
     /// Opt in only from a copy lane that verifies recovered content before commit.
     fn enable_resume(&mut self) {}
@@ -490,7 +460,6 @@ pub(crate) const SMALL_TRANSFER: u64 = 64 * 1024;
 /// One sync root on some filesystem. All methods take `&self` and must be callable
 /// from multiple threads; connection pooling is the backend's own affair.
 pub trait Vfs: Send + Sync {
-    // -------- identity & capability --------
     fn caps(&self) -> VfsCaps;
 
     /// An explicitly enabled, read-only remote subscription.
@@ -543,7 +512,6 @@ pub trait Vfs: Send + Sync {
         None
     }
 
-    // -------- session --------
     /// Establish and authenticate. Idempotent; cheap when already connected.
     /// Missing credentials are a hard `Auth` error — never an anonymous fallback.
     fn connect(&self) -> VfsResult<()>;
@@ -556,7 +524,6 @@ pub trait Vfs: Send + Sync {
         None
     }
 
-    // -------- read side --------
     /// lstat semantics (never follows links). `Ok(None)` = confirmed absent, see
     /// module docs. `rel = ""` probes the root itself.
     fn stat(&self, rel: &str) -> VfsResult<Option<VMeta>>;
@@ -609,7 +576,6 @@ pub trait Vfs: Send + Sync {
     fn read_range(&self, rel: &str, off: u64, len: u32) -> VfsResult<Vec<u8>>;
     fn read_link(&self, rel: &str) -> VfsResult<String>;
 
-    // -------- write side --------
     fn mkdir_all(&self, rel: &str) -> VfsResult<()>;
     fn open_write(&self, rel: &str, hint: &WriteHint) -> VfsResult<Box<dyn WriteStaged>>;
     /// A transfer may start a fresh private stage after a lost CREATE reply
@@ -659,7 +625,6 @@ pub trait Vfs: Send + Sync {
     /// `exclusive_symlink_publish=Yes` must refuse an occupied name atomically.
     fn make_symlink(&self, rel: &str, target: &str) -> VfsResult<()>;
 
-    // -------- root level --------
     /// (free, total) in bytes. `Ok(None)` = honestly unavailable (preflight says so
     /// instead of skipping the space gate silently).
     fn free_space(&self) -> VfsResult<Option<(u64, u64)>>;
@@ -674,12 +639,8 @@ pub struct Credentials {
     pub passphrase: Option<String>,
 }
 
-/// Route a root phrase to a live backend. Every scheme here is spoken in this process; an
-/// unknown one is refused rather than quietly read as a local path.
-///
-/// Credentials are not a parameter: every backend resolves its own through `cred::credentials_for`
-/// at connect time, and that lane never prompts. A prompting shell would have to change the
-/// credential owner, not slip a different one past the router.
+/// Open only in-process schemes and reject unknown ones. Backends resolve credentials through
+/// `cred::credentials_for` at connect time without prompting.
 pub fn open(phrase: &str) -> VfsResult<Arc<dyn Vfs>> {
     let root = spec::parse(phrase);
     if let RootSpec::Endpoint(spec) = &root {

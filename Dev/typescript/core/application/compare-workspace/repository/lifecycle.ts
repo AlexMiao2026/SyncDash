@@ -1,6 +1,4 @@
-// Republication, disappearance and expiry of a workspace already in the index.
-// Expiry marks a result unexecutable without deleting it: the plan stays viewable, which is the
-// distinction the immutable-evidence rule rests on.
+// Expiry revokes execution while keeping the plan viewable.
 
 import type { CompareScopeExecutionStatusDto } from '#core/types/generated/CompareScopeExecutionStatusDto.ts';
 import type {

@@ -11,7 +11,6 @@ import type { PlanDto } from '#core/domain/compare/plan.ts';
 
 test('a share is only meaningful against entries the target actually holds', () => {
   assert.equal(planShare(60, 100), 0.6);
-  // Nothing to measure, and nothing measured: neither may become a fabricated 0%.
   assert.equal(planShare(0, 100), null);
   assert.equal(planShare(60, 0), null);
   assert.equal(formatPlanShare(60, 0), '');
@@ -21,13 +20,11 @@ test('a share is only meaningful against entries the target actually holds', () 
 test('the highlight fires at the configured share and the job can switch it off', () => {
   assert.equal(planShareIsHigh(50, 100, 0.5), true, 'exactly at the mark counts');
   assert.equal(planShareIsHigh(49, 100, 0.5), false);
-  // A threshold outside (0, 1) is the job turning the highlight off, matching how the engine reads
-  // the same number — not an always-on or always-off highlight.
+  // Only thresholds strictly between zero and one enable highlighting.
   assert.equal(planShareIsHigh(100, 100, 0), false);
   assert.equal(planShareIsHigh(100, 100, 1), false);
 });
 
-// Counting copies as overwrites once reported 792350% for a first mirror.
 test('a first mirror onto a near-empty target reports no displacement', () => {
   const plan: PlanDto = {
     owner: {} as PlanDto['owner'],

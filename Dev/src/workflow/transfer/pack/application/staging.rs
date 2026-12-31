@@ -97,7 +97,6 @@ pub(super) fn stage_payloads(
         }
 
         if metadata.kind == "delta" {
-            // Verify the blob, verify the base, reconstruct the recipe, then verify the result.
             let mut blob = Vec::new();
             entry.read_to_end(&mut blob)?;
             let actual_blob_hash = blake3::hash(&blob).to_hex().to_string();

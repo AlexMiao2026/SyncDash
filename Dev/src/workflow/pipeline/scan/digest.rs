@@ -1,8 +1,5 @@
-//! Sampled content evidence: hash three windows and the size rather than the whole file.
-//!
-//! The two lanes each read bytes their own way, but the digest they produce must be identical or
-//! a file would compare unequal to itself across backends. The observation enum distinguishes a
-//! sampled digest from a full digest, so the digest bytes remain canonical BLAKE3 text.
+//! Both scan lanes hash the same three windows and size. The observation variant distinguishes
+//! sampled evidence from full BLAKE3.
 
 #[cfg(test)]
 use std::path::Path;
@@ -260,7 +257,6 @@ mod tests {
         std::fs::write(&f, &data).unwrap();
         let a = sampled_digest(&f, data.len() as u64).unwrap();
         assert_eq!(a.as_str().len(), 64);
-        // The midpoint falls inside a sample window → the digest must change
         data[4 * 1024 * 1024 + 10] = 9;
         std::fs::write(&f, &data).unwrap();
         let b = sampled_digest(&f, data.len() as u64).unwrap();

@@ -1,8 +1,5 @@
-//! macOS FSEvents trigger backend.
-//!
-//! Each root gets a per-device stream so its event IDs are interpreted together with the UUID of
-//! that volume's journal. Streams are started before [`watch_pair`] returns; callers can therefore
-//! begin bootstrap after all subscriptions are live. File events identify changed leaves.
+//! Pair per-device FSEvents IDs with the volume journal UUID. Start every stream before
+//! [`watch_pair`] returns so bootstrap cannot miss changes. File events identify changed leaves.
 
 use std::ffi::{c_void, CStr, CString, OsStr};
 use std::os::unix::ffi::OsStrExt;

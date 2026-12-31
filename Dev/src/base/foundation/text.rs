@@ -1,8 +1,5 @@
-//! Path text normalization: the repo's one and only comparison-key implementation.
-//!
-//! Folding = NFC plus (optionally) case. NFC cannot be skipped: macOS/APFS writes NFD by default, and
-//! without that step the same name is not the same name to compare and to filter — an NFD path slips
-//! out from under the exclude mask.
+//! Compare and filters must normalize to NFC before optional case folding. Otherwise a decomposed
+//! name can bypass an exclude mask.
 
 use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
 
@@ -50,8 +47,6 @@ mod tests {
 
     #[test]
     fn nfd_and_nfc_spellings_fold_together() {
-        // This is the heart of the divergence: without NFC the two strings are unequal,
-        // so filter fails to recognize the very file compare recognizes
         assert_ne!(
             NFC_E, NFD_E,
             "premise: the two spellings really do differ byte-wise"
@@ -91,8 +86,7 @@ mod tests {
 
     #[test]
     fn fold_matches_case_insensitive_norm_key() {
-        // The CJK entry is fixture data, not prose: it covers folding a mixed
-        // non-ASCII/ASCII string. Anglicizing it would delete the coverage.
+        // Keep mixed CJK and ASCII case folding covered.
         for s in ["A/b.TXT", NFC_E, NFD_E, "", "混合Case"] {
             assert_eq!(fold(s), norm_key(s, true));
         }

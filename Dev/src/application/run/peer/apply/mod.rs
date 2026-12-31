@@ -32,8 +32,7 @@ pub fn apply_peer_job_with_classified(
     verbose: bool,
     ctx: &crate::obs::progress::RunCtx,
 ) -> crate::run::ApplyExecution {
-    // The peer lane's unobservable safeguards are reported through `apply_capabilities` and shown
-    // in the review panel; nothing here withholds the run.
+    // Peer safeguard gaps are advisory in `apply_capabilities`.
     let t0 = std::time::Instant::now();
     let mut writes_started = false;
     let mut r = apply_peer_inner(name, job, plan, ops, verbose, ctx, &mut writes_started);

@@ -270,8 +270,7 @@ fn every_apply_fingerprint_and_health_message_set_is_exact() {
         health_review_digest(&reordered),
         "message order must not change the fingerprint"
     );
-    // Blockers and warnings are separate fields, so the same message set in the other role is a
-    // different review — a fingerprint that folded them together could authorize the wrong one.
+    // A warning promoted to a blocker must invalidate the review even if the text is unchanged.
     let swapped_roles = syncdash::pipeline::guard::Verdict {
         blockers: vec!["w".into()],
         warnings: vec!["a".into(), "b".into()],

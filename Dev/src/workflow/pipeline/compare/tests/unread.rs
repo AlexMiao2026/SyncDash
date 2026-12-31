@@ -1,15 +1,9 @@
-//! Subtrees a scan was refused, and the deletions they must not become.
-//!
-//! The whole reason the scan records an unread path instead of aborting is that these assertions
-//! can be made: the table names the subtree, and compare is blind inside it on both sides. Without
-//! the suppression the scan would be handing compare a directory with zero children, which under
-//! mirror is a delete for every file the other side still holds.
+//! Suppress unread subtrees on both sides. An apparent empty directory could otherwise trigger
+//! mirror deletions.
 
 use super::super::*;
 use super::fixtures::*;
 
-/// The data-loss case, stated directly. The source could not read `locked/`, the target has files
-/// there, and mirror must not propose removing them.
 #[test]
 fn a_subtree_the_source_could_not_read_produces_no_deletions_on_the_target() {
     let source = snap_unread(
@@ -42,8 +36,6 @@ fn a_subtree_the_source_could_not_read_produces_no_deletions_on_the_target() {
     );
 }
 
-/// The other direction of the same blindness: content the *target* could not read must not be
-/// copied over from the source either, because there is no evidence it is missing.
 #[test]
 fn suppression_applies_to_the_side_that_could_read_the_subtree() {
     let source = snap(
@@ -95,8 +87,6 @@ fn differences_outside_the_unread_subtree_are_still_planned() {
     );
 }
 
-/// Whole-segment prefixes only. A sibling whose name merely starts with the unread path is a
-/// different directory, and silently skipping it would be the same class of bug in reverse.
 #[test]
 fn a_name_that_merely_starts_with_an_unread_path_is_not_suppressed() {
     let source = snap_unread("windows", vec![directory("locked")], &["locked"]);
@@ -120,10 +110,7 @@ fn a_name_that_merely_starts_with_an_unread_path_is_not_suppressed() {
     );
 }
 
-/// Deleting a directory deletes everything under it, so an ancestor deletion is the one way the
-/// per-path suppression can be defeated from one level up. Found by running the real case: with
-/// `.claude` absent from the source, mirror planned `delete_dir .claude` — which would have taken
-/// the protected subtree with it.
+/// An ancestor deletion can bypass per-path suppression of unread descendants.
 #[test]
 fn a_directory_enclosing_an_unread_subtree_is_never_deleted() {
     let source = snap_unread("windows", vec![], &["keep/locked"]);

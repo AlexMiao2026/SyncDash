@@ -1,16 +1,6 @@
-//! The read stream and the staged write on a native SMB root.
-//!
-//! Both own a clone of the session's `Connection` rather than borrowing the backend, which is
-//! what lets a copy run on a worker thread while the backend keeps answering `stat` on another.
-//!
-//! Why the write path issues its own CREATE and WRITEs instead of taking the crate's
-//! `FileWriter`: that writer opens with `ShareAccess(0)`, so nothing else may touch the file
-//! while it lives, and its `bytes_written()` counts only responses it has drained — a pipelined
-//! write that is still in flight reads as zero. Between them those two make an honest
-//! `staged_len` impossible before the handle closes, and `staged_len` is the finalize check
-//! that catches a truncated transfer before it becomes the destination. Opening the handle
-//! here with sharing allowed buys a real server-side size at any point, and explicit control
-//! over when the FLUSH goes out.
+//! Cloned connections let transfers coexist with metadata reads. The crate's `FileWriter` denies
+//! sharing and counts only drained responses. Explicit CREATE and WRITE allow server-side size
+//! checks before close and control over FLUSH timing.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -107,11 +97,9 @@ impl Drop for SmbRead {
     }
 }
 
-/// The staged write: a temp name in the destination's own directory (so the landing rename
-/// stays inside one share), written through a handle that permits sharing, sealed by FLUSH +
-/// CLOSE, and landed with `ReplaceIfExists = 0`. Ordinary commit clears the destination first;
-/// no-replace commit relies on the rename refusal. mtime goes on by path after the rename because
-/// a server may replace an open handle's write time when it closes.
+/// Stage beside the destination with sharing enabled. Seal with FLUSH and CLOSE, then rename with
+/// `ReplaceIfExists = 0`. Only ordinary commit clears the destination. Set mtime after rename
+/// because CLOSE can overwrite it.
 pub(super) struct SmbStaged {
     pub(super) rt: tokio::runtime::Handle,
     pub(super) timeout: Duration,
@@ -259,7 +247,7 @@ impl WriteStaged for SmbStaged {
 
     fn seal(&mut self, fsync: bool) -> VfsResult<()> {
         let Some(file_id) = self.file_id else {
-            return Ok(()); // already sealed
+            return Ok(());
         };
         if fsync {
             let tree_id = self.tree.tree_id;

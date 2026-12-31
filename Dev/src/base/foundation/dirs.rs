@@ -1,8 +1,4 @@
-//! The directories where SyncDash keeps its own state on this machine.
-//!
-//! Distinct from `foundation::path`, which manipulates relative-path *strings*; this module
-//! answers which directory owns each artifact. `config_dir` is primary; derived paths never
-//! recover it by walking upward from a child.
+//! Derive state directories from `config_dir` directly. Never recover it from a child path.
 
 use std::path::PathBuf;
 
@@ -34,11 +30,8 @@ pub fn default_log_dir() -> PathBuf {
     config_dir().join("logs")
 }
 
-/// Machine-local state root: `%LOCALAPPDATA%\syncdash`, else `$HOME/.cache/syncdash`.
-///
-/// Deliberately **not** `config_dir`. That one is `%APPDATA%` (roaming), which is right for job
-/// files and settings and wrong for everything below: a hash cache keyed by local path and a
-/// recycle store full of file bodies must not follow a user onto another machine.
+/// Keep path-bound caches and trash in `%LOCALAPPDATA%\syncdash` or `$HOME/.cache/syncdash`,
+/// outside roaming configuration.
 pub fn data_dir() -> PathBuf {
     if let Ok(l) = std::env::var("LOCALAPPDATA") {
         PathBuf::from(l).join("syncdash")

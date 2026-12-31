@@ -1,9 +1,5 @@
-//! Peer-backed job orchestration.
-//!
-//! The far side runs SyncDash against its own disk: this process probes the peer, asks it to scan,
-//! compares the returned snapshot, and ships a reviewed package for target-side writes. Each stage
-//! owns its protocol details below this facade; callers continue to use the stable `run::peer`
-//! surface.
+//! This process probes the peer and compares its snapshot. The peer scans its own disk and applies
+//! the reviewed package.
 
 mod apply;
 mod compare;

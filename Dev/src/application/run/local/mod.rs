@@ -1,9 +1,4 @@
-//! In-process run orchestration.
-//!
-//! A local run is defined by who executes it, not by the root protocol: mounted paths and VFS
-//! roots are handled here, while `peer://` work belongs to the peer lane. The tree separates the
-//! read-only Compare pipeline, the guarded Apply boundary, and the CLI's multi-target execution
-//! loop so that safety policy is not interleaved with presentation and iteration.
+//! This process executes mounted and VFS jobs. `peer://` jobs execute on the peer.
 
 mod apply;
 mod compare;
@@ -18,10 +13,7 @@ pub use apply::{
 pub use compare::{compare_capabilities, compare_job_detailed, compare_resolved};
 pub use execute::run_local_job;
 
-/// Emit the pre-run capability list, most-departing first.
-///
-/// Severity picks the log level so the list keeps its shape in a text log, where there are no
-/// cards to carry it. It records what the run will do; it decides nothing.
+/// Log capabilities in severity order without gating execution.
 pub(super) fn log_capability_list(
     ctx: &crate::obs::progress::RunCtx,
     scope: &str,

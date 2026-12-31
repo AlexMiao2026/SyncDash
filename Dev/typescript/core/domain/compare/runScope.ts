@@ -1,5 +1,4 @@
-// Run-scope membership is an execution boundary: an included row outside this module's result does
-// not run. Display sorting, grouping, folding, and path formatting must never enter this data flow.
+// Only Run Scope determines executable membership. Display transforms never change it.
 
 import { owningFolderOf, ROOT_FOLDER_PATH, ROOT_LEVEL_LABEL } from './folders.ts';
 import {
@@ -219,8 +218,7 @@ export function buildRunScopeModel(plan: PlanDto, reversedRows: boolean[]): RunS
     if (metricKind === 'deletion') owner.directDeletionBytes += Math.max(0, operation.size ?? 0);
   }
 
-  // Parent-before-child insertion makes this reverse pass a stack-safe postorder for VFS paths that
-  // can exceed the JavaScript recursion limit.
+  // Reverse insertion order visits children first without recursing through deep VFS paths.
   for (let index = nodes.length - 1; index >= 0; index--) {
     const node = nodes[index];
     node.resultCount += node.directCount;

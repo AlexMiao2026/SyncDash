@@ -1,8 +1,5 @@
-//! Which Compare results may be published, and what a rejected one leaves behind.
-//!
-//! The rule these protect is that a newer Compare never silently discards the evidence of an
-//! older one the user has not dismissed: a failed or cancelled run blocks execution while the
-//! earlier plan stays viewable, and a superseded success is rejected without retaining anything.
+//! Failed or cancelled Compare leaves older plans viewable but blocks execution.
+//! A superseded success must leave no evidence.
 use std::sync::Arc;
 
 use crate::contracts::compare::CompareScopeExecutionStatusDto;

@@ -1,24 +1,14 @@
-//! Mapping SMB protocol failures onto the VFS error taxonomy.
-//!
-//! The asymmetry is the point: everything ambiguous becomes Transient, and only a server's own
-//! definite "no such name" becomes NotFound — which callers still confirm against a parent listing
-//! before trusting. A protocol hiccup read as a deletion is the failure this tool exists not to
-//! have.
+//! Ambiguous SMB failures are transient. Even a definite missing-name status requires confirmation
+//! against the parent listing.
 
 use super::super::error::{VfsError, VfsErrorKind};
 use smb2::types::status::NtStatus;
 use smb2::types::Command;
 
-/// `STATUS_DIRECTORY_NOT_EMPTY`. The crate's NtStatus table has no constant for it and its
-/// `ErrorKind` folds it into `Other`, but the engine's whole delete-dir classification rides
-/// on telling this one apart from a generic protocol error, so it is matched on the raw code.
+/// Match the raw status because the crate has no `NtStatus` constant and collapses nonempty
+/// directories into `Other`.
 pub(super) const STATUS_DIRECTORY_NOT_EMPTY: u32 = 0xC000_0101;
 
-/// Map the crate's errors onto the VFS taxonomy.
-///
-/// The asymmetry in `error.rs` is the point: everything ambiguous goes to `Transient`, and
-/// only a server's own definite "no such name" becomes `NotFound` — which callers still
-/// double-check before trusting.
 pub(super) fn map_smb_err(what: &str, e: smb2::Error) -> VfsError {
     use smb2::ErrorKind as K;
     if let smb2::Error::Protocol { status, .. } = &e {

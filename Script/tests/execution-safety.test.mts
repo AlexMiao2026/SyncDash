@@ -72,10 +72,7 @@ const owners = [
   'reviewPending',
 ] as const;
 
-/// The two execution gates deliberately differ from the full ownership set, each by exactly one
-/// field, and each omission is required for its own path to work at all. They were previously
-/// hand-written at their call sites, where the difference read as drift; pinning it here is what
-/// stops a later "make these consistent" edit from deadlocking one of them.
+/// Each gate excludes its own pending interaction to avoid blocking itself.
 test('the Compare gate omits only reviewPending, because a review authorizes the Compare it blocks', () => {
   assert.equal(compareLaunchBlocked(idleInteraction), false);
 

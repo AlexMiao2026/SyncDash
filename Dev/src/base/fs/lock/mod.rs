@@ -1,11 +1,7 @@
-//! Exclusive lease for a sync root.
-//!
-//! `.syncdash.lock` is an immutable random ledger anchor. Each acquisition contends on one
-//! generation-specific claim name with an atomic no-replace commit; release is a separate,
-//! owner-specific immutable record. No guard updates or deletes a shared claim, so an old guard
-//! cannot touch or release a later owner's lease.
-//! A stopped owner's exact local release receipt, or its unlocked write-ahead
-//! receipt after process death, can finish the matching lease on a later Apply.
+//! `.syncdash.lock` anchors an immutable ledger. Atomically claim a generation without replacement
+//! and release only through an owner-specific record. A stale guard cannot release a later claim.
+//! A later Apply may finish the exact stopped owner's release using its local receipt or unlocked
+//! write-ahead receipt after process death.
 
 mod artifact;
 mod ledger;
@@ -140,10 +136,8 @@ impl RootLock {
                             receipt.retire();
                         }
                     } else {
-                        // A backend may report a durability/transport error after the atomic
-                        // namespace operation already succeeded. The immutable body identifies
-                        // our own claim exactly, so continue as its owner instead of orphaning a
-                        // live generation and reporting ourselves as the contender.
+                        // A failure can follow successful publication. The exact immutable claim
+                        // proves ownership and prevents orphaning this generation.
                         break (candidate, receipt);
                     }
                     match after.latest {

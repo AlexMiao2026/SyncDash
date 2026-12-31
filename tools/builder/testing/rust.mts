@@ -1,5 +1,4 @@
-// Resolve against the host's compiled libtest names. File paths diverge from module paths
-// and a successful Cargo exit can still mean that every requested case was filtered out.
+// Use compiled libtest names. Paths can differ and Cargo can succeed with zero matched cases.
 type Run = (program: string, args: string[]) => string;
 export interface RustGroup {
   target: string;

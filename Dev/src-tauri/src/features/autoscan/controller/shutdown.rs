@@ -7,8 +7,7 @@ use super::AutoScanController;
 
 impl Drop for AutoScanController {
     fn drop(&mut self) {
-        // Shutdown must not panic on a poisoned generation lock: the process is already going
-        // away, and a panic here would take the rest of the teardown with it.
+        // A poisoned generation lock must not interrupt teardown.
         if let Ok(active) = self.active.get_mut() {
             if let Some(active) = active.as_ref() {
                 let (snapshot, execution_status) = deactivate_generation(

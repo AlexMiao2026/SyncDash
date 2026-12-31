@@ -1,5 +1,4 @@
-// Native selectors are derived from the public suite IDs. Only the existing
-// selection and runner modules decide how to validate or execute them.
+// Derive native selectors from public suite IDs. Selection and execution remain with the runner.
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 

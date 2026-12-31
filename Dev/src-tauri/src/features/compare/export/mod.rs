@@ -10,8 +10,7 @@ pub(crate) mod render;
 mod fixtures {
     use syncdash::model::plan::{Action, Op, Side};
 
-    /// A fully populated plan row. Row selection and CSV rendering are tested separately but must
-    /// keep agreeing about what an operation looks like, so they build it from one place.
+    /// Selection and rendering tests share one fully populated row.
     pub(super) fn operation(action: Action, side: Side, path: &str) -> Op {
         Op {
             prior: None,

@@ -1,8 +1,4 @@
-//! The command-line surface: every flag and subcommand, and nothing that acts on them.
-//!
-//! Kept apart from the dispatch deliberately. This is the contract a user reads in `--help` and
-//! scripts against, so a change here is a change to a public interface; the code that carries it
-//! out is next door in `mod.rs` and can be reorganized freely without touching this.
+//! Flags and subcommands define the public `--help` and scripting contract.
 
 use std::path::PathBuf;
 

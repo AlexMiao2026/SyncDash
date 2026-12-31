@@ -3,8 +3,7 @@ import { projectLogicalScrollTop, projectVirtualGeometry, rowIndexAtOffset } fro
 import type { RefObject } from 'react';
 import type { RowSpec } from '#core/domain/compare/grouping.ts';
 
-// Row offsets stay in the logical result space while virtualGeometry projects them onto a bounded
-// browser scroll canvas. Live DOM measurements keep that mapping aligned with the active row layout.
+// Keep logical row offsets separate from the bounded DOM canvas. Measure live rows to align them.
 const OVERSCAN_ROWS = 8;
 
 export interface VirtualWindow {
@@ -21,8 +20,7 @@ export interface ResultViewport {
   scrollLeft: number;
 }
 
-/// The scroll element is passed directly because a ref object's stable identity cannot signal when
-/// its current element is attached or replaced.
+/// A stable ref cannot signal when the scroll element is attached or replaced.
 export function useVirtualRows<OwnerKey extends string>(
   rowPlan: RowSpec[],
   wrap: HTMLElement | null,
@@ -201,8 +199,7 @@ export function useVirtualRows<OwnerKey extends string>(
     ) + 1 + OVERSCAN_ROWS,
   );
 
-  // Align the selected logical row with its projected physical viewport position. Below the canvas
-  // cap this reduces to `header + rowOffsets[from]`; above it, bodyTop stays in physical coordinates.
+  // Keep bodyTop in physical coordinates even when the logical list exceeds the canvas cap.
   const bodyTop = Math.round(
     geometry.physicalScrollTop
       + measuredHeights.header

@@ -1,8 +1,4 @@
-//! The control connection, plain or TLS-wrapped, behind one type.
-//!
-//! FTP and FTPS differ only in whether the stream is upgraded, so every operation above this layer
-//! is written once. The variants are kept in one enum rather than behind a trait because the
-//! suppaftp client's methods take `&mut self` and a trait object would force a second lock.
+//! Wrap plain and TLS control connections to share mutable operations without a second lock.
 
 use std::io::Read;
 use suppaftp::types::FileType;
@@ -15,19 +11,8 @@ pub(super) struct Feats {
     pub(super) rest: bool,
 }
 
-/// The control connection, plain or TLS.
-///
-/// suppaftp parameterizes the stream on its TLS type — `FtpStream` is `ImplFtpStream<NoTlsStream>`
-/// and `into_secure` hands back an `ImplFtpStream<RustlsStream>` — so the two are different types
-/// all the way down and cannot live in one field. Both carry identical method signatures, though,
-/// so the split is absorbed here in one forwarder per method the backend uses, and **every call
-/// site stays exactly as it was**. The alternative was making the whole backend generic and
-/// spreading `<T>` through sixteen call sites and two structs to say one thing.
-///
-/// The data streams are the reason this stays small: `retr_as_stream` yields `DataStream<T>`,
-/// which is also parameterized, but `finalize_*` and `abort` take `impl Read` / `impl Write`
-/// rather than the concrete type — so the boxes `staged.rs` already uses cross the split
-/// unchanged.
+/// suppaftp uses different stream types for plain FTP and rustls. `finalize_*` and `abort` accept
+/// `Read` or `Write`, so boxed data streams can cross the split.
 pub(super) enum Stream {
     Plain(FtpStream),
     Tls(Box<suppaftp::RustlsFtpStream>),

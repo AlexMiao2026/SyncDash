@@ -1,8 +1,6 @@
-//! In-process SSH transport for the peer lane, sharing `fs::ssh` authentication and host checks.
-//!
-//! SSH exec carries a command string interpreted by the remote login shell. Probe uses a
-//! restricted executable path until the remote OS is known. The subsequent commands quote
-//! each argument for that shell and bound each network wait independently of total job time.
+//! Reuse `fs::ssh` authentication and host checks. Restrict the executable path until the peer OS
+//! is known, then quote for its login shell. Bound individual network waits independently of job
+//! duration.
 
 use std::future::Future;
 use std::io::{Error, ErrorKind, Read};
@@ -312,7 +310,7 @@ impl PeerSession {
                     .map_err(|e| Error::other(format!("sending to {} failed: {e}", self.host)))?;
                     on_chunk(n as u64)?;
                 }
-                // The receiver checks the announced length before publishing the package.
+                // The receiver enforces the announced length before publication.
                 wait_for(self.timeout, &self.host, "ending upload", None, ch.eof())
                     .await?
                     .map_err(|e| Error::other(format!("eof to {} failed: {e}", self.host)))?;
@@ -469,7 +467,6 @@ mod tests {
             (a.host.as_str(), a.port, a.user.as_str()),
             ("mac", 2222, "ben")
         );
-        // A non-peer phrase is a caller error, not something to dial anyway
         assert!(addr_of(r"D:\Code\x").is_err());
         assert!(addr_of("sftp://ben@mac/x").is_err());
         assert!(addr_of("peer://mac/x|timeout=0").is_err());

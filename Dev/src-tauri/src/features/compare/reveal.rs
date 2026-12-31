@@ -1,11 +1,5 @@
-//! Turning a Compare row into a path the OS file manager may be pointed at.
-//!
-//! The two refusals on the resolved path are safety, not convenience. A relative path is parsed as a
-//! `RootRelativePath`, so `../` cannot walk out of the root the result was compared against — a
-//! reveal is a path handed to the shell, and a traversal would point it anywhere on the machine.
-//! And a non-local root is refused outright: an `sftp://` or `smb://` phrase has no path this
-//! computer can open, and joining it to something that looks like one would address a local file
-//! that merely shares the remote's spelling.
+//! Only local roots may reach the shell. A remote phrase could otherwise name an unrelated local file.
+//! RootRelativePath prevents traversal outside the compared root.
 
 use syncdash::pipeline::compare::evidence::side_paths;
 
@@ -13,9 +7,7 @@ use crate::contracts::compare::{CompareFileSideDto, CompareIdentity};
 use crate::features::compare::evidence::repository::CompareResultRepository;
 use crate::features::compare::export::presentation::presented_operation;
 
-/// Resolve one reviewed row of a retained Compare result to a path on this computer. The row is
-/// reconstructed from the retained plan in the direction the operator is looking at it, so the
-/// caller never gets to name a path of its own.
+/// Resolve the reviewed direction from retained evidence so callers cannot supply arbitrary paths.
 pub(crate) fn compare_row_path(
     results: &CompareResultRepository,
     compare_identity: &CompareIdentity,

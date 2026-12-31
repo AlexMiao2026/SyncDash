@@ -141,7 +141,6 @@ export function PlanTableOperationRow(props: PlanTableOperationRowProps) {
     };
   };
 
-  // Fixed glyph slots keep action labels horizontally aligned.
   const actionGlyphs = (
     <>
       <span className="plan-row-action-direction" aria-hidden="true">{actionPresentation.direction ? DIRECTION_ICON[actionPresentation.direction] : null}</span>

@@ -2,11 +2,7 @@
 
 use std::path::PathBuf;
 
-/// One stored result this build could not validate when the repository opened.
-///
-/// Startup removes it from the index before anything is loaded, so it is never restored, shown,
-/// or offered for Apply. Its bytes are moved rather than deleted, so they stay available to a
-/// person who wants to inspect them.
+/// Remove invalid results from the index before loading. Preserve their bytes for inspection.
 #[derive(Debug)]
 pub(crate) struct SetAsideCompareResult {
     pub(crate) result_id: String,

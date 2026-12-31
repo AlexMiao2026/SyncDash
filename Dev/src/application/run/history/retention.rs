@@ -62,10 +62,8 @@ fn drop_detail(r: &RunRecord, root: &LocalRoot) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Retention on two conditions: age in days plus total size. Returns how many runs were deleted.
-///
-/// `keep_days == 0` turns off the age rule; `max_total_mb == 0` turns off the size rule.
-/// The execution detail records everything (tens of thousands of lines for one big sync) — the size gate is its seatbelt.
+/// Return the number of runs pruned by age in days and total size in MB. Zero disables the
+/// corresponding limit.
 pub fn prune(keep_days: u64, max_total_mb: u64) -> std::io::Result<u64> {
     let Some(root) = open_existing_log_root()? else {
         return Ok(0);

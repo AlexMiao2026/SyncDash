@@ -1,5 +1,3 @@
-//! Exercise the entire Compare → selected Apply → archive path at weak scan tiers.
-
 use super::*;
 
 const MB: usize = 1024 * 1024;

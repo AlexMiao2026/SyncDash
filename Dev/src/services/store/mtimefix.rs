@@ -1,20 +1,7 @@
-//! The mtime-correction table: `path -> (ondisk, intended)`.
-//!
-//! FAT/exFAT store timestamps at 2-second granularity, and some SMB servers truncate or shift the
-//! value they are handed. Setting an mtime and forgetting it leaves compare leaning on a ±2s
-//! tolerance, which can both miss a real change (edited inside the window) and invent one (a shift
-//! wider than it) — and at `rigor = "quick"` the tolerance is the *only* criterion.
-//!
-//! syncthing's mtimeFS (`lib/fs/mtimefs.go:68`) stats the file straight back after writing, keeps
-//! `(ondisk, virtual)` in its database and reports the virtual value from then on. Same idea, kept
-//! in the machine-local state directory rather than polluting the scanned tree.
-//!
-//! L1 rather than inside `pipeline::scan`: `apply` writes this table and `scan` reads it, and while
-//! it lived in `scan` that made `apply -> scan` the one sibling edge inside the pipeline layer.
-//! Owned by `store`, both engines simply reach down.
-//! Reconciliation follows scan coverage and correction provenance. A partial table retains unseen
-//! corrections, but an observed object whose raw timestamp no longer matches its correction always
-//! invalidates that row. An error-free scan also removes absent in-domain corrections.
+//! Apply stores observed and intended mtimes per path, following Syncthing's
+//! `lib/fs/mtimefs.go:68`. Rounding and server shifts make a fixed tolerance unreliable,
+//! especially in quick mode. Scan invalidates corrections whenever the raw mtime changes. Partial
+//! scans retain unseen entries. Complete scans also drop missing in-domain rows.
 
 use std::collections::HashMap;
 use std::path::Path;

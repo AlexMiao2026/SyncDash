@@ -10,11 +10,8 @@ use super::super::model::result::CompareResultArtifact;
 use super::error::invalid_data;
 use super::{DIGEST_HEX_LENGTH, RESULT_ID_HEX_LENGTH};
 
-/// Whether the plan's record of a side's unread subtrees still matches that side's snapshot.
-///
-/// Compared as strings because the plan carries them flattened for the webview, while the snapshot
-/// keeps them typed. Order is part of the claim: both are written strictly sorted, so a difference
-/// in order is a difference in content.
+/// Compare the webview's flattened paths with the typed snapshot in strict sort order.
+/// Order is part of the evidence.
 fn attests_unread(claimed: &[String], snapshot: &TableArtifact) -> bool {
     claimed.len() == snapshot.header.unread_paths.len()
         && claimed
@@ -122,8 +119,7 @@ pub(super) fn validate_compare_result(
     {
         match retained {
             Some(retained) if retained == derived => {}
-            // An elided entry is only valid where the row rebuilds it exactly, which is the same
-            // rule publication elided it by — one function, so the two cannot drift apart.
+            // Elision is valid only when the publication rule reconstructs the exact row.
             None if syncdash::pipeline::compare::evidence::implied_row_meta(operation).as_ref()
                 == Some(derived) => {}
             _ => {

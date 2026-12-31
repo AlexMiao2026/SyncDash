@@ -392,7 +392,6 @@ mod tests {
         let text = toml::to_string_pretty(&s).unwrap();
         let back: AppSettings = toml::from_str(&text).unwrap();
         assert_eq!(s, back);
-        // Old config files with missing fields must still load — every field has a serde default
         let partial: AppSettings = toml::from_str("log_dir = ''").unwrap();
         assert_eq!(partial.level, LogLevel::Info);
         assert_eq!(partial.keep_days, 30);
@@ -490,7 +489,6 @@ mod tests {
 
     #[test]
     fn resolved_log_dir_falls_back_when_unwritable() {
-        // Put a **file** into the setting where a directory belongs: create_dir_all must fail → it has to fall back somewhere writable
         let root = tmp("fallback");
         let f = root.join("not-a-dir");
         std::fs::write(&f, "x").unwrap();

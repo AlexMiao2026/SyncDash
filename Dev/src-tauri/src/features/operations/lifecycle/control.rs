@@ -118,10 +118,7 @@ impl RunLifecycle {
     }
 }
 
-/// Resolve the active run only when it is exactly the run the caller believes it is controlling.
-/// `Ok(None)` means nothing is running: a control click that lands after its run already finished
-/// is a no-op, while a click that lands on a *different* run is an error rather than a cancel of
-/// whatever happens to be running now.
+/// Late clicks on a finished run are harmless. Never let a stale click control a different run.
 fn controlled_run(
     state: &LifecycleState,
     run_id: u64,

@@ -80,9 +80,6 @@ test('progress authority is limited to lifecycle and Apply controls', () => {
 });
 
 test('window pages expose only their own capability surface', async () => {
-  // The workspace page used to reach every main-window command family through one barrel, so this
-  // could assert a single import specifier. With the barrel gone it asserts the boundary itself:
-  // each page names the families it uses, and neither page names the other window's.
   const [mainWindow, workspacePage, progressWindow, progressPage, progressAdapter] =
     await Promise.all([
       source('Dev/typescript/ui/windows/main/MainWindow.tsx'),

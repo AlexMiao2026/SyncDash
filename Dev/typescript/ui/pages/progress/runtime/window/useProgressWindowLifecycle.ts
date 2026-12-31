@@ -132,8 +132,7 @@ export function useProgressWindowClose({
       stopRequestRef.current = null;
       setPausePending(null);
       try {
-        // React may still describe the previous run while a launch is being armed. The backend owns
-        // the atomic reservation-to-Apply transition, so closing cannot start a headless sync.
+        // React may still show the last run. The backend serializes close against launch to prevent headless Apply.
         runStateRef.current.closeAfterStop = true;
         let closeDecision: Awaited<ReturnType<typeof beginProgressWindowClose>>;
         try { closeDecision = await beginProgressWindowClose(); }

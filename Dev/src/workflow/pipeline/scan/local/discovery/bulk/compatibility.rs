@@ -1,8 +1,5 @@
-//! Deciding whether this root can be walked in bulk at all.
-//!
-//! Some filesystems answer `getattrlistbulk` with an error that means "not supported here" rather
-//! than "this call failed". Telling the two apart is what lets the scan fall back to the ordinary
-//! walk instead of reporting the root as unreadable.
+//! Only an unsupported `getattrlistbulk` warrants falling back to ordinary traversal. Other errors
+//! can indicate an unreadable root.
 
 use super::record::ATTRS;
 use std::os::fd::RawFd;

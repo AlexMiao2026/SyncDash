@@ -1,5 +1,3 @@
-//! Exercise archive publication through the same Compare and selected Apply used by the desktop.
-
 use super::*;
 use crate::model::plan::{Action, Op, Plan, Side};
 use crate::model::table::TableKind;

@@ -1,5 +1,3 @@
-//! Persisted run-history vocabulary.
-
 use serde::{Deserialize, Serialize};
 
 use crate::foundation::names::{

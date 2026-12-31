@@ -1,5 +1,3 @@
-//! Exercise receipt replacement and retirement with native filesystem handles.
-
 use super::*;
 use crate::fs::vfs::{local::LocalVfs, random_name_token};
 

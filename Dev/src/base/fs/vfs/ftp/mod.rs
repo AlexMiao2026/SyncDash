@@ -1,28 +1,7 @@
-//! The FTP backend — suppaftp's sync stream behind the `Vfs` trait.
-//!
-//! FTP is the zoo of the protocol family (the FFS survey's word), and this backend
-//! spends most of its lines on honesty about that:
-//! - listing happens as CWD + a bare MLSD/LIST — a pathname argument to MLSD gets
-//!   glob-expanded by some servers (ProFTPD), so it never gets one; every *other*
-//!   operation uses absolute paths and never depends on CWD state;
-//! - `stat` IS a parent listing (FTP has no stat) — which makes its absence
-//!   self-confirming, the Transient/NotFound doctrine built in;
-//! - timestamps: MLSD carries UTC seconds (precision 1000 ms); a LIST-only server
-//!   thinks in minutes and pretends UTC (60000 ms, FileZilla's stance) — declared in
-//!   caps, so the compare window widens out loud;
-//! - MFMT is FEAT-gated. Without it mtimes cannot be set — the correction table
-//!   absorbs that for compare. FTP remains read-only for apply independently of MFMT because the
-//!   protocol has no exclusive staged-file publication primitive for a root-lock claim;
-//! - one control connection, operations serialized (`max_parallel_streams = 1`) — and the apply
-//!   lane clamps to that, because a second concurrent transfer here does not queue, it fails;
-//! - **no ranged reads, whatever FEAT says about REST.** Nothing in FTP ends a partial transfer
-//!   cleanly, and the unread completion reply desynchronizes the one control channel — so sampled
-//!   evidence is declined and both sides of a comparison read whole files instead.
-//!
-//! `ftps://` upgrades the control connection with AUTH TLS before the login goes out (explicit
-//! FTPS, not the deprecated implicit kind on port 990). Certificates are checked against the
-//! **operating system's** trust store — see `tls_connector` for why that rather than a bundled
-//! root set, and for why there is no flag to turn verification off.
+//! Use CWD and bare MLSD/LIST to avoid ProFTPD globbing. Other paths are absolute. Parent listings
+//! establish absence. MLSD gives UTC seconds, LIST assumes UTC minutes. Without FEAT-advertised
+//! MFMT use mtime corrections. No exclusive lock claim means no Apply. Serialize transfers and
+//! decline ranged reads even with REST. Explicit FTPS checks OS trust before login.
 
 mod meta;
 mod session;
@@ -69,18 +48,8 @@ impl Vfs for FtpBackend {
             exclusive_entry_rename: Support::Unknown,
             exclusive_symlink_publish: Support::No,
             durable_namespace: Support::No,
-            // REST positions a transfer, but nothing in FTP *ends* one early and cleanly: the
-            // client has to stop a RETR it no longer wants, and servers disagree about the reply.
-            // Verified against pyftpdlib: both ABOR and closing the data socket leave a response
-            // the client does not consume, and the next command receives it instead — a `stat`
-            // answered "350 Restarting at position 0" from two calls earlier. On a single control
-            // connection there is nowhere for that confusion to be contained, and every answer
-            // afterwards decides whether a file gets deleted.
-            //
-            // So this says No rather than "Yes, usually". The joint-tier rule then reads both sides
-            // in full, which is slower and correct, and the caps report says so out loud. Declaring
-            // a capability the backend cannot honour is the worse failure: it degrades evidence
-            // quietly, on exactly the large files sampling exists for.
+            // Partial RETR can desynchronize this shared control connection (see `read_range`).
+            // Both sides must read whole files.
             ranged_read: Support::No,
             block_proofs: false,
             copy_blocks: false,
@@ -109,9 +78,7 @@ impl Vfs for FtpBackend {
 
     fn server_info(&self) -> Option<String> {
         self.feats.get().map(|f| {
-            // REST is reported because it is what the server said, not because this backend uses
-            // it: ranged reads are declined regardless (see `read_range`), so it is a fact about
-            // the server, never a promise about the evidence tier.
+            // REST describes the server only. The backend still refuses ranged reads.
             format!(
                 "ftp, MLSD:{} MFMT:{} REST:{} (unused)",
                 if f.mlsd {
@@ -179,10 +146,7 @@ impl Vfs for FtpBackend {
                 )
             })?;
 
-        // The TLS parameter is fixed at construction — `into_secure` performs AUTH TLS on a
-        // stream that is *already* typed for it and hands back the same type, so the two schemes
-        // branch here rather than upgrading one into the other. Securing happens before the login
-        // below, which is the whole point: explicit FTPS, not the deprecated implicit kind on 990.
+        // `into_secure` requires a TLS-typed stream from construction. Upgrade before login.
         let mut stream = if self.spec.scheme == "ftps" {
             let s = suppaftp::RustlsFtpStream::connect_timeout(addr, self.timeout)
                 .map_err(|e| map_ftp_err("connect", e))?;
@@ -235,7 +199,6 @@ impl Vfs for FtpBackend {
 
     fn stat(&self, rel: &str) -> VfsResult<Option<VMeta>> {
         if rel.is_empty() {
-            // Probing the root: a successful CWD is the directory's existence proof
             let abs = self.abs("");
             self.with_conn("stat root", |c| c.stream.cwd(&abs))?;
             return Ok(Some(VMeta {
@@ -253,7 +216,7 @@ impl Vfs for FtpBackend {
         let parent = parent.trim_end_matches('/');
         let list = match self.list_dir(parent) {
             Ok(l) => l,
-            Err(e) if e.kind == VfsErrorKind::NotFound => return Ok(None), // parent gone → child gone
+            Err(e) if e.kind == VfsErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
         Ok(list.iter().find(|f| f.name() == name).map(meta_of))
@@ -286,19 +249,9 @@ impl Vfs for FtpBackend {
         }))
     }
 
-    /// Refused, and `caps().ranged_read` says so before anyone asks.
-    ///
-    /// REST positions a transfer; what FTP has no clean answer for is *ending* one the client no
-    /// longer wants. Verified against a live pyftpdlib: ABOR after the server's send had finished
-    /// drew "225 No transfer to abort", and closing the data socket instead left the completion
-    /// reply unread — either way a response stays queued on the control channel and the next
-    /// command receives it. A `stat` came back "350 Restarting at position 0", the REST reply from
-    /// two calls earlier. One control connection has nowhere to put that confusion, and every
-    /// answer on it decides whether a file gets deleted.
-    ///
-    /// The window-fetching implementation is in git history at the commit that retired it. It is
-    /// not kept here behind a flag: an unreachable partial implementation is the thing a later
-    /// reader flips back on without knowing what it cost.
+    /// REST positions RETR but cannot end it cleanly. Against pyftpdlib, ABOR returned 225 after
+    /// send completion and closing the data socket left a queued reply. A later stat received an
+    /// earlier 350 REST response. Reusing that channel could misclassify deletions.
     fn read_range(&self, _rel: &str, _off: u64, _len: u32) -> VfsResult<Vec<u8>> {
         Err(VfsError::unsupported(
             "FTP cannot end a partial transfer without desynchronizing its control connection — \
@@ -331,7 +284,6 @@ impl Vfs for FtpBackend {
             let abs = self.abs(&prefix);
             let made = self.with_conn("mkdir", |c| c.stream.mkdir(&abs));
             if let Err(e) = made {
-                // Exists already? A CWD probe answers without parsing server prose
                 let probe = self.with_conn("mkdir exists-probe", |c| c.stream.cwd(&abs));
                 if probe.is_err() {
                     return Err(e);

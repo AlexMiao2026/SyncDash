@@ -1,9 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { clampFloatingPanel } from './geometry.ts';
 
-/// The unclamped placement a panel asks for, plus the size to clamp it against. Callers measure the
-/// panel themselves because a panel that has not laid out yet reports zero and each one has its own
-/// sensible fallback extent.
+/// Callers supply fallback dimensions until the panel has a measurable layout.
 export interface FloatingPlacement {
   left: number;
   top: number;
@@ -14,8 +12,7 @@ export interface FloatingPlacement {
 interface FloatingPositionOptions {
   /// Skipped entirely while false, so a closed panel installs no listeners.
   enabled?: boolean;
-  /// Panels anchored to a scrollable element must follow it; a panel anchored to a fixed point
-  /// (or one that closes on scroll) must not.
+  /// Follow scrolling anchors only. Fixed or dismiss-on-scroll panels stay put.
   repositionOnScroll?: boolean;
   /// Re-clamp when the panel's own content changes its height.
   observeSelf?: boolean;
@@ -23,13 +20,7 @@ interface FloatingPositionOptions {
   deps: readonly unknown[];
 }
 
-/**
- * Clamp a floating panel into the webview and publish the result as `--floating-panel-top/left`.
- *
- * The Tauri CSP blocks `style=""`, so the position reaches the stylesheet through the CSSOM; the
- * properties default to an off-screen value so the panel is never painted at its unclamped
- * placement before the first layout measurement.
- */
+/** Tauri CSP requires CSSOM positioning. Start offscreen until the first clamped measurement. */
 export function useFloatingPosition<E extends HTMLElement>(
   panelRef: RefObject<E | null>,
   measure: (panel: E) => FloatingPlacement | null,

@@ -1,14 +1,5 @@
-//! What a root actually holds, read back through the `Vfs` surface.
-//!
-//! This is the assertion vocabulary for the E2E suite, and two rules are what keep it honest across
-//! backends that disagree about what a filesystem even is:
-//!
-//! - **Content is hashed here, not read off the snapshot.** A scanner bug must not be able to make
-//!   an assertion agree with itself, so `shape_of` opens every file and hashes the bytes it gets
-//!   back. The scanner's opinion is the thing under test; it does not get to supply the evidence.
-//! - **Nothing is asserted that the backend does not declare.** `Tolerance::between` derives from
-//!   `caps()` and never from a per-lane table, so a backend that lies about its precision fails the
-//!   mtime assertion — which is the correct outcome, not a false alarm to paper over.
+//! Read and hash files through `Vfs` independently of the scanner. Derive tolerances from
+//! advertised capabilities so incorrect precision claims fail the test.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -17,7 +8,6 @@ use crate::foundation::names::{APP_DIR, LOCK_NAME, MARKER_NAME, TEMP_PREFIX, VER
 use crate::fs::vfs::Vfs;
 use crate::fs::vfs::VfsEntryKind;
 
-/// One entry as this harness is willing to talk about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shape {
     pub path: String,
@@ -30,9 +20,7 @@ pub struct Shape {
     pub link: Option<String>,
 }
 
-/// The tool's own metadata, which is never part of the tree under test. Same subject matter as
-/// `foundation::names::self_excludes()`, restated here because that list is FFS filter masks and
-/// this is a walker — the constants are shared, so the two cannot drift apart silently.
+/// The walker matches names directly, sharing constants with the FFS masks in `self_excludes`.
 fn is_self_meta(name: &str) -> bool {
     name == APP_DIR
         || name == VERSION_STORE_DIR
@@ -115,11 +103,7 @@ fn hash_of(v: &Arc<dyn Vfs>, rel: &str) -> String {
     blake3::hash(&buf).to_hex().to_string()
 }
 
-/// What the two backends jointly permit an assertion about.
-///
-/// Derived from `caps()` on both sides, because an assertion is only as strong as the weaker root:
-/// mode bits cannot survive a target that has none, and a timestamp cannot survive a target that
-/// cannot set one.
+/// Assert only what both roots support, including mode bits and timestamp preservation.
 #[derive(Clone, Copy, Debug)]
 pub struct Tolerance {
     /// Storage granularity allowance, in ms. Not the 2 s compare slack — after a copy the applier
@@ -182,11 +166,8 @@ pub fn assert_same(want: &[Shape], got: &[Shape], tol: &Tolerance, what: &str) {
                 ));
             }
         }
-        // Files only. A directory's mtime is a side effect of its contents, and a **symlink** is
-        // compared by its target string — never by its timestamp — so requiring one to survive
-        // would assert a guarantee the pipeline does not make. It could not keep it either:
-        // stamping a link's own mtime needs `lutimes`, and SFTP's `setstat` follows the link, so a
-        // copied link legitimately lands with the time it was created.
+        // Directory mtimes change with contents. Links compare by target because SFTP `setstat`
+        // follows the link.
         if tol.mtime_at_all && w.kind == VfsEntryKind::File {
             let d = (g.mtime_ms - w.mtime_ms).abs();
             if d > tol.mtime_ms {

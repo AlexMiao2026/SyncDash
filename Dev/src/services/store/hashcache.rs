@@ -1,14 +1,6 @@
-//! The content-hash cache: `(path, size, mtime) -> hash`, so a rescan re-reads only what moved.
-//!
-//! L1 rather than inside `pipeline::scan` because it is persistent on-disk state with its own
-//! lifetime, keyed by root and outliving any single run — the same reason `trash` and `version`
-//! live here. Scans publish observations. Apply can remove a digest that a copy disproved.
-//!
-//! Best-effort throughout: a cache that cannot be read or written costs speed, never correctness.
-//! Every entry is re-validated against the file's current size and mtime before it is trusted.
-//! A partial scan merges observations into the previous table. After an error-free scan, the
-//! scanner identifies prior rows outside its configured filter so in-domain deletions can be
-//! pruned without discarding deliberately excluded acceleration state.
+//! Recheck size and mtime before reusing a cached digest. Apply can invalidate disproved hashes.
+//! Partial scans merge observations. Complete scans prune in-domain deletions but keep excluded
+//! rows. Cache failures only cost speed.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -653,9 +645,8 @@ mod tests {
         cleanup(&file);
     }
 
-    /// The historical key was blake3(root_string.to_lowercase())[..16] over the root exactly as
-    /// spelled. LocalVfs::identity() reproduces that string, so every pre-VFS cache file must keep
-    /// its name — a changed formula silently invalidates every cache on every machine.
+    /// Preserve pre-VFS cache filenames by hashing the exact root spelling as
+    /// `blake3(root_string.to_lowercase())[..16]`.
     #[test]
     fn the_cache_key_formula_is_pinned_to_the_pre_vfs_one() {
         let root = r"D:\Some\Root";

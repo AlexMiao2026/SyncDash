@@ -1,8 +1,6 @@
 use super::*;
 
-/// Pass-through `Vfs` methods for the fixtures below: each impl writes out the methods whose
-/// behavior it bends and names the rest here, so the injected fault is the only thing its impl
-/// shows. The first argument is the field holding the wrapped backend.
+/// Forward unmodified Vfs methods through the named backend field.
 macro_rules! forward_vfs {
     ($inner:tt; $($method:ident),+ $(,)?) => {
         $(forward_vfs!(@method $inner, $method);)+
@@ -87,9 +85,7 @@ macro_rules! forward_vfs {
     };
 }
 
-/// A route fixture backed by real files. It can hide its local capability to model a protocol
-/// root, or expose it while denying `local_trash` to model a local root that cannot reach the
-/// default store. That distinction pins routing without depending on mounted media.
+/// Model protocol roots and local roots without default trash separately, using real files.
 pub(super) struct RouteFixture(
     pub(super) syncdash::fs::vfs::local::LocalVfs,
     pub(super) Medium,

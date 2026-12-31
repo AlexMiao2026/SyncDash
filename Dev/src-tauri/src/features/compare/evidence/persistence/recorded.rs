@@ -166,8 +166,7 @@ fn sample(capture: &Capture) -> Sample<'_> {
         paths.extend(op.from.as_deref());
         rows.push(index);
     }
-    // Use the engine's Identical projection, including its unread-scope filtering.
-    // Sampling in snapshot order makes the selection independent of map iteration.
+    // Use the engine's unread-scope filtering and sample in snapshot order for deterministic output.
     let twins: HashMap<_, _> = capture
         .identical
         .page("", 0, usize::MAX)

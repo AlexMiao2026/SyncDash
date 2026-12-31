@@ -1,12 +1,6 @@
-//! Metadata discovery for a local root, independent from content evidence collection.
-//!
-//! Three shortfalls, three answers, and the differences are load-bearing. An entry that vanished
-//! mid-walk is a *walk error*: counted, sampled, genuinely absent, and read downstream as a
-//! deletion. A path this process may not read is an *unread path*: named in the table so compare
-//! can suppress both sides at and under it, because such a directory is already recorded by its
-//! parent and would otherwise read as empty rather than as unseen. An unreadable *root* is still
-//! fatal, since suppressing everything is not a comparison. Both lanes here answer the same way —
-//! `both_lanes_produce_the_same_table_for_the_same_tree` compares them entry for entry.
+//! Both local walkers count vanished entries as walk errors, record unread subtrees for two-sided
+//! suppression and fail on unreadable roots. A missing entry can imply deletion. An unread
+//! directory must never appear empty.
 
 #[cfg(target_os = "macos")]
 mod bulk;
@@ -43,11 +37,8 @@ fn directory_path(directory: &RootRelativeDir) -> RootRelativePath {
         .expect("a non-root directory rel is a valid path")
 }
 
-/// Whether the filter excludes `relative` whatever it turns out to be.
-///
-/// Asked only of paths whose kind could not be determined, which is why it has to hold for every
-/// kind at once: a path that cannot be stat'd could be a file or a directory, and reporting it as
-/// unread when the user already excluded it would put a path they disclaimed in front of them.
+/// Without stat, suppress an unread path only if the filter excludes both files and directories at
+/// that name.
 fn out_of_scope(filter: &crate::pipeline::filter::PathFilter, relative: &str) -> bool {
     let (dir_pass, child_might_match) = filter.pass_dir(relative);
     !dir_pass && !child_might_match && !filter.pass_file(relative)

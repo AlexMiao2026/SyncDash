@@ -1,10 +1,4 @@
-//! The gates that refuse, and the precise line between them.
-//!
-//! A delete ratio is a judgment call about *this plan*, so a person may overrule it with
-//! `--i-know`. A missing mount marker is a fact about *the environment* — the share is very likely
-//! not mounted — and no conviction makes an unmounted share safe to mirror onto, so it is checked
-//! earlier, at compare, and refuses before a plan even exists. Keeping those two apart is the whole
-//! reason they are separate flags rather than one "force".
+//! Deletion ratios warn during review. A missing required mount marker blocks Compare.
 
 use std::sync::Arc;
 
@@ -60,9 +54,6 @@ fn guarded_job(max_delete_ratio: f64, require_marker: bool) -> Job {
     }
 }
 
-/// A mass deletion is reported, loudly and with its numbers, and then it runs. A wrong filter and a
-/// real mass delete are indistinguishable from inside the plan, so the engine states the share and
-/// leaves the call to the operator reading it rather than withholding their data.
 #[test]
 fn a_mass_delete_is_reported_in_full_and_then_runs() {
     let (sv, tv) = mass_delete_pair();
@@ -95,14 +86,10 @@ fn a_mass_delete_is_reported_in_full_and_then_runs() {
     );
 }
 
-/// The marker gate fires at *compare*, before a plan exists. It is a precondition, not a judgment
-/// call: a root without its marker is a root that may not be mounted, and there is nothing to weigh.
 #[test]
 fn a_missing_mount_marker_still_refuses_before_any_plan_exists() {
     let (sv, tv) = mass_delete_pair();
     let (_, ctx) = watched();
-    // `expect_err` would need `CompareOutcome: Debug`; a shipped type does not grow a derive to
-    // suit a test.
     let Err(err) = crate::run::local::compare_resolved(&guarded_job(0.0, true), &sv, &tv, &ctx)
     else {
         panic!("a missing marker must refuse");
@@ -115,9 +102,6 @@ fn a_missing_mount_marker_still_refuses_before_any_plan_exists() {
     );
 }
 
-/// The deliberate non-block: an empty, unmarked target is suspicious but legal, so it warns and
-/// proceeds. Pinned because the decision *not* to block here is a real one — turning it into an
-/// error is what `require_marker` is for.
 #[test]
 fn an_empty_unmarked_target_warns_but_proceeds() {
     let sv: Arc<dyn Vfs> = Arc::new(MemVfs::new("empty-src"));

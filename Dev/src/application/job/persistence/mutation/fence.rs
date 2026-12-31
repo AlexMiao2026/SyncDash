@@ -1,11 +1,4 @@
-//! Proving a job file is still the one the caller reviewed, before it is rewritten.
-//!
-//! Every mutation carries the job id and config revision the caller believed current. Checking
-//! them under the directory lock is what stops a save from overwriting an edit made between the
-//! read and the write — the job file is the whole description of what a run will do, so a lost
-//! edit is a run doing something nobody asked for.
-
-//! Atomic, identity- and revision-fenced mutations of registered jobs.
+//! Check the reviewed job ID and revision under the directory lock to prevent lost edits.
 
 use std::path::Path;
 

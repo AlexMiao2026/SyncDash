@@ -1,8 +1,3 @@
-//! Volume identity as macOS reports it.
-//!
-//! Every item keeps the `cfg` it had before this file existed; the module itself is ungated, so
-//! the set of code compiled on each platform is unchanged.
-
 #[cfg(target_os = "macos")]
 use super::{device_root, PlatformIdentity};
 #[cfg(target_os = "macos")]

@@ -1,5 +1,3 @@
-//! Symlink planning across the three modes.
-
 use super::super::*;
 use super::fixtures::*;
 use crate::foundation::path::RootRelativePath;
@@ -27,11 +25,8 @@ fn link_ops(mode: &str, source: Vec<ObservedEntry>, target: Vec<ObservedEntry>) 
     .ops
 }
 
-/// Symlink planning decides Copy/Update/Delete/Conflict across three modes and had no test.
-/// These are the four decisions that can move or destroy a link.
 #[test]
 fn symlink_planning_differs_by_mode() {
-    // Only in source: every mode propagates it to the target.
     for mode in ["mirror", "sync", "enrich"] {
         let ops = link_ops(mode, vec![link("l", "/a")], Vec::new());
         assert_eq!(ops.len(), 1, "{mode}");
@@ -40,7 +35,6 @@ fn symlink_planning_differs_by_mode() {
         assert_eq!(ops[0].link.as_deref(), Some("/a"), "{mode}");
     }
 
-    // Only in target: mirror deletes it, sync adopts it back, enrich leaves it alone.
     let ops = link_ops("mirror", Vec::new(), vec![link("l", "/b")]);
     assert_eq!(ops.len(), 1);
     assert_eq!(ops[0].action, Action::Delete);
@@ -58,9 +52,7 @@ fn symlink_planning_differs_by_mode() {
     assert!(link_ops("enrich", Vec::new(), vec![link("l", "/b")]).is_empty());
 }
 
-/// A link whose target text differs is a content disagreement with no bytes to arbitrate.
-/// mirror lets the master win; sync reports it and must never auto-resolve, because resolution
-/// retains the loser as a copy of its content and a link has none.
+/// Sync cannot retain losing bytes for a symlink conflict. Mirror follows the source.
 #[test]
 fn a_differing_symlink_is_reported_in_sync_and_never_auto_resolved() {
     let ops = link_ops("mirror", vec![link("l", "/a")], vec![link("l", "/b")]);
@@ -97,6 +89,5 @@ fn a_differing_symlink_is_reported_in_sync_and_never_auto_resolved() {
         );
     }
 
-    // Identical targets are not a change at all.
     assert!(link_ops("sync", vec![link("l", "/a")], vec![link("l", "/a")]).is_empty());
 }

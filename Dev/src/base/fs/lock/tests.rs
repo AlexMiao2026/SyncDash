@@ -1,7 +1,4 @@
-//! Lease behavior: contention, heartbeat loss, release, and refusal on an unreadable ledger.
-//!
-//! These reach private ledger internals on purpose — the invariants under test are about records
-//! that must never be written, which no public surface can express.
+//! Inspect private records to verify that failed operations published nothing.
 
 use super::artifact::{claim_name, heartbeat_name, release_name, LockRelease};
 use super::record_store::{publish_record, read_record};

@@ -1,7 +1,6 @@
 import type { PathInfo } from '#core/types/generated/PathInfo.ts';
 
-/// Input-border state derived only from facts the endpoint probe actually observed. Network roots
-/// stay neutral while deferred; painting them green would claim the editor connected when it did not.
+/// Deferred network probes stay neutral until connectivity is known.
 export function endpointInputState(info: PathInfo | undefined, value: string): '' | 'good' | 'bad' {
   if (!info || !value.trim()) return '';
   switch (info.readiness) {

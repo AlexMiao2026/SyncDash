@@ -1,23 +1,11 @@
-//! L0 the plan: what a comparison decided, and the JSONL format it is written in.
-//!
-//! Kept out of `pipeline::compare` because it is vocabulary, not policy. `store::version` and
-//! `run::history` both persist ops, so with the types living in the compare engine those two
-//! service-layer modules had to reach up into the domain layer for a struct definition. The
-//! engine that *produces* a plan is one consumer of this format among several.
-//!
-//! `CompareOptions` and `ConflictPolicy` deliberately stay with the engine: they are knobs on
-//! how a comparison is made, not part of the artifact it emits.
+//! Compare, version storage and run history share this plan and JSONL format. `CompareOptions` and
+//! `ConflictPolicy` remain engine inputs.
 
 use serde::{Deserialize, Serialize};
 
-/// The plan file format's own version, distinct from `table::TABLE_SCHEMA` — a plan and a snapshot are
-/// different artifacts and have no reason to move together. The header carried the table's number
-/// for want of one of its own, and nothing read it back, so the field was decoration.
-///
-/// **2**: `Op` gained fields that a reader cannot invent. Bumped rather than defaulted because a
-/// plan is *derived* data — re-running Compare reproduces it — so refusing an older one costs a
-/// keystroke, while quietly defaulting a missing field would let a plan execute under an assumption
-/// its author never made. A job file is the opposite case, and gets a real migration.
+/// Plan versions are independent of `table::TABLE_SCHEMA`. Version 2 requires new operation
+/// fields. Reject older plans and rerun Compare because invented defaults could authorize
+/// unintended writes.
 pub const PLAN_SCHEMA: u32 = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, ts_rs::TS)]
@@ -38,24 +26,13 @@ pub enum Action {
 }
 
 impl Action {
-    /// Whether this row is work to perform, as opposed to something to report.
-    ///
-    /// `Conflict` and `Note` are the plan's way of telling the user something; they name no
-    /// mutation and are never executed, counted as transferable, packed, or sent to a peer. Every
-    /// stage that walks a plan has to make this distinction, so it is stated once here rather than
-    /// re-spelled at each site — a spelling that drifts is a row silently executed or silently
-    /// dropped, and both are data-safety failures.
+    /// `Conflict` and `Note` are reported, never executed, packaged or sent to peers.
     pub fn is_executable(&self) -> bool {
         !matches!(self, Self::Conflict | Self::Note)
     }
 
-    /// Where this action sits in the order a plan is written in: renames before the copies that may
-    /// depend on them, content before permission bits, removals after everything that reads them,
-    /// and reports last.
-    ///
-    /// The plan file records the resulting order but not the rank itself, so the desktop table has
-    /// to re-derive it to sort by action without losing the engine's grouping. Stated once here so
-    /// the sorted order the operator reads is the order the engine chose.
+    /// Rank moves before dependent copies, content before permissions and removals after reads.
+    /// Plans persist order only, so desktop action sorting must reproduce these ranks.
     pub fn plan_rank(&self) -> u8 {
         match self {
             Self::Move => 0,
@@ -78,12 +55,7 @@ pub enum Side {
 }
 
 impl Side {
-    /// The one spelling of a side in log lines, `ItemResult` events, capability rows and apply
-    /// reports, matching the `snake_case` serde representation.
-    ///
-    /// Stated once here rather than re-spelled at each site: an event consumer and a report row
-    /// that disagree about which side they name misattribute a write, so the mapping is not left
-    /// to a hand-written conditional in every stage that renders it.
+    /// Keep logs, events and reports aligned with the serialized `snake_case` side.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Source => "source",
@@ -395,9 +367,7 @@ impl Plan {
                 format!("bad plan header: {e}"),
             )
         })?;
-        // Read the version before the ops, so an older plan is named as an older plan instead of
-        // failing later as "bad op: missing field ..." — the same bytes, but one of those messages
-        // reads as corruption and sends the user looking for a damaged file.
+        // Check schema first so an old plan is never reported as corrupt operation data.
         if header.schema != PLAN_SCHEMA {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -439,9 +409,6 @@ impl std::io::Write for Blake3Writer<'_> {
 mod tests {
     use super::*;
 
-    /// A plan written by an older build must be named as such, not decoded as far as its first
-    /// missing field. Both messages come from the same bytes, but "bad op: missing field" reads as
-    /// corruption and sends the user looking for a damaged file.
     #[test]
     fn an_older_plan_is_refused_by_version_not_by_a_parse_error() {
         let mut buf = Vec::new();
@@ -463,9 +430,6 @@ mod tests {
         );
     }
 
-    /// Conflict and Note are reports; everything else is work. Fifteen call sites depended on
-    /// this split before it had a name, and a row misclassified either way is either executed
-    /// without review or dropped without notice.
     #[test]
     fn only_conflict_and_note_are_reports() {
         for action in [
@@ -531,8 +495,6 @@ mod tests {
         }
     }
 
-    /// The plan crosses machines inside a package and is replayed on the far side, so what
-    /// survives serialization is exactly what the peer will execute.
     #[test]
     fn a_plan_survives_write_then_read() {
         let plan = Plan {
@@ -603,8 +565,6 @@ mod tests {
         assert!(j.contains("\"target\""), "{j}");
     }
 
-    /// An empty file is not a valid plan — better a loud parse error than an empty op list
-    /// silently reported as "nothing to do".
     #[test]
     fn an_empty_plan_file_is_an_error_not_an_empty_plan() {
         let e = match Plan::from_reader(std::io::BufReader::new(&b""[..])) {

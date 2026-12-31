@@ -1,17 +1,12 @@
-//! Deleting a directory, and saying why it survived if it did.
-//!
-//! A directory that will not go empty is not an error — it usually means something inside was
-//! excluded by the filter, or a file appeared after the scan. The engine walks it to find out
-//! which, so the report names the reason instead of just "failed".
+//! Excluded and newly arrived entries can legitimately keep a directory alive. Report the reason.
 
 /// Classified outcome of a directory deletion attempt.
 pub(super) enum DirOutcome {
     Removed,
     /// It was never there in the first place
     Absent,
-    /// Non-empty; `sample` names a few of the leftovers so the error can say what is still in there.
-    /// Deletability was already decided before this point — a directory whose leftovers all match
-    /// `deletable` is removed outright and reports `Removed`, so reaching here means it is staying.
+    /// Sample retained entries for diagnostics. Directories containing only deletable leftovers
+    /// already report `Removed`.
     NotEmpty {
         sample: Vec<String>,
     },
@@ -35,16 +30,8 @@ pub(super) fn try_delete_dir_vfs(
         Err(e) if e.kind != VfsErrorKind::NotEmpty => return DirOutcome::Failed(e.into()),
         Err(_) => {}
     }
-    // Non-empty: walk what is left (engine-side DFS, one read_dir per directory).
-    //
-    // Symlinks count exactly as files do. Letting directories "go along with the tree" is right —
-    // an empty directory carries nothing — but a symlink is content: it is the only record of where
-    // it pointed, and it cannot be reconstructed from the other side once unlinked. Excluding it
-    // from `count` meant a directory whose leftovers were *only* symlinks had count == 0, sailed
-    // past the guard below, and had every link removed through `exec.remove_file` — not preserved,
-    // not versioned, not in the trash. With `symlinks = "exclude"` (the default) those links are
-    // invisible to both snapshots as well, so nothing anywhere recorded what was destroyed. Deleting
-    // one `Foo.app` was enough: every `Versions/Current -> A` inside it went that way.
+    // Count symlinks as content. An excluded link may appear in neither snapshot and unlinking it
+    // would lose the only record of its target.
     let mut sample = Vec::new();
     let mut all_deletable = true;
     let mut count = 0usize;
@@ -81,7 +68,6 @@ pub(super) fn try_delete_dir_vfs(
     if count > 0 && !all_deletable {
         return DirOutcome::NotEmpty { sample };
     }
-    // Only deletable leftovers / only subdirectories: remove the tree, deepest first
     for f in &files {
         if let Err(error) = checkpoint() {
             return DirOutcome::Failed(error);

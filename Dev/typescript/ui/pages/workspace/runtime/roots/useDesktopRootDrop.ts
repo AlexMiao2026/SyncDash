@@ -14,8 +14,7 @@ interface DesktopRootDropOptions {
   setStatus: StatusApi['setMessage'];
 }
 
-/// Routes a desktop path drop to the currently mounted root-editing surface. Tauri reports physical
-/// coordinates, so hit testing converts them to CSS pixels before consulting the registered scope.
+/// Convert Tauri's physical coordinates to CSS pixels before hit-testing the active drop region.
 export function useDesktopRootDrop({
   dropScope,
   editorApi,

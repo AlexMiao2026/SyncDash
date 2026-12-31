@@ -3,12 +3,8 @@ import test from 'node:test';
 
 import { newerSide, type PlanDto, type PlanOperation } from '#core/domain/compare/plan.ts';
 
-/// The mtime equality window is a per-run measurement, not a constant. `pipeline::compare::policy`
-/// supplies a floor, and `run::local::compare` widens it to the coarser of the two backends'
-/// declared mtime precision before the comparison is made — an FTP LIST root thinks in minutes.
-/// The result publishes the window it actually used as `PlanDto.mtime_window_ms`, and this suite
-/// holds the window's one presentation consumer to that number: a pair of timestamps the engine
-/// treated as the same instant must never be painted as one side being newer.
+/// A coarse backend can widen PlanDto.mtime_window_ms beyond the policy floor.
+/// The newer-side cue must agree with the engine's equality verdict.
 
 function planWithWindow(
   mtimeWindowMs: number,
@@ -42,16 +38,12 @@ function planWithWindow(
 }
 
 test('the newer-side cue reads the window this comparison used, not a fixed default', () => {
-  // A local pair: the policy floor is the effective window, and it still separates a real edit
-  // from FAT/SMB rounding noise.
   assert.equal(newerSide(planWithWindow(2_000, 12_000, 10_000), 0), '',
     'a difference exactly at the window is the same instant');
   assert.equal(newerSide(planWithWindow(2_000, 12_500, 10_000), 0), 's',
     'a difference past the window names the newer side');
   assert.equal(newerSide(planWithWindow(2_000, 10_000, 12_500), 0), 't');
 
-  // A coarse-timestamp backend: `run::local::compare` widened the window to the backend's
-  // precision, so the engine already ruled these two timestamps the same instant.
   assert.equal(newerSide(planWithWindow(60_000, 40_000, 10_000), 0), '',
     'a row the engine judged equal must not be painted newer');
   assert.equal(newerSide(planWithWindow(60_000, 10_000, 40_000), 0), '');

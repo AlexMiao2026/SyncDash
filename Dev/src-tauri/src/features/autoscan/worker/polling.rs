@@ -68,8 +68,7 @@ pub(super) fn run_polling(
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
         }
         if awaiting.is_none() && Instant::now() >= deadline {
-            // Replace a scheduled poll with a new subscription and bootstrap.
-            // Do not run a second full scan just to reconnect the journal.
+            // Reconnect through bootstrap in place of the scheduled poll to avoid a duplicate full scan.
             if start.rearm_ssh && reachable && Instant::now() >= retry_after {
                 return true;
             }

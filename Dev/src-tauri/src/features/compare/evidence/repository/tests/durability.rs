@@ -1,10 +1,5 @@
-//! Surviving a process restart.
-//!
-//! After a restart an immutable result is still viewable but its execution authority is expired,
-//! because the filesystem evidence it was proven against is no longer known to be current. These
-//! also pin that the random 128-bit result_id prevents a run-number collision across restarts, and
-//! that a stored result this build cannot validate is set aside at startup: never restored, never
-//! deleted, reported with its reason, and without keeping the results that do validate from opening.
+//! Restarts preserve viewability but expire execution authority. Random 128-bit IDs prevent
+//! run-number collisions. Report and isolate invalid artifacts without deleting them or blocking valid ones.
 
 mod performance;
 
@@ -42,14 +37,12 @@ impl Drop for TestDirectory {
     }
 }
 
-/// Opens a store this build wrote and left intact, which must open whole.
 fn open(directory: &TestDirectory) -> CompareResultRepository {
     let (repository, set_aside) = CompareResultRepository::open_at(directory.0.clone()).unwrap();
     assert!(set_aside.is_empty(), "nothing is set aside: {set_aside:?}");
     repository
 }
 
-/// Opens a store a test damaged, which must still open.
 fn open_after_damage(
     directory: &TestDirectory,
 ) -> (CompareResultRepository, Vec<SetAsideCompareResult>) {
@@ -71,8 +64,7 @@ fn set_aside_path(directory: &TestDirectory, result_id: &str) -> PathBuf {
         .join(format!("{result_id}.jsonl"))
 }
 
-/// Rewrites an artifact's manifest line, then re-seals the artifact's footer and the index record,
-/// so the store reads as one another build wrote whole rather than as a damaged one.
+/// Reseal both footer and index to simulate an intact store from another build.
 fn rewrite_manifest(
     directory: &TestDirectory,
     result: &CompareIdentity,
@@ -369,10 +361,8 @@ fn corrupt_artifact_is_set_aside_and_never_restored() {
     assert!(repository.get_exact(&intact).unwrap().is_some());
 }
 
-/// The stored results that stopped SyncDash on 2026-11-17 were intact artifacts written before
-/// the unread-subtree fields existed (bf58826, 2026-08-07). Their manifests lack exactly these
-/// fields, which this build fills with defaults, so re-encoding cannot reproduce the stored bytes
-/// and the plan digest no longer covers the header a reader sees.
+/// Older manifests omit unread-subtree fields. Decoding supplies defaults, so re-encoding
+/// changes the bytes and the original digest no longer covers the decoded header.
 #[test]
 fn result_written_before_the_unread_fields_is_set_aside_naming_them() {
     const PLAN_HEADER_UNREAD_FIELDS: &str = r#","source_unread_paths":[],"target_unread_paths":[],"source_unread_entries":0,"target_unread_entries":0"#;
@@ -383,8 +373,7 @@ fn result_written_before_the_unread_fields_is_set_aside_naming_them() {
         let repository = open(&directory);
         publish(&repository, version("job-a", "A", 0, "revision-a", 1));
     }
-    // Re-sealing an unchanged manifest leaves a store that opens whole, so the rewrite below
-    // changes nothing but the manifest's shape, as on the stores that failed.
+    // Control for resealing before changing the manifest shape.
     rewrite_manifest(&directory, &result, str::to_owned);
     drop(open(&directory));
     rewrite_manifest(&directory, &result, |manifest| {
@@ -467,9 +456,7 @@ fn indexed_result_whose_artifact_is_missing_is_dropped_at_startup() {
     open(&directory);
 }
 
-/// An interrupted set-aside leaves the index already rewritten and the artifact not yet moved. The
-/// next startup must finish the move, not delete the bytes as an uncommitted publication, and not
-/// refuse to open.
+/// Startup must finish an interrupted move even after the index entry is gone.
 #[test]
 fn unindexed_artifact_that_fails_validation_is_set_aside_rather_than_deleted() {
     let directory = TestDirectory::new("unindexed");
@@ -499,11 +486,7 @@ fn unindexed_artifact_that_fails_validation_is_set_aside_rather_than_deleted() {
     assert!(repository.get_exact(&intact).unwrap().is_some());
 }
 
-/// The equality window a comparison used is part of its evidence, not a constant the window can
-/// look up. `run` widens it for a backend whose timestamps are coarser than the policy floor — an
-/// FTP LIST root reports whole minutes — and every surface that draws a "newer" or "drifted" cue
-/// has to be told that number, or it will contradict the verdict the same result carries. It must
-/// therefore survive the artifact round trip as faithfully as the operations do.
+/// Retain the effective mtime window so restored cues agree with Compare on coarse backends.
 #[test]
 fn the_effective_mtime_window_is_published_and_survives_a_restart() {
     let directory = TestDirectory::new("mtime-window");

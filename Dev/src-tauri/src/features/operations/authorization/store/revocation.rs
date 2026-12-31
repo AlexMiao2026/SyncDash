@@ -47,7 +47,6 @@ impl OperationAuthorizationStore {
                     !scope.contains(authorization.review().compare_identity())
                 }
             });
-        // Session grants record reviewed capability consent, not evidence freshness. Keeping them
-        // lets a successful new Compare restore unattended operation without weakening the result gate.
+        // Keep capability consent across expiry. A fresh Compare must still pass the result gate.
     }
 }

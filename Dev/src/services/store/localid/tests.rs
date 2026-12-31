@@ -3,8 +3,6 @@ use super::*;
 use std::path::Path;
 use std::path::PathBuf;
 
-// macos.rs contributes nothing on other platforms, so an ungated glob would be an unused
-// import there. linux.rs and windows.rs both expose items to the cross-platform tests below.
 use super::linux::*;
 #[cfg(target_os = "macos")]
 use super::macos::*;
@@ -42,8 +40,6 @@ fn canonical_spellings_of_one_root_share_an_identity_but_siblings_do_not() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Asserted against the production classifier this module now calls, so the guarantee protects the
-/// scan-state binding rather than a copy of the table kept beside the test.
 #[test]
 fn fat_family_file_ids_are_never_called_stable() {
     use crate::fs::vfs::local::volume::{fat_family, file_ids_stable_for_fs};

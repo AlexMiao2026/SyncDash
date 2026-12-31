@@ -20,8 +20,7 @@ function operation(path: string, patch: Partial<PlanOperation> = {}): PlanOperat
 function plan(ops: PlanOperation[]): PlanDto {
   return {
     owner: {} as PlanDto['owner'],
-    // Grouping never reads the header. Keep the fixture focused on the paths and row metadata that
-    // are its actual input instead of copying the whole Rust wire header into every frontend test.
+    // Grouping does not read the header.
     header: {} as PlanDto['header'],
     ops,
     metas: ops.map(() => null),
@@ -266,8 +265,7 @@ test('action sorting can reorder reversedRows subtrees without changing folder m
   assert.deepEqual(members(before, 'alpha'), [0]);
   assert.deepEqual(members(before, 'beta'), [1]);
 
-  // copy -> delete and delete -> copy. The aggregate action rank swaps the two top-level folders,
-  // but a display sort must never turn the sorted value into the row's directory identity.
+  // Reversal changes action rank and folder order without changing directory identity.
   const after = layoutOf(result, [true, true], actionAsc);
   assert.deepEqual(layoutFolderPaths(after), ['beta', 'beta/deep', 'alpha', 'alpha/deep']);
   assert.deepEqual(after.displayOrder, [1, 0]);

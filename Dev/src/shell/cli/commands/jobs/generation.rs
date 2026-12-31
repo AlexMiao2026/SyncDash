@@ -49,7 +49,6 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
             }
             let written = outs.iter().filter(|o| o.written).count();
             let kept = outs.len() - written;
-            // State the seed rather than leaving it to be discovered: these lines are the job's entire filter
             println!(
                 "{written} job(s) written to {} — each seeded with junk presets [{}] = {n_pat} exclude line(s), all listed in the file",
                 syncdash::foundation::dirs::jobs_dir().display(),

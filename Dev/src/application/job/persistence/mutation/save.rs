@@ -1,7 +1,3 @@
-//! Creating and updating a whole job file.
-
-//! Atomic, identity- and revision-fenced mutations of registered jobs.
-
 use super::fence::*;
 use std::path::Path;
 

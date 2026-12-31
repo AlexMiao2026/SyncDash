@@ -1,9 +1,5 @@
-//! Opening the archive file and holding it while it is replaced.
-//!
-//! The archive lives beside the destination it describes, reached through a `LocalRoot` so the
-//! path cannot escape that directory. The lock is held across read-modify-write because two
-//! concurrent applies refreshing the same archive would otherwise interleave and produce a record
-//! that matches neither run.
+//! `LocalRoot` confines archive writes to the selected parent directory.
+//! Hold the lock across read-modify-write so concurrent refreshes cannot interleave.
 
 use super::paths::archive_location;
 use super::publish::{hash_file, publish_immutable_copy, publish_receipt};

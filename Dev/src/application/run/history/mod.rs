@@ -1,9 +1,5 @@
-//! Durable run-history repository.
-//!
-//! Apply-class runs keep an immutable detail directory and an append-only JSONL index; Compare
-//! keeps an index record only. Persisted vocabulary, path authority, strict codecs, migrations,
-//! recording, queries, and retention are separate because corruption or path ambiguity must fail
-//! before any cleanup or presentation action can proceed.
+//! Apply retains immutable details and an append-only JSONL index. Compare keeps only an index
+//! record. Reject corrupt records and ambiguous paths before display or cleanup.
 
 mod codec;
 pub mod connections;

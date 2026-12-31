@@ -11,8 +11,7 @@ interface SidebarProps {
   currentJobId: string | null;
   latestRunByJobId: Record<string, RunRecord>;
   busy: boolean;
-  /// A safety review may be abandoned by selecting another job, but editing job identity/config
-  /// underneath it is disabled until the response is fenced or dismissed.
+  /// Switching jobs may abandon review. Block edits until the response is fenced or dismissed.
   reviewing: boolean;
   appVersion: string;
   jobsDir: string;

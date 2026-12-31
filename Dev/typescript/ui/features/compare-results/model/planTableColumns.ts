@@ -37,8 +37,7 @@ export const COLUMN_HEADER_LABELS: Record<SortKey, string> = {
   reason: 'reason',
 };
 
-/// Ordered source of truth for colgroup, headers, cells, and responsive widths. Layout steps
-/// remove fixed columns without shrinking the flexible path columns.
+/// Shared column order and responsive widths for colgroup, headers and cells.
 export const COLUMN_DEFINITIONS: ColumnDefinition[] = [
   {
     id: 'synchronize',
@@ -126,7 +125,6 @@ export function columnWidthForLayout(
 /// Below this path width, the fixed-layout table overflows horizontally instead of hiding paths.
 const MINIMUM_PATH_COLUMN_WIDTH = 140;
 
-/// Minimum width is derived per layout because each layout has a different fixed-column total.
 export function calculateMinimumTableWidth(
   columns: ColumnDefinition[],
   layout: ColumnLayout,

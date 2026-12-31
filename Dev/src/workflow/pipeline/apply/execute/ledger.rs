@@ -6,8 +6,7 @@ use crate::model::plan::Op;
 use crate::obs::progress::PhaseProgress;
 use std::sync::atomic::Ordering;
 
-/// Book the result of a single op: an error never aborts the whole run (FFS accumulating semantics),
-/// each one emits an Error event through the sink (the first time the windowed desktop build can really see errors) plus keeps the eprintln for the CLI.
+/// Accumulate per-operation errors and report each through the event sink and CLI stderr.
 pub(super) fn record(
     sh: &Shared,
     op: &Op,
@@ -18,8 +17,8 @@ pub(super) fn record(
 ) {
     let label = || crate::pipeline::apply::reporting::op_label(op);
     let side = op.side.as_str();
-    // Every op's outcome emits one ItemResult — this is the only place in the codebase that knows "did this one actually succeed";
-    // outside this function all that remains are three aggregate counters. The execution ledger (items.jsonl) rests entirely on it.
+    // Emit `ItemResult` here because the aggregate counters cannot reconstruct the execution
+    // ledger.
     let ledger = |outcome: ItemOutcome| {
         sh.ctx
             .sink
@@ -60,10 +59,8 @@ pub(super) fn record(
             if sh.lease_lost() {
                 acc.lease_failure_recorded.store(true, Ordering::Relaxed);
             }
-            // Plain stderr for the CLI. Deliberately NOT the log_error! macro: with the
-            // desktop's sink installed, the macro line arrives as a Log{Error} event on
-            // top of the structured Error event below — the panel then counts every
-            // failure twice (observed live: 2075 real errors listed as 4150).
+            // Use stderr for the CLI. `log_error!` would duplicate the desktop's structured error
+            // event (2075 failures displayed as 4150).
             eprintln!("ERR  {}: {e}", label());
             pp.error(&op.path, &format!("{:?}", op.action), side, &e.to_string());
             ledger(ItemOutcome::Failed);

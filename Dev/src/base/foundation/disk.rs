@@ -1,15 +1,9 @@
-//! Free-space probe for a path.
-//!
-//! This foundation-level implementation is shared by the pre-apply space guard and local VFS,
-//! keeping the platform FFI in one place without an upward dependency.
+//! Shared free-space probe for local VFS and the pre-Apply guard.
 
 use std::path::Path;
 
-/// `(bytes available to this user, total bytes on the volume)`.
-///
-/// `None` means the question could not be answered — the caller treats that as "no check
-/// possible", never as "no space". The available figure is the caller's quota-aware number, not
-/// the volume's raw free count; on a quota'd share those differ and the smaller one is the truth.
+/// Returns (quota-aware bytes available to this user, total volume bytes). `None` means the check
+/// is unavailable.
 #[cfg(windows)]
 pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
     use std::os::windows::ffi::OsStrExt;
@@ -22,7 +16,6 @@ pub fn disk_space(path: &Path) -> Option<(u64, u64)> {
             lp_total_number_of_free_bytes: *mut u64,
         ) -> i32;
     }
-    // UNC paths (\\host\share\...) are supported too — exactly what an SMB target needs
     let wide: Vec<u16> = path
         .as_os_str()
         .encode_wide()

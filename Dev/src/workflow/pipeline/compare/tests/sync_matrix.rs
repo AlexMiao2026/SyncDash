@@ -1,7 +1,4 @@
-//! The sync-mode decision matrix, one case per row of the archive-versus-both-sides table.
-//!
-//! Sync is the only mode that writes in both directions, so each cell is stated explicitly rather
-//! than inferred from the mirror rules.
+//! Exercise both directions against the archive independently of mirror rules.
 
 use super::super::*;
 use super::fixtures::*;
@@ -82,7 +79,6 @@ fn matrix_both_changed_conflict() {
 
 #[test]
 fn matrix_target_deleted_propagates_deletion() {
-    // The archive has it, target doesn't, source is unchanged → delete on source
     let p = plan_sync(vec![file("a", "h1")], vec![], Some(vec![file("a", "h1")]));
     let op = one(&p);
     assert_eq!(
@@ -93,7 +89,6 @@ fn matrix_target_deleted_propagates_deletion() {
 
 #[test]
 fn matrix_delete_vs_edit_conflict() {
-    // target deleted it but source changed it → delete-vs-edit conflict; never delete silently
     let p = plan_sync(vec![file("a", "h2")], vec![], Some(vec![file("a", "h1")]));
     assert_eq!(one(&p).action, Action::Conflict);
 }
@@ -174,7 +169,6 @@ fn matrix_new_on_source_copies() {
 
 #[test]
 fn matrix_move_on_source_replayed_on_target() {
-    // source moved a to b; target/archive still have a → replay the move on target
     let p = plan_sync(
         vec![file("b", "h1")],
         vec![file("a", "h1")],

@@ -98,8 +98,7 @@ export function useProgressRunEvents({
       setPowerActionFailure(null);
     }
     const currentRunState = runStateRef.current;
-    // The first event starts the live clock. During a cooperative pause, workers can
-    // still publish their last counters after periodic painting has stopped.
+    // Workers can still publish final counters after a cooperative pause stops periodic rendering.
     if (previousRunState !== currentRunState || (currentRunState.pausedSince && isCountedEvent(event))) {
       requestRender();
     }
@@ -108,8 +107,7 @@ export function useProgressRunEvents({
       case 'transfer':
       case 'ssh_reconnect':
         if (applyTransferEvent(currentRunState.transfers, event)) {
-          // Restored bytes count toward progress. Start a new speed window
-          // after that jump, retaining all historical chart points.
+          // Restored bytes advance progress. Reset only the rate baseline, preserving chart history.
           currentRunState.rateSinceMs = activeElapsedMs(currentRunState, event.ts_ms);
           requestRender();
         } else if (event.kind === 'transfer' && (currentRunState.pausedSince
@@ -168,8 +166,7 @@ export function useProgressRunEvents({
         }
         stage.detail = formatStageProgress(event);
         if (event.phase === currentRunState.phase) {
-          // Worker events can reach the webview in a different order. Totals is the explicit epoch
-          // reset (walk → hash); inside an epoch, counters never regress.
+          // Only Totals resets the epoch. Out-of-order worker counters cannot regress progress.
           currentRunState.completed = {
             items: Math.max(currentRunState.completed.items, event.items_done ?? 0),
             bytes: Math.max(currentRunState.completed.bytes, event.bytes_done ?? 0),

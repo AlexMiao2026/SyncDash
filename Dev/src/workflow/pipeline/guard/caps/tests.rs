@@ -1,5 +1,3 @@
-//! Capability reporting behavior.
-
 use super::report::*;
 use super::write::*;
 use crate::model::plan::{Action, Op, Side};
@@ -84,9 +82,6 @@ fn ssh_delta_needs_copy_data_only_when_updating_the_remote_file() {
     }
 }
 
-/// A plan that only adds files displaces nothing, so it has no preservation story to tell.
-/// Counting `Copy` as destructive described a trash or version-store effect for runs that
-/// never reach one — the report has to match the plan it was given.
 #[test]
 fn a_copy_only_plan_reports_no_preservation_effect() {
     use crate::fs::vfs::{memory::MemVfs, Vfs};

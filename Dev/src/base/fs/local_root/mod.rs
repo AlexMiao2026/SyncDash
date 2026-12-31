@@ -1,11 +1,6 @@
-//! Descriptor-relative access to one local filesystem root.
-//!
-//! The counterpart of `fs::staged`, split by whose files they touch: everything under a user's
-//! synced root mutates through these handles, which resolve each path segment against a retained
-//! root descriptor so no engine path can address outside the root it was opened against.
-//! SyncDash's own state files use `fs::staged` instead. The per-OS rename/flush primitives here
-//! (`directory.rs`) are deliberately not shared with that stack — they answer to handle-relative
-//! APIs — so a platform fact fixed in one stack must be checked against the other's assumptions.
+//! Resolve every user path segment against a retained root descriptor. Ambient writes belong to
+//! `fs::staged` for app state only. Check both rename and flush implementations when platform
+//! assumptions change.
 
 use std::ffi::OsStr;
 use std::io::{Read, Seek};
@@ -41,15 +36,8 @@ pub(crate) struct LocalEntry {
     pub(crate) metadata: capability_fs::Metadata,
 }
 
-/// One directory read, with the names the platform returned but Unicode cannot spell kept
-/// separate. Such a name has no faithful table rel — a lossy substitution would point at a file
-/// that does not exist — so it is skipped, never respelled, and each caller decides how loudly
-/// to say so.
-///
-/// `unreadable` is the same shape of decision for a child the platform named but would not stat.
-/// It is kept per child rather than failing the whole read, because the enclosing directory was
-/// listed fine and the caller — not this layer — knows whether one unreadable child invalidates
-/// the rest. `read_directory` and `read_directory_partial` are the two answers.
+/// Keep unrepresentable names separate because lossy conversion can address the wrong file. Record
+/// stat failures per child so scanners can retain readable siblings while strict callers fail.
 #[derive(Debug)]
 pub(crate) struct DirectoryListing {
     pub(crate) entries: Vec<LocalEntry>,
@@ -125,12 +113,8 @@ impl LocalRoot {
         self.open_directory(relative)?.metadata_self()
     }
 
-    /// Every child, or the first one that could not be stat'd.
-    ///
-    /// The strict exit, and the one everything outside the scanner takes: these callers walk
-    /// SyncDash's own state directories, where a child that will not stat is a damaged store
-    /// rather than a fact about a user's tree. The name is folded into the message because the
-    /// raw OS error names nothing — `Access is denied` without a path sends the reader hunting.
+    /// State directories require every child to stat successfully. Include the failing name
+    /// because OS errors can omit it.
     pub(crate) fn read_directory(
         &self,
         relative: &RootRelativeDir,
@@ -146,11 +130,7 @@ impl LocalRoot {
         Ok(listing)
     }
 
-    /// Every child, with the ones that could not be stat'd handed back rather than raised.
-    ///
-    /// The scanner's exit. A user's tree may legitimately contain a directory this process cannot
-    /// open, and one such child must not cost the evidence for its readable siblings — so the
-    /// walker decides per child, and records what it could not see instead of guessing.
+    /// Return failed stats separately so the scanner retains evidence for readable siblings.
     pub(crate) fn read_directory_partial(
         &self,
         relative: &RootRelativeDir,

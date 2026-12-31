@@ -138,8 +138,7 @@ export const RunScopePanel = memo(function RunScopePanel(props: RunScopePanelPro
     if (!target) return;
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    // A jump can replace estimated heights immediately around the destination. Keep this
-    // request through the next layout so the corrected row stays fully in view.
+    // A jump replaces estimated heights. Correct the destination again after layout.
     const frame = requestAnimationFrame(() => { requestedFocus.current = null; });
     return () => cancelAnimationFrame(frame);
   }, [focusedFolder, tree.revision]);
@@ -156,8 +155,7 @@ export const RunScopePanel = memo(function RunScopePanel(props: RunScopePanelPro
   const toggleResultType = (resultType: ResultType) => {
     const next = new Set(selectedResultTypes);
     if (next.has(resultType)) next.delete(resultType); else next.add(resultType);
-    // Selecting every result type has the same membership as no constraint. Canonicalizing that
-    // state keeps the summary and Any Result Type control unambiguous.
+    // Normalize selecting every result type to the unconstrained state.
     if (next.size === RESULT_TYPES.length) next.clear();
     onSelectedResultTypesChange(next);
   };

@@ -1,5 +1,3 @@
-//! Cross-checks among the decoded plan, manifest, and tar member table.
-
 use crate::foundation::path::RootRelativePath;
 use crate::model::plan::{Action, Plan, Side};
 use crate::transfer::pack::format::{package_error, Manifest, PACK_SCHEMA};

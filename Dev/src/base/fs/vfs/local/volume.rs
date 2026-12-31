@@ -1,9 +1,5 @@
-//! What the OS reports about the volume under a root, and what that implies.
-//!
-//! Every entry here is a *probe result or a table keyed by filesystem name*, which is why they sit
-//! together and apart from the backend that consumes them: they change when a filesystem or an OS
-//! changes, not when the `Vfs` surface does. `Unknown` is always a real answer meaning "asked and
-//! not told" — never a default standing in for a question nobody asked.
+//! Keep volume probes and filesystem-specific rules together. `Unknown` means a probe could not
+//! answer.
 
 use std::path::Path;
 
@@ -50,11 +46,8 @@ pub fn fat_family(fs_name: &str) -> bool {
     )
 }
 
-/// Whether a filesystem of this name keeps an inode/file id stable across a rename and a remount.
-///
-/// The single owner of that question. `LocalVfs::caps` uses it to decide whether to publish a
-/// `file_id` at all, and `store::localid` uses it to decide whether persistent scan state may be
-/// reused; two tables would let a scan reuse state keyed on an id the backend never promised.
+/// Both `LocalVfs::caps` and `store::localid` require IDs stable across rename and remount before
+/// exposing them or reusing persistent state.
 pub fn file_ids_stable_for_fs(fs_name: &str) -> bool {
     matches!(
         fs_name.to_ascii_lowercase().as_str(),
@@ -111,11 +104,8 @@ pub(super) fn medium_for_fs(fs_name: &str) -> Medium {
     }
 }
 
-/// Case sensitivity implied by a filesystem name, where the name settles it.
-///
-/// APFS and HFS+ are deliberately absent: both ship case-insensitive by default and can be
-/// formatted either way, so the name does not answer the question and `Unknown` is the truth.
-/// Windows reads the real flag off the volume instead and never consults this.
+/// APFS and HFS+ default to case-insensitive but support either format. Leave them unknown.
+/// Windows probes the actual volume flag.
 #[cfg(any(unix, test))]
 pub(super) fn case_for_fs(fs_name: &str) -> CaseSense {
     match fs_name.to_ascii_lowercase().as_str() {
@@ -126,11 +116,8 @@ pub(super) fn case_for_fs(fs_name: &str) -> CaseSense {
     }
 }
 
-/// Whether the default central trash can receive this root through a same-volume rename.
-///
-/// "Local disk" is not sufficient: an external SSD and the user's cache directory are both local
-/// but still different volumes. Falling back from that rename to a copy makes every deletion read
-/// the complete old file off the removable disk. In-root retention is both safer and faster there.
+/// Central trash requires a same-volume rename. Prefer in-root retention over copying whole files
+/// across local volumes.
 pub(super) fn central_trash_reaches(root: &Path, medium: Medium) -> bool {
     !matches!(medium, Medium::NetworkShare | Medium::Unknown)
         && crate::foundation::volume::same_device(root, &crate::foundation::dirs::data_dir())
@@ -141,11 +128,8 @@ pub(super) fn scan_streams(volume: &Volume) -> usize {
         4
     } else {
         match volume.fs_name.to_ascii_lowercase().as_str() {
-            // FAT/exFAT trees are commonly removable media with many small files. Four readers
-            // under-fill a modern external SSD, while the old fixed width of sixteen creates a
-            // deep random-I/O queue on spinning media. Half the available CPUs, bounded to 4..=8,
-            // is the same conservative shape used by mature parallel hashers: enough overlap for
-            // metadata/open latency without turning every directory into an I/O storm.
+            // Half the CPUs, clamped to 4–8, balances SSD latency hiding against random I/O queues
+            // on spinning FAT/exFAT media.
             "fat" | "fat12" | "fat16" | "fat32" | "msdos" | "vfat" | "exfat" => {
                 std::thread::available_parallelism()
                     .map(usize::from)
@@ -297,9 +281,7 @@ unsafe fn fs_name_of(st: &libc::statfs) -> String {
     name.to_string()
 }
 
-/// The classification tables are pure on purpose: the mapping from "what the OS said" to "what
-/// the engine may assume" is the part that has to be right, and it must be checkable without a FAT
-/// stick, a NAS and a CD-ROM to hand.
+/// Exercise classification without requiring the corresponding hardware.
 #[cfg(test)]
 mod volume_tests {
     use super::*;
@@ -310,7 +292,6 @@ mod volume_tests {
         assert_eq!(medium_for_win_drive_type(4), Medium::NetworkShare);
         assert_eq!(medium_for_win_drive_type(2), Medium::RemovableDisk);
         assert_eq!(medium_for_win_drive_type(5), Medium::RemovableDisk);
-        // DRIVE_UNKNOWN and DRIVE_NO_ROOT_DIR are not "local"
         assert_eq!(medium_for_win_drive_type(0), Medium::Unknown);
         assert_eq!(medium_for_win_drive_type(1), Medium::Unknown);
     }

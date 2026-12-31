@@ -1,10 +1,5 @@
-//! Physical identity for machine-local scan state.
-//!
-//! `LocalVfs::identity()` intentionally remains the root exactly as the job spelled it because
-//! changing that string would orphan every historical cache filename. Persistent state needs a
-//! stronger answer inside that file, though: `/Volumes/Backup/Code` can name a different disk
-//! after an unplug/replug. This helper binds a cache generation to both the mounted volume and the
-//! canonical root within it, without changing the historical filename key.
+//! Keep the job's root spelling as the cache filename key. Bind each generation to the volume and
+//! canonical root because a different disk can reuse a mount path.
 
 mod linux;
 mod macos;
@@ -13,10 +8,6 @@ mod windows;
 #[cfg(test)]
 mod tests;
 
-// Exactly one arm defines `platform_identity` for any given target, so the router below carries
-// the same predicates the definitions do. A target matching none of them fails to build here
-// rather than silently binding scan state to an identity nobody verified; `foundation::host`
-// guarantees the three arms cover every target this crate compiles for.
 #[cfg(target_os = "linux")]
 use self::linux::platform_identity;
 #[cfg(target_os = "macos")]

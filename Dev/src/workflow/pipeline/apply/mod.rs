@@ -1,13 +1,6 @@
-//! apply: execute a plan — the last of the three stages, and the only one that writes.
-//!
-//! Everything here is arranged around one rule: an interruption at any moment must leave the
-//! target either as it was or as the plan intended, never half way. Writes stage into a temp name
-//! and land by rename, both roots are locked for the duration, and what is overwritten or deleted
-//! is preserved first.
-//!
-//! Ops run in five classes, deepest-first for directory removal, because the order the plan
-//! arrives in is not trusted — see `execute::schedule`.
-//!
+//! Only Apply mutates user data. Lock both roots, preserve displaced originals and publish staged
+//! writes by rename to prevent partial files. `execute::schedule` reorders untrusted plans.
+
 mod coordination;
 mod execute;
 mod lease;
@@ -106,16 +99,8 @@ pub fn apply_with(
     apply_vfs(ops, &sv, &tv, opt, ctx)
 }
 
-/// The Copy/Update lane's parallel width.
-///
-/// `pref` is what the job asked for, but a copy holds a stream open on **both** roots at once, so
-/// the narrower backend governs. This is not tuning: for a backend that means its limit, exceeding
-/// it is not slower, it is an error. FTP has one control connection, so a second concurrent
-/// transfer fails outright with "Data connection is already open" and that file never lands — a
-/// four-wide default silently reduced every `ftp://` run to one file copied and the rest errored.
-///
-/// The `Vfs` trait has always documented this clamp ("pool width, scan hash width, apply copy width
-/// all clamp to it"); the scan lane honoured it and this one did not.
+/// Clamp Copy/Update concurrency to both roots' stream limits. Each copy holds both streams. FTP
+/// rejects a second transfer on one control connection with "Data connection is already open".
 pub fn copy_width(
     pref: usize,
     src: &crate::fs::vfs::VfsCaps,

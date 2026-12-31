@@ -1,6 +1,4 @@
-// How a scope's workspace is created, promoted and replaced inside the repository index.
-// A replaced workspace keeps the retained evidence of results the user has not dismissed; losing
-// it would silently drop a reviewed plan.
+// Replacing the active workspace must retain every undismissed plan.
 
 import type { CompareScopeDto } from '#core/types/generated/CompareScopeDto.ts';
 import { compareScopeKey } from '../compareWorkspaceModel.ts';

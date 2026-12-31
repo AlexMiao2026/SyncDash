@@ -6,8 +6,7 @@ use crate::features::autoscan::authority::AutoApplyTicket;
 use crate::features::autoscan::state::AutoScanTicketLifecycle;
 
 impl AutoScanController {
-    /// Move one exact completed ticket into a non-retryable claimed state. Endpoint probes happen
-    /// after this method returns, so no AutoScan lock is held across network or filesystem I/O.
+    /// Claims cannot be retried. Probe endpoints after releasing the AutoScan lock.
     pub(crate) fn claim_completed_auto_apply(
         &self,
         generation: u64,
@@ -49,8 +48,7 @@ impl AutoScanController {
         Ok(ticket)
     }
 
-    /// Mint authority only while the claimed ticket is still the active generation's latest work.
-    /// `issue` may lock the authorization store but performs no endpoint I/O.
+    /// Issue only for the latest active claim. The callback may lock authorization but must avoid endpoint I/O.
     pub(crate) fn authorize_claim<T>(
         &self,
         ticket: &AutoApplyTicket,
@@ -92,17 +90,15 @@ impl AutoScanController {
                 Ok(value)
             }
             Err(error) => {
-                // The claim itself is one-use. A failed grant lookup or token mint cannot be retried
-                // by retaining an internal ticket value after the public claim edge has closed.
+                // Burn the claim even if grant lookup or token issuance fails.
                 shared.ticket = AutoScanTicketLifecycle::Idle;
                 Err(error)
             }
         }
     }
 
-    /// Consume one authorized ticket at the final registry/result recheck and run reservation.
-    /// Holding the short state lock through `reserve` prevents stop/rearm/new-trigger from crossing
-    /// the exact transition into an active Apply; `reserve` must not perform endpoint probes.
+    /// Hold the state lock through final rechecks and reservation to exclude stop, rearm and new triggers.
+    /// The reservation callback must not probe endpoints.
     pub(crate) fn consume_authorized_with<T>(
         &self,
         ticket: &AutoApplyTicket,

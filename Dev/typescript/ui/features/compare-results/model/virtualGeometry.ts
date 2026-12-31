@@ -1,9 +1,5 @@
-// Geometry for the virtual table.
-//
-// The logical list can be millions of pixels tall, but that number must never become a CSS height:
-// doing so only virtualizes the DOM node count while leaving WebKit to scroll, tile and repaint one
-// enormous coordinate space. Keep the browser-facing canvas bounded and map its scroll range onto
-// the complete logical range instead.
+// A full logical CSS height still makes WebKit tile and repaint a huge surface.
+// Project the logical range onto a bounded physical canvas.
 
 export const maximumPhysicalBodyPixels = 1_500_000;
 

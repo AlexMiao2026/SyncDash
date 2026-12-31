@@ -1,8 +1,4 @@
-//! The run-event envelope delivered to a window during a Compare or Apply.
-//!
-//! `purpose` is an enum rather than a string because it selects which window is allowed to see
-//! the event, and a typo in a string would silently deliver a Compare event to the progress
-//! window.
+//! The typed run purpose determines which window may receive an event.
 
 use serde::{Deserialize, Serialize};
 use syncdash::model::event::ProgressEvent;

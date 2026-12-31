@@ -14,12 +14,7 @@ import type { StatusApi } from '#ui/shared/status/useStatus.ts';
 import type { JobIdentitySnapshot } from '../../model/workspacePageModel.ts';
 import { useWorkspaceBootstrap } from '../lifecycle/useWorkspaceBootstrap.ts';
 
-/**
- * How a mutation announcement must be worded once the job registry has been re-read. A failed
- * refresh is never swallowed: callers append `suffix` to their message and must raise the error
- * tone whenever `failed`, because the mutation itself landed while the job list the operator is
- * looking at may no longer describe it.
- */
+/** If refresh fails after a successful mutation, append the suffix and use the error tone. */
 export interface JobListRefreshOutcome {
   suffix: string;
   failed: boolean;
@@ -40,9 +35,7 @@ export function useWorkspaceJobState({
   dispatchRootEditor,
   setStatus,
 }: WorkspaceJobStateOptions) {
-  // One payload, one state: `get_job` answers both what the job is configured to do and what the
-  // engine derived from its target phrases, and the pill row states the two side by side. Holding
-  // them apart would let the row mix a fresh configuration with a stale peer verdict.
+  // Keep configuration and peer verdict from the same get_job response.
   const [jobDetail, setJobDetail] = useState<JobDetailDto | null>(null);
   const [latestRunByJobId, setLatestRunByJobId] = useState<Record<string, RunRecord>>({});
   const latestRunSummaryFence = useRef(new RequestFence());
@@ -66,10 +59,7 @@ export function useWorkspaceJobState({
     if (warning) setStatus(warning, 'err');
   }, [setStatus]);
 
-  // Retained Compare evidence is bound to a job identity and its configuration revision. Each
-  // reconciler applies its own guard for what "the job as it exists now" means and then delegates
-  // here; a missing job expires as a deletion and a moved revision expires as a change. There is
-  // deliberately no default branch: an unchanged identity must never invalidate evidence.
+  // Expire only when the job disappears or its revision changes. Preserve unchanged evidence.
   const expireJobExecutionIfIdentityChanged = useCallback((
     previous: JobIdentitySnapshot,
     nextJobId: string | null,
@@ -149,9 +139,7 @@ export function useWorkspaceJobState({
 
   useWorkspaceBootstrap({ refreshJobs, refreshLatestRunSummaries, setJobsDir, setAppVersion, setStatus });
 
-  // The sole writer of the detail snapshot. Every mutation re-reads the registry, which hands back
-  // a fresh `selectedJob`, so this effect re-runs and the derived peer verdict is never carried
-  // over from the phrase the job had before the save.
+  // Refresh the derived peer verdict whenever a registry reload replaces the selection.
   useEffect(() => {
     if (!selectedJob) { setJobDetail(null); return; }
     let live = true;

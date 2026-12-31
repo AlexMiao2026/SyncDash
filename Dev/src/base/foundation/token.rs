@@ -1,8 +1,5 @@
-//! Opaque identifiers: 128 random bits spelled as 32 lowercase hexadecimal characters.
-//!
-//! Lock ledger and owner ids, staged-name tokens, run-record ids and job ids are all this one
-//! shape. Generation and validation live together so a reader can never accept a spelling the
-//! generator cannot produce.
+//! Ledger, owner, stage, run and job IDs share one canonical encoding of 128 random bits as 32
+//! lowercase hex characters.
 
 /// Random bytes behind a 128-bit opaque identifier.
 pub const TOKEN_BYTES: usize = 16;
@@ -20,10 +17,7 @@ pub fn hex_lower(bytes: &[u8]) -> String {
     spelled
 }
 
-/// 128 fresh random bits as `TOKEN_HEX_LEN` lowercase hex characters.
-///
-/// The caller owns the error type: an entropy source that cannot answer means something different
-/// to a lock claim than it does to a staged file name.
+/// Generate 128 random bits in lowercase hex. Callers classify entropy failures.
 pub fn random_token_128() -> Result<String, getrandom::Error> {
     let mut bytes = [0u8; TOKEN_BYTES];
     getrandom::fill(&mut bytes)?;

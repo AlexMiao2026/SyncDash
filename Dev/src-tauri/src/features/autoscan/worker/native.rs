@@ -47,8 +47,7 @@ pub(super) fn run(
             None
         }
     };
-    // Login and native subscription can block on a server or a busy volume.
-    // Stop remains responsive even before the initial subscription is ready.
+    // Keep Stop responsive while login or native subscription blocks.
     let (ready, opening) = crossbeam_channel::bounded(1);
     let initial = resume.clone();
     let selected = job.clone();

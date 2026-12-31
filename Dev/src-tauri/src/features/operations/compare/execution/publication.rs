@@ -33,8 +33,7 @@ pub(super) fn prepare_successful_result(
         &outcome.plan,
         &outcome.compare_options,
     );
-    // Elide only what a reader can rebuild byte-for-byte. `implied_row_meta` is the one statement of
-    // that redundancy; artifact validation and every decoder read the same function.
+    // Elide only metadata the shared decoder and validator can reconstruct byte-for-byte.
     let metas: Vec<_> = evidence
         .metas
         .into_iter()

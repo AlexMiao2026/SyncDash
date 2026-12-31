@@ -34,7 +34,6 @@ pub(super) fn execute(command: Cmd) -> std::io::Result<i32> {
             };
             let mut excludes = junk::expand_junk_presets(&ids);
             excludes.extend(exclude.iter().cloned());
-            // One ladder, shared with `Job::rigor_resolved`: preset → detail overrides.
             let r = job::rigor::RigorResolved::from_preset(&rigor)
                 .with_evidence(evidence.as_deref())
                 .with_cache(match cache.as_deref() {

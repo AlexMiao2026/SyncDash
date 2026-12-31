@@ -48,8 +48,7 @@ pub(super) fn write_result_body(
 ) -> std::io::Result<String> {
     let mut hasher = blake3::Hasher::new();
     hasher.update(RESULT_CHECKSUM_DOMAIN);
-    // Buffer before hashing so both the checksum pass and the staged write consume chunks
-    // instead of every JSON token. Flush failures must stop publication before sealing.
+    // Batch JSON tokens before hashing. A failed flush must abort publication before sealing.
     let mut body = BufWriter::with_capacity(
         ARTIFACT_BUFFER_BYTES,
         HashingWriter {
@@ -272,11 +271,8 @@ impl RecordBuffers {
     }
 }
 
-/// Says how a stored record differs from this build's encoding of the value read back from it.
-///
-/// A field can be absent without failing the parse only where its record type supplies a default,
-/// so an absent field means the writer's type did not have it yet. An unknown field is one a record
-/// type without `deny_unknown_fields` dropped while reading.
+/// Missing fields survive parsing only through defaults. Unknown fields can disappear
+/// during decoding unless the record denies them.
 fn describe_non_canonical(stored: &[u8], canonical: &[u8]) -> String {
     let (Ok(stored), Ok(canonical)) = (
         serde_json::from_slice::<serde_json::Value>(stored),

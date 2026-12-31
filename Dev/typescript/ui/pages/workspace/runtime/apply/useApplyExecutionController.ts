@@ -183,7 +183,6 @@ export function useApplyExecutionController({
     applyExecutionRequestRef.current = request;
     const executionCount = reviewSelection.indices.length;
     const applyingJob = selectedJob;
-    // Whether the progress window stays during a sync is its own Auto-close / When-finished business
     let launchId: number | null = null;
     let executionStarted = false;
     try {
@@ -211,8 +210,7 @@ export function useApplyExecutionController({
       resetConfirmation();
       setBusy(true);
       setStatus(`Synchronizing '${applyingJob.name}' (${executionCount} items)...`);
-      // The command returns only after the new window has installed its run-progress listener.
-      // Starting apply any earlier loses the phase start/totals on a freshly opened window.
+      // Wait for the progress listener or a new window will miss phase starts and totals.
       launchId = await applyIpc.openProgressWindow();
       resetSafetyUi();
       executionStarted = true;

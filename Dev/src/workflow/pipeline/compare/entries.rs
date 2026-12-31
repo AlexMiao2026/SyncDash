@@ -1,5 +1,3 @@
-//! Typed snapshot-entry access used by the planning engine.
-
 use crate::model::plan::{Action, Op, Side};
 use crate::model::table::{ObservedEntry, ObservedFile, ObservedSymlink};
 

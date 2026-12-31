@@ -1,6 +1,4 @@
-// Resolving a stored result by exact identity, and saying precisely why a lookup failed.
-// The problem functions are exported because the UI must distinguish "expired", "superseded" and
-// "never existed" — collapsing them would hide whether re-running Compare helps.
+// Distinguish expired, superseded and missing results so the UI can explain when to rerun Compare.
 
 import type { CompareScopeDto } from '#core/types/generated/CompareScopeDto.ts';
 import type { CompareWorkspaceLookupDto } from '#core/types/generated/CompareWorkspaceLookupDto.ts';

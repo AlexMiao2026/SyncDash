@@ -31,8 +31,6 @@ fn no_share_is_refused_at_construction() {
     assert!(SmbBackend::new(r).is_err());
 }
 
-/// The share is the tree, so it must never reappear inside the path; the phrase's
-/// subdirectory must.
 #[test]
 fn paths_resolve_under_the_subdirectory_not_the_share() {
     let b = backend("smb://ben@server/photos/2026/07");
@@ -43,8 +41,6 @@ fn paths_resolve_under_the_subdirectory_not_the_share() {
     assert_eq!(flat.share_rel(""), "");
 }
 
-/// What actually goes on the wire: backslashes, and no leading separator for the server
-/// to read as an absolute path.
 #[test]
 fn wire_paths_are_backslashed_and_relative() {
     let b = backend("smb://ben@server/photos/2026");
@@ -128,8 +124,6 @@ fn directory_not_empty_is_classified_not_lumped_into_protocol() {
     assert_eq!(e.kind, VfsErrorKind::NotEmpty);
 }
 
-/// A held file and a dropped link must never read as "the file is gone" — that asymmetry
-/// is the difference between an annoyance and a reverse delete.
 #[test]
 fn ambiguous_failures_stay_transient() {
     for status in [NtStatus::SHARING_VIOLATION, NtStatus::ACCESS_DENIED] {

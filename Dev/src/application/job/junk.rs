@@ -1,16 +1,5 @@
-//! Junk-exclude presets: named bundles of patterns a job can paste into its own `exclude` list.
-//!
-//! L3 rather than in `pipeline::filter`, because a preset is job *configuration*, not matching.
-//! `PathFilter::build_full` never reads them — by the time a filter exists the patterns are plain
-//! lines in `Job::exclude` like any other. Every consumer is the job schema, the territory
-//! generator, or a shell; the domain layer has no use for them at all.
-//!
-//! A preset is a **macro over `exclude`**, not a parallel rule set. Ticking one writes its patterns
-//! into the list, where they appear verbatim, can be edited or deleted line by line, and survive
-//! into `--exclude` on the wire to a peer scan. Unticking takes exactly those lines back out.
-//! The old shape — a job saying `os_excludes = "auto"` while the exclude box said nothing — could
-//! not answer "what is actually excluded here", which is the same class of lie as folding `.git`
-//! in silently.
+//! Presets expand into editable `Job::exclude` lines shared by local filters and peer scans.
+//! Deselecting a preset removes its exact lines. No implicit preset applies at match time.
 
 pub struct JunkPreset {
     /// Stable id: what a job file, the `--junk` CLI flag and the editor checkbox all agree on
@@ -18,19 +7,13 @@ pub struct JunkPreset {
     pub label: &'static str,
     pub hint: &'static str,
     pub patterns: &'static [&'static str],
-    /// Ticked for a brand-new job. Windows + macOS junk, matching the old `os_excludes = "auto"` default:
-    /// a cross-machine sync has to guard both ends, because junk excluded on only one side is the shape
-    /// that makes mirror propose deleting a tree the other side merely cannot see.
+    /// Default to both Windows and macOS exclusions. Asymmetric filtering can cause mirror
+    /// deletions.
     pub default_on: bool,
 }
 
-/// The presets are **disjoint** — no pattern appears in two of them (enforced by `presets_are_disjoint`).
-/// That is not cosmetic: unticking a box removes exactly its own patterns, so an overlap would let one
-/// box silently strip a rule another box still needs.
-///
-/// The `windows`, `macos` and `dev` sets are byte-for-byte the pre-preset lists, so a job migrated off
-/// `os_excludes`/`dev_excludes` excludes precisely what it excluded before — a migration must not quietly
-/// widen a filter. The other four are new and ship off by default.
+/// Presets must be disjoint so deselecting one cannot remove another's rules. Keep `windows`,
+/// `macos` and `dev` identical to legacy lists for migration.
 pub const JUNK_PRESETS: &[JunkPreset] = &[
     JunkPreset {
         id: "windows",
@@ -107,11 +90,8 @@ pub fn default_junk_patterns() -> Vec<String> {
     expand_junk_presets(JUNK_PRESETS.iter().filter(|p| p.default_on).map(|p| p.id))
 }
 
-/// A caller-supplied preset list (a `--junk` flag, a job's seed list) normalized to ids this table
-/// knows: entries are trimmed, blanks and the `none` opt-out drop out, and an unknown id is
-/// **refused** rather than dropped — a filter seeded with fewer rules than asked for is not the
-/// filter it says it is, and the shortfall would only surface as a surprise in a plan.
-/// The error carries the whole sentence a shell prints, so every caller refuses in the same words.
+/// Trim IDs and ignore blanks and `none`. Reject unknown IDs with a display-ready error to prevent
+/// silently weakening the filter.
 pub fn parse_preset_ids<I: IntoIterator<Item = S>, S: AsRef<str>>(
     ids: I,
 ) -> Result<Vec<String>, String> {
@@ -151,11 +131,8 @@ pub fn expand_junk_presets<I: IntoIterator<Item = S>, S: AsRef<str>>(ids: I) -> 
     out
 }
 
-/// Are these two exclude lines the same rule? Used only to keep a preset from being pasted into
-/// `exclude` twice — it is a **line identity** test, not mask matching. It folds the two things the
-/// filter itself folds away before a mask ever runs (separator flavour and case, via the same
-/// `text::fold` the compare key uses), so `*\Thumbs.db` typed by hand counts as the entry the
-/// Windows preset would add, rather than being duplicated next to it.
+/// Deduplicate preset lines by separator and `text::fold` normalization without matching
+/// wildcards.
 pub fn same_exclude_entry(a: &str, b: &str) -> bool {
     let norm = |s: &str| crate::foundation::text::fold(s.trim()).replace('\\', "/");
     norm(a) == norm(b)
@@ -166,8 +143,6 @@ mod tests {
     use super::*;
     use crate::pipeline::filter::PathFilter;
 
-    /// A preset is a macro over `exclude`: expand it into the list and the filter behaves exactly as the
-    /// old built-in tier did. That equivalence is what makes migrating a job file a no-op behaviourally.
     #[test]
     fn presets_expand_into_the_exclude_list() {
         let pf = PathFilter::build(&[], &default_junk_patterns());
@@ -180,13 +155,11 @@ mod tests {
         assert!(pf.pass_dir("proj/.git").0, "dev is not default-on");
         assert!(pf.pass_file("proj/src/main.rs"));
 
-        // The explicit choice of a code-sync job
         let pfd = PathFilter::build(&[], &expand_junk_presets(["windows", "macos", "dev"]));
         assert!(!pfd.pass_dir("proj/.git").0);
         assert!(!pfd.pass_dir("proj/node_modules").0);
-        assert!(!pfd.pass_dir("proj/node_modules").1); // no descending
+        assert!(!pfd.pass_dir("proj/node_modules").1);
 
-        // One platform only
         let pfw = PathFilter::build(&[], &expand_junk_presets(["windows"]));
         assert!(!pfw.pass_file("a/Thumbs.db"));
         assert!(
@@ -194,7 +167,6 @@ mod tests {
             "the Windows preset leaves Mac names alone"
         );
 
-        // The new presets
         let pfo = PathFilter::build(
             &[],
             &expand_junk_presets(["office", "ide", "linux", "synctool"]),
@@ -215,9 +187,7 @@ mod tests {
         );
     }
 
-    /// Unticking a preset removes exactly its own patterns, which is only sound while no pattern is
-    /// shared between two presets. Enforce that here rather than discovering it as a filter that
-    /// quietly lost a rule.
+    /// Preset removal requires disjoint patterns.
     #[test]
     fn presets_are_disjoint_and_well_formed() {
         let mut seen: Vec<(&str, &str)> = Vec::new();
@@ -237,7 +207,6 @@ mod tests {
         let n = ids.len();
         ids.dedup();
         assert_eq!(ids.len(), n, "preset ids must be unique");
-        // An unknown id resolves to nothing — the caller decides what to do, we never guess
         assert!(junk_preset("no-such-preset").is_none());
         assert!(expand_junk_presets(["no-such-preset"]).is_empty());
     }
@@ -257,8 +226,6 @@ mod tests {
         );
     }
 
-    /// The line-identity test that keeps a preset from being pasted in twice. It folds case and
-    /// separator flavour — the same two things the filter folds before matching — and nothing else.
     #[test]
     fn duplicate_detection_folds_case_and_separators() {
         assert!(same_exclude_entry("*/Thumbs.db", "*\\thumbs.DB"));
@@ -268,7 +235,6 @@ mod tests {
             "trailing / means directory-only — a different rule"
         );
         assert!(!same_exclude_entry("*/build/", "*/dist/"));
-        // Expanding overlapping requests must not produce the same line twice
         let v = expand_junk_presets(["windows", "windows", "macos"]);
         for (i, a) in v.iter().enumerate() {
             assert!(

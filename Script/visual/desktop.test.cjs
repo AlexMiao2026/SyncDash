@@ -142,8 +142,7 @@ for (const theme of ['dark', 'light']) {
           assert.match(await page.locator('.reconnect-note').innerText(), /Retry 4/);
           assert.match(await summary.innerText(), /Reconnecting/);
         }
-        // The full checkpoint was just restored. The cumulative data graph
-        // must wait for fresh progress before displaying a throughput rate.
+        // Wait for fresh bytes after checkpoint restoration before reporting throughput.
         assert.equal(await page.locator('.grate').first().innerText(), '—');
         await checkLayout(page, '.pwin, .transfers, .transfer, .run-details, .controls');
         await summary.focus();
@@ -190,8 +189,7 @@ test('Folder navigation keeps offscreen destinations visible and selects the exa
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   async function navigate(key, folder) {
     await page.keyboard.press(key);
-    // Wait for scroll delivery and a measured frame. A transiently visible row can be pushed
-    // offscreen when neighboring rows wrap in the narrow panel.
+    // Wrapped neighbors can displace a visible row after the first measured frame.
     await settle();
     await page.waitForFunction(path => {
       const item = document.activeElement;

@@ -1,5 +1,3 @@
-//! Snapshot and entry builders shared by the compare suites.
-
 use crate::foundation::path::RootRelativePath;
 use crate::model::digest::Blake3Digest;
 use crate::model::plan::{Action, Op, Plan};

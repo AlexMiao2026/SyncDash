@@ -1,7 +1,4 @@
-//! Pairing a delete with a create as one move, and the generation history that arbitrates.
-//!
-//! A wrongly-paired move deletes one file and leaves another in its place, so ambiguity is
-//! labelled rather than guessed and empty files are never paired at all.
+//! Label ambiguous moves and exclude empty files to avoid false attribution.
 
 use super::super::*;
 use super::fixtures::*;
@@ -10,8 +7,7 @@ use crate::model::table::TableEvidence;
 
 #[test]
 fn empty_files_are_never_paired_as_moves() {
-    // Every zero-length file has the same blake3. They used to get paired into a pile of "renames" —
-    // the resulting content was right, but the attribution was invented. syncthing simply excludes Size == 0 in findRename.
+    // All empty files share this BLAKE3 digest.
     let e = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
     let s = snap(
         "windows",
@@ -109,8 +105,6 @@ fn full_file_identities_enable_moves_inside_a_sampled_table() {
         );
 }
 
-// Multi-generation archive attribution.
-
 #[test]
 fn an_old_version_facing_a_new_edit_always_needs_review() {
     for conflict in [
@@ -136,7 +130,6 @@ fn an_old_version_facing_a_new_edit_always_needs_review() {
 
 #[test]
 fn genuinely_novel_content_on_both_sides_is_still_a_conflict() {
-    // Neither side's content was ever seen by the archive → this is the genuine concurrent edit; the multi-generation logic must never let it slip
     let s = snap("windows", vec![file("f.txt", "X")]);
     let t = snap("macos", vec![file("f.txt", "Y")]);
     let a = snap("windows", vec![arch("f.txt", "H2", &["H1", "H0"])]);
@@ -167,7 +160,6 @@ fn roll_generations_builds_the_history_chain() {
     assert_eq!(fresh_history[0].digest(), Some(&digest("H1")));
     assert_eq!(fresh_history[1].digest(), Some(&digest("H0")));
 
-    // When the content hasn't changed, the same hash must not be poured into the history
     let mut same = vec![file("f.txt", "H1")];
     roll_generations(&mut same, &old);
     let same_history = &same[0].as_file().unwrap().previous_identities;

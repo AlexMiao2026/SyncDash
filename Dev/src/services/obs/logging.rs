@@ -1,8 +1,5 @@
-//! Logging over the existing progress-event bus.
-//!
-//! Code with a `RunCtx` logs through it. Low-level lifecycle code uses the macros, which route to
-//! the process sink without adding context parameters throughout the filesystem layer. With no
-//! installed sink, messages go to stderr.
+//! Use `RunCtx` when available. Filesystem lifecycle macros route through the process sink and
+//! fall back to stderr.
 
 use crate::foundation::names::{
     APP_LOG_FILE, RUNLOG_ERRORS_FILE, RUNLOG_ITEMS_FILE, RUNLOG_RUN_FILE,
@@ -103,11 +100,8 @@ impl ProgressSink for MultiSink {
     }
 }
 
-/// Append writer that flushes every N lines.
-///
-/// A bare BufWriter loses the whole tail on Ctrl-C (the process is killed, Drop never runs); flushing
-/// every line is too expensive — items.jsonl routinely runs to tens of thousands of lines. The
-/// compromise: flush once `FLUSH_EVERY` lines have piled up, and force a flush on errors and phase boundaries.
+/// Ctrl-C can bypass Drop. Bound lost output by flushing every `FLUSH_EVERY` lines and on errors
+/// and phase boundaries without forcing a flush per item.
 struct Appender {
     w: std::io::BufWriter<std::fs::File>,
     since_flush: u32,
@@ -148,10 +142,8 @@ impl Appender {
     }
 }
 
-/// Three-way persistence for one run: run.jsonl (narration) / errors.jsonl (error detail) / items.jsonl (execution detail).
-///
-/// All IO is best-effort — following `runlog`'s standing rule: **logging must never fail a sync**.
-/// Whichever file cannot be opened is simply the one that goes missing.
+/// Persist run, error and item events independently in `run.jsonl`, `errors.jsonl` and
+/// `items.jsonl`. Missing logs must never fail a sync.
 pub struct FileSink {
     run: Mutex<Option<Appender>>,
     errors: Mutex<Option<Appender>>,
@@ -394,7 +386,7 @@ mod tests {
                 let _gb = crate::obs::progress::install(b);
                 emit(LogLevel::Info, "t", "inner".into());
             }
-            // Once the inner guard lands it must restore a — otherwise the next run's log cross-contaminates the directory
+            // A leaked nested sink would route later events into the wrong run.
             emit(LogLevel::Info, "t", "after".into());
         }
         assert_eq!(
@@ -407,7 +399,6 @@ mod tests {
             1,
             "the inner sink receives only inner"
         );
-        // Once every guard has landed we are back to "nobody holding the sink"
         assert!(current().is_none());
     }
 
@@ -443,7 +434,6 @@ mod tests {
                 bytes: 0,
                 ms: 3,
             });
-            // Progress is not persisted (too dense)
             fs_sink.emit(ProgressEvent::Progress {
                 phase: crate::model::event::Phase::Apply,
                 ts_ms: 1,

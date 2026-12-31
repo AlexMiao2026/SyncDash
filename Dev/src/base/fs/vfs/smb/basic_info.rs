@@ -1,8 +1,5 @@
-//! FileBasicInformation (MS-FSCC 2.4.7) and the FILETIME arithmetic around it.
-//!
-//! Kept apart from the wire code because this is where an mtime quietly becomes the wrong
-//! instant: two epochs, two units, and a zero that does not mean zero. All of it is pure,
-//! so it is pinned by unit tests that need no server.
+//! FileBasicInformation (MS-FSCC 2.4.7) uses FILETIME epochs and units. Zero leaves the timestamp
+//! unchanged.
 
 /// 100-ns ticks between the Windows epoch (1601-01-01) and the Unix epoch (1970-01-01).
 const EPOCH_DIFF_100NS: i64 = 116_444_736_000_000_000;
@@ -16,12 +13,8 @@ const FILE_BASIC_INFORMATION_LEN: usize = 40;
 /// FileBasicInformation, from the SMB2 file-information-class table.
 pub const FILE_BASIC_INFORMATION: u8 = 4;
 
-/// Unix milliseconds → FILETIME ticks.
-///
-/// Never returns 0. MS-FSCC reads a zero time field as "leave this one alone", so a caller
-/// asking for 1601-01-01 — or any earlier instant, which the wire cannot carry at all —
-/// would get a silent no-op where it asked for a write. Clamping to one tick keeps the
-/// write real, at a cost of 100 ns on a date no filesystem in this tool's path stores.
+/// Convert Unix milliseconds to FILETIME. Clamp 1601-01-01 and earlier to one tick (100 ns)
+/// because MS-FSCC reserves zero for no change.
 pub fn filetime_from_unix_ms(ms: i64) -> u64 {
     let ticks = ms
         .checked_mul(TICKS_PER_MS)
@@ -30,31 +23,19 @@ pub fn filetime_from_unix_ms(ms: i64) -> u64 {
     ticks.max(1) as u64
 }
 
-/// FILETIME ticks → Unix milliseconds.
-///
-/// Floors via `div_euclid`, matching `local`'s mtime handling: plain `/` truncates toward
-/// zero, which drags pre-1970 times a millisecond *forward* and makes the round trip
-/// asymmetric exactly where it is hardest to notice.
+/// Floor FILETIME ticks to Unix milliseconds as local scans do. Truncation rounds negative
+/// sub-millisecond times forward.
 pub fn unix_ms_from_filetime(ticks: u64) -> i64 {
     let t = i64::try_from(ticks).unwrap_or(i64::MAX);
     (t - EPOCH_DIFF_100NS).div_euclid(TICKS_PER_MS)
 }
 
-/// The 40-byte FileBasicInformation buffer that sets the write time and nothing else.
+/// Set only LastWriteTime in the 40-byte FileBasicInformation record. MS-FSCC zero sentinels leave
+/// the other three times and FileAttributes unchanged, including hidden and read-only flags.
 ///
-/// The three times we are not setting go out as zero, which MS-FSCC defines as "no change"
-/// — the same rule that forces `filetime_from_unix_ms` never to produce a zero. FileAttributes
-/// gets a zero for the same reason: there it means "leave the attributes as they are", not
-/// "clear them", so this cannot strip read-only or hidden off a file as a side effect.
-///
-/// Measured against macOS 15's smbd rather than taken on faith, because the alternative — read
-/// the other three with `stat` and write them back — is the obvious "fix" and it is the wrong
-/// one. Moving a write time *forward* leaves creation and access times byte-identical, so the
-/// zero sentinel is genuinely honoured. Moving one *backward*, before the file's birth time,
-/// drags the creation time down with it — but that is APFS enforcing birth ≤ modification
-/// underneath the protocol, and it applies just as much to a creation time written back
-/// explicitly. Sending the old value would not preserve it; it would only turn a field we
-/// declined to touch into one we actively asserted and lost.
+/// On macOS 15 smbd, advancing mtime preserved creation and access times byte-for-byte. Moving it
+/// before birth lowered birth time too. APFS enforces birth ≤ modification even if the original
+/// creation time is explicitly resent.
 pub fn set_write_time_buffer(ticks: u64) -> Vec<u8> {
     let mut b = Vec::with_capacity(FILE_BASIC_INFORMATION_LEN);
     b.extend_from_slice(&0u64.to_le_bytes()); // CreationTime   — unchanged
@@ -84,7 +65,6 @@ mod tests {
 
     #[test]
     fn roundtrips_at_millisecond_resolution() {
-        // The value the conformance suite actually writes, sub-second digits and all.
         for ms in [
             0,
             1,

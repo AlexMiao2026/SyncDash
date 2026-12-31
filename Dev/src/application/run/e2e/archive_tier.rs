@@ -1,14 +1,6 @@
-//! The archive and the comparison have to agree on how the evidence was gathered.
-//!
-//! A sampled digest and a full digest occupy different observation variants. An archive written in one
-//! tier and read in another therefore calls every file over the sampling floor "changed" — and a
-//! file the far side merely deleted lands as `deleted-on-target-but-changed-on-source`, the one
-//! conflict kind no `on_conflict` policy resolves. It never clears.
-//!
-//! The original triggers were an asymmetric pair of backends *within* one run, and a
-//! `rigor` change *between* runs. Deriving the tier once (`run::effective_scan_opts`) fixes the
-//! first; only stamping the tier into the archive and checking it on the way back in can catch the
-//! second.
+//! A sampled digest and a full digest cannot establish agreement. Mixing tiers can turn a deletion
+//! into a persistent edit-versus-delete conflict. Resolve one tier for both roots and check the
+//! recorded tier across runs.
 
 use std::sync::Arc;
 
@@ -39,10 +31,7 @@ fn scratch_archive(tag: &str) -> std::path::PathBuf {
     p
 }
 
-/// The pair that triggers it is ordinary: a source that can do ranged reads (any local disk) against
-/// a target that cannot (FTP). The joint rule forces *both* sides of the comparison to full hashes —
-/// and the archive refresh must use the same joint tier on both roots. Sampling the source on
-/// its own would yield `~` digests that the next comparison could never match.
+/// A backend without ranged reads forces both roots and the refreshed archive to full hashes.
 #[test]
 fn the_archive_and_the_comparison_must_agree_on_evidence_tier() {
     let sv: Arc<dyn Vfs> = Arc::new(MemVfs::new("x1-src"));
@@ -53,7 +42,6 @@ fn the_archive_and_the_comparison_must_agree_on_evidence_tier() {
     let arch = scratch_archive("x1");
     let job = archive_job("standard", &arch);
 
-    // Round one. The two sides already agree, so this exists only to write the archive.
     let p1 = cycle(&job, &sv, &tv);
     assert!(
         p1.ops.is_empty(),
@@ -74,8 +62,6 @@ fn the_archive_and_the_comparison_must_agree_on_evidence_tier() {
         .and_then(|file| file.identity.digest())
         .expect("archived with a digest");
 
-    // Round two. The target drops the file. With a usable archive that reads as "they deleted it",
-    // and the delete propagates back to the source.
     tv.remove_file(BIG.path).expect("remove on target");
     let (_, ctx) = watched();
     let out = crate::run::local::compare_resolved(&job, &sv, &tv, &ctx).expect("compare");
@@ -100,13 +86,8 @@ fn the_archive_and_the_comparison_must_agree_on_evidence_tier() {
     let _ = std::fs::remove_file(&arch);
 }
 
-/// The second way the tiers can disagree, which sharing the rule cannot prevent: the job's `rigor`
-/// changes between runs. Yesterday's archive is then written in an evidence tier today's comparison
-/// does not speak, and no amount of deriving the tier consistently *within* a run helps.
-///
-/// So the archive states its tier and the reader checks it. Refusing costs attribution — sync drops
-/// to the documented safe mode: fills both ways, reports differences, deletes nothing — and that is
-/// the right trade against manufacturing conflicts that never clear.
+/// Changing rigor can invalidate the prior archive. Without attribution, fill both ways and report
+/// differences without deleting.
 #[test]
 fn an_archive_from_a_different_rigor_is_refused_not_misread() {
     let sv: Arc<dyn Vfs> = Arc::new(MemVfs::new("x1b-src"));
@@ -116,7 +97,6 @@ fn an_archive_from_a_different_rigor_is_refused_not_misread() {
 
     let arch = scratch_archive("x1b");
 
-    // Both roots sample happily, so `standard` writes a sampled archive.
     cycle(&archive_job("standard", &arch), &sv, &tv);
     let a = crate::run::archive::load_archive(&arch)
         .expect("archive readable")
@@ -127,7 +107,6 @@ fn an_archive_from_a_different_rigor_is_refused_not_misread() {
         "the archive has to record the tier it was gathered in, or the reader has nothing to check"
     );
 
-    // The user raises rigor. `paranoid` reads every byte, so nothing it produces can match.
     tv.remove_file(BIG.path).expect("remove on target");
     let (said, ctx) = watched();
     let out = crate::run::local::compare_resolved(&archive_job("paranoid", &arch), &sv, &tv, &ctx)

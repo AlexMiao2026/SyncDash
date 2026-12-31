@@ -195,10 +195,8 @@ export function useCompareExecutionController(options: CompareExecutionControlle
           preferences: workspacePreferences,
         }
         : { type: 'manual_compare_published', snapshot, preferences: workspacePreferences });
-      // A job file can be edited outside the app while it is open. Compare used the authoritative
-      // file, so refresh the list row before deciding whether the returned owner belongs on screen.
-      // Snapshot first: refreshJobs may commit the new row (or null) before this continuation runs,
-      // and then the ref no longer tells us that the selected job changed underneath this compare.
+      // Compare sees external edits. Snapshot selection before refreshJobs can replace it,
+      // then validate the returned owner against the refreshed registry.
       const selectedBeforeRefresh = selectionRef.current;
       let refreshedJob: JobDto | null = null;
       let refreshProblem: unknown = null;
@@ -260,9 +258,7 @@ export function useCompareExecutionController(options: CompareExecutionControlle
       let suffix = '';
       let refreshProblem: unknown = null;
       try {
-        // Compare reads the job file directly. If that read failed because the file was edited,
-        // removed, or had its targets changed outside the app, refresh even on failure so the
-        // stale list row cannot trap every subsequent attempt on the same invalid selection.
+        // Refresh after failure too. An external edit or deletion can leave the selected target invalid.
         const selected = selectionRef.current;
         const list = await refreshJobs();
         const refreshedJob = list.find((job) => job.job_id === comparedJob.jobId) ?? null;

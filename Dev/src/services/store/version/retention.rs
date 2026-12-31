@@ -1,8 +1,4 @@
-//! Listing retained versions and pruning the oldest.
-//!
-//! Pruning takes the version-root lease first and re-checks it before each removal: a prune that
-//! keeps deleting after another process has taken the root would be removing that process's
-//! history, not its own.
+//! Recheck the version-root lease before each removal to avoid pruning a new owner's history.
 
 use std::collections::HashSet;
 use std::io::Write;

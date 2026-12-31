@@ -5,9 +5,7 @@ use syncdash::pipeline::compare::evidence::RowMeta;
 
 use crate::contracts::compare::ReviewedRowDecisionDto;
 
-/// `plan_metadata` is the retained per-side evidence of the same Compare result, one entry per
-/// operation. A reversal is reconstructed from it, so an evidence array that does not cover the
-/// plan cannot authenticate a reversed row and is refused here rather than downgraded.
+/// Reversals require one metadata entry per retained operation. Reject incomplete evidence.
 pub(crate) fn resolve_reviewed_operations(
     plan_operations: &[Op],
     choices: &[ConflictOffer],
@@ -110,7 +108,6 @@ mod tests {
         }
     }
 
-    /// What Compare retains for a row present on both sides.
     fn both_sides_measured(source_size: u64, target_size: u64) -> Option<RowMeta> {
         Some(RowMeta {
             src: Some(SideMeta {
@@ -194,9 +191,7 @@ mod tests {
         assert!(matches!(resolved[1].action, Action::Update));
     }
 
-    /// The reconstruction is what preflight and execution judge, so a reversed Update has to arrive
-    /// carrying the bytes it will write — taken from the side it now reads, not the side it now
-    /// overwrites. A sizeless write row is one the free-space gate skips.
+    /// Reversed writes need the new source size or the free-space gate skips them.
     #[test]
     fn a_reversed_update_is_reconstructed_with_the_bytes_its_new_origin_holds() {
         let plan = [operation(Action::Update, "other.txt")];
@@ -216,9 +211,7 @@ mod tests {
         assert_eq!(resolved[0].size, Some(900));
     }
 
-    /// Fail closed rather than reconstruct an unmeasurable write: retained evidence that does not
-    /// cover the plan, or a row whose new origin was never measured, sends the operator back to
-    /// Compare instead of into a run no gate can judge.
+    /// Missing origin measurements require a fresh Compare.
     #[test]
     fn a_reversal_without_usable_row_evidence_is_refused() {
         let plan = [operation(Action::Update, "other.txt")];

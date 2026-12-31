@@ -105,9 +105,6 @@ test('Tauri operation delivery delegates to feature-owned use cases', async () =
 });
 
 test('the foundation layer depends on nothing in this crate', async () => {
-  // foundation/mod.rs has always stated this contract in prose. Stating it is not enforcing it,
-  // and the layer has just gained three new leaves (identity, machine, volume), so the moment for
-  // a rule is now rather than after the first accidental edge.
   for (const path of await filesUnder(join(repositoryRoot, 'Dev/src/base/foundation'), isRustSource)) {
     const contents = await readFile(path, 'utf8');
     for (const line of contents.split('\n')) {
@@ -125,29 +122,21 @@ test('the foundation layer depends on nothing in this crate', async () => {
 
 test('Tauri commands stay thin delivery', async () => {
   await Promise.all([
-    // A command that touches the filesystem is doing policy. Endpoint readiness used to live in
-    // ipc/commands/job_editor.rs and now lives in features/jobs/editor.
     assertFilesAvoid(
       'Dev/src-tauri/src/ipc/commands',
       /\bstd::fs::/,
       'command delivery -> filesystem policy',
     ),
-    // One command module reaching for another means the delivery layer has grown its own
-    // call graph, which is what features/ is for.
     assertFilesAvoid(
       'Dev/src-tauri/src/ipc/commands',
       /\bcrate::ipc::commands::/,
       'command -> command',
     ),
-    // Blocking engine work and window construction are lifecycle, not delivery. The CSV export
-    // transaction and the progress-window mount/arm handshake now live in features/.
     assertFilesAvoid(
       'Dev/src-tauri/src/ipc/commands',
       /\bspawn_blocking\b|\bWebviewWindowBuilder\b/,
       'command delivery -> blocking work or window construction',
     ),
-    // A command module with its own tests is a module with its own behavior. Everything worth
-    // testing here has an owner in features/, and its tests moved with it.
     assertFilesAvoid(
       'Dev/src-tauri/src/ipc/commands',
       /#\[cfg\(test\)\]/,

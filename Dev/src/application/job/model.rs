@@ -164,12 +164,8 @@ impl Job {
     }
 }
 
-/// A validated job configuration normalized to exactly one target, plus its index in the persisted
-/// job that selected it.
-///
-/// Phrase-based execution accepts this type instead of `Job`, so no run can accidentally infer a
-/// scalar target from a multi-target configuration. Construction stays inside job policy so the
-/// validation, bounds, and one-target invariants cannot be bypassed.
+/// Job policy validates one selected target and preserves its original index. Execution must never
+/// infer a target from a multi-target job.
 #[derive(Clone, Debug)]
 pub struct SingleTargetJob {
     pub(super) configuration: Job,

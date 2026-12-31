@@ -1,5 +1,3 @@
-//! Atomic, identity- and revision-fenced mutations of registered jobs.
-
 use super::delete::*;
 use super::fence::*;
 use super::roots::*;

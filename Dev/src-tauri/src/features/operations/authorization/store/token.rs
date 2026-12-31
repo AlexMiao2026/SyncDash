@@ -33,8 +33,7 @@ impl OperationAuthorizationStore {
         review: ApplyReview,
         ticket: AutoApplyTicket,
     ) -> Result<IssuedAuthorization, String> {
-        // Whether AutoScan may apply unattended is `autoscan_auto_apply` in the job, checked where
-        // the scan is scheduled. There is no second per-session permission on top of it.
+        // The job's autoscan_auto_apply flag is checked at scheduling. No second session grant is required.
         let authorization = AutoApplyAuthorization::new(review, ticket)?;
         let mut state = self.0.lock().unwrap();
         let now = Instant::now();

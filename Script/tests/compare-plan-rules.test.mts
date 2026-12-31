@@ -16,22 +16,13 @@ import {
   type PlanOperation,
 } from '#core/domain/compare/plan.ts';
 
-/// Reversal, per-side path derivation, elided-metadata reconstruction, and the action rank exist
-/// once in `pipeline::compare::evidence` and once in `core/domain/compare/plan.ts`, because the
-/// window cannot ask the backend per click for a direction toggle or per keystroke for a six-figure
-/// table. Rust owns all four; these vectors are Rust's answers, emitted by
-/// `Dev/src/workflow/pipeline/compare/tests/rule_vectors.rs` through `npm run gen:types`.
-///
-/// The channel this protects is silent in both directions. Apply sends `{index,
-/// direction_reversed}` and Rust reconstructs the executed operation itself, so a frontend that
-/// reversed a row differently would show the operator one operation, total its bytes, and execute
-/// another — with nothing between the two to notice. Regenerate with `npm run gen:types`;
-/// `npm run gen:types:check` fails when the committed vectors no longer match the engine.
+/// Rust rule_vectors.rs supplies the expected previews via npm run gen:types.
+/// Apply reconstructs decisions independently, so a preview mismatch could go unnoticed at execution.
+/// Use npm run gen:types:check to detect stale vectors.
 
 const OPTIONAL_OPERATION_FIELDS = ['from', 'size', 'mtime_ms', 'hash', 'link', 'mode', 'prior'] as const;
 
-/// Rust omits an absent optional field, the TypeScript copy writes an explicit null. Same value in
-/// two spellings, so both sides are read through one.
+/// Normalize Rust's omitted fields and TypeScript's explicit nulls.
 function normalizedOperation(operation: PlanOperation): Record<string, unknown> {
   const normalized: Record<string, unknown> = {
     side: operation.side,
@@ -86,8 +77,7 @@ test('the compare-plan rules the window re-derives answer exactly as the engine 
     );
 
     if (vector.reversed === null) {
-      // The engine refuses; falling back to the forward operation would offer the operator the
-      // opposite direction from the one they asked for.
+      // Falling back to forward would show the opposite of the requested direction.
       assert.throws(
         () => effectiveOperation(plan, [true], 0),
         /cannot be reversed/,
@@ -112,11 +102,9 @@ test('the compare-plan rules the window re-derives answer exactly as the engine 
 test('the generated vectors still carry the rows that are hard to keep aligned', () => {
   const named = new Map(COMPARE_PLAN_RULE_VECTORS.map((vector) => [vector.name, vector]));
   const required: [string, (vector: ComparePlanRuleVector) => boolean, string][] = [
-    // One `Op` carries one path, so a row whose two sides are spelled differently has to derive
-    // both from it — and a reversed Update takes its size from the side it now writes from.
+    // Derive both path spellings from one Op and take the reversed size from its new origin.
     ['update/target/renamed/both_sides', (vector) => vector.reversed?.size === 22, 'reverses onto the measured origin'],
-    // The new origin was never measured: a sizeless write row reads as zero bytes to the
-    // free-space gate, so the engine refuses the reversal outright.
+    // Unmeasured writes would bypass the free-space gate.
     ['update/target/renamed/source_only', (vector) => vector.reversed === null, 'refuses an unmeasured origin'],
     ['update/target/measured/both_sides', (vector) => vector.reversed?.prior?.kind === 'file'
       && vector.reversed.prior.hash === vector.op.hash && vector.reversed.hash !== vector.op.hash, 'swaps both file digests'],
@@ -129,10 +117,7 @@ test('the generated vectors still carry the rows that are hard to keep aligned',
       && vector.reversed.mtime_ms === vector.op.mtime_ms, 'keeps the digest and timestamp for a reversed deletion'],
     ['copy/source/symlink/unmeasured', (vector) => !!vector.reversed?.link && vector.reversed.link === vector.op.link, 'keeps the target of a reversed link deletion'],
     ['conflict/source/measured/both_sides', (vector) => vector.reversed === null, 'a report never reverses'],
-    // No counterpart on the other side: this is the row whose `metas` entry is elided on the wire.
     ['copy/target/measured/unmeasured', (vector) => vector.reconstructed_meta.src !== null && vector.reconstructed_meta.dst === null, 'reconstructs its sole side'],
-    // The row the table renders as "(this folder)" — the shortening is the window's alone, the
-    // derivation it shortens is here.
     ['delete_dir/target/folder/unmeasured', (vector) => vector.side_paths[0] === null, 'exists on one side only'],
   ];
 

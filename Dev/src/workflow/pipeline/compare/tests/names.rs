@@ -1,8 +1,5 @@
-//! Names a destination filesystem cannot faithfully hold.
-//!
-//! The rules fire on the root's *recorded* naming semantics, not on this host's — an SMB share
-//! served from Windows is checked as Windows even when the compare runs on macOS. A mangled name
-//! is refused for deletes as well as creates, because it can address the wrong file either way.
+//! Use the destination's recorded naming rules. A mangled name can address the wrong file on
+//! deletion as well as creation.
 
 use super::super::*;
 use super::fixtures::*;
@@ -80,9 +77,7 @@ fn case_sensitive_mode_flags_a_write_that_would_clobber_a_case_twin() {
     assert!(c.reason.contains("case-collision"), "{}", c.reason);
 }
 
-/// The target holds *neither* twin, so the entry map has nothing to catch: the collision is
-/// between the two planned writes themselves. On APFS/NTFS/SMB the second copy lands on the first
-/// and the run reports two successes for one surviving file.
+/// Neither name exists on the target. Detect collisions between planned writes too.
 #[test]
 fn two_planned_writes_that_fold_together_are_both_refused() {
     let s = snap("windows", vec![file("Foo.txt", "A"), file("foo.txt", "B")]);
@@ -106,7 +101,6 @@ fn two_planned_writes_that_fold_together_are_both_refused() {
         assert_eq!(op.action, Action::Conflict, "{}", op.reason);
         assert!(op.reason.contains("case-collision"), "{}", op.reason);
     }
-    // Both colliding names must be named, so the report says what is actually in conflict.
     let why = |p: &str| {
         plan.ops
             .iter()
@@ -166,8 +160,6 @@ fn a_move_destination_folding_onto_a_copy_destination_refuses_both() {
     }
 }
 
-/// Three writes fold to one name. Letting any one of them through would pick an arbitrary
-/// winner and lose the other two, so all three are refused.
 #[test]
 fn three_way_folding_refuses_every_member_of_the_group() {
     let s = snap(
@@ -322,7 +314,6 @@ fn windows_name_check_fires_on_an_smb_root_not_just_a_local_windows_one() {
         "nothing may be copied"
     );
 
-    // The reason must classify the failure honestly — the three modes are not the same risk
     let why = |p: &str| refused.iter().find(|o| o.path == p).unwrap().reason.clone();
     assert!(
         why("report:2024.pdf").contains("alternate data stream"),
@@ -346,14 +337,10 @@ fn windows_name_check_fires_on_an_smb_root_not_just_a_local_windows_one() {
     );
 }
 
-/// Deleting a mangled name is the worst case of all, because it *succeeds* against the
-/// wrong file. Measured: applying a delete of rel `trail.` removed `trail`, returned Ok,
-/// and left `trail.` standing — so the next round finds it again, forever, having eaten an
-/// innocent neighbour on the way. A delete must therefore be refused too, which the
-/// Copy/Move-only gate did not do.
+/// Deleting `trail.` on Windows was observed to remove `trail` successfully and leave `trail.`
+/// intact.
 #[test]
 fn a_mangled_name_is_refused_for_deletes_as_well_as_creates() {
-    // mirror: target has files the source does not → deletions on the Windows target
     let s = snap("macos", vec![]);
     let t = snap(
         "windows",
@@ -394,8 +381,6 @@ fn a_mangled_name_is_refused_for_deletes_as_well_as_creates() {
     );
 }
 
-/// The source root is the one being *read*. A mangled path there reads a different file,
-/// so the copy would land the wrong bytes under the right name on a perfectly healthy target.
 #[test]
 fn a_mangled_name_on_the_reading_side_is_refused_too() {
     let s = snap("windows", vec![file("trail.", "h1")]);
@@ -437,8 +422,6 @@ fn unknown_server_rules_warn_instead_of_refusing() {
     );
 }
 
-/// A posix target must not inherit any of this: colons and reserved names are ordinary
-/// file names there, and the plan says so by staying silent.
 #[test]
 fn posix_targets_keep_names_windows_would_reject() {
     let s = snap(

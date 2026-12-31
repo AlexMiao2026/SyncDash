@@ -6,8 +6,7 @@ import { projectLogicalScrollTop, projectVirtualGeometry, rowIndexAtOffset } fro
 const GAP = 2;
 const OVERSCAN = 5;
 
-// The filters and tree share one scroll container. Only the tree participates in the bounded
-// projection, so the controls above it scroll naturally regardless of the number of folders.
+// Only project the folder tree onto the bounded canvas. Filters share the scroll container and scroll naturally.
 export function useVirtualScopeFolders(rows: RunScopeFolderRow[], tabStopIndex: number) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -17,9 +16,7 @@ export function useVirtualScopeFolders(rows: RunScopeFolderRow[], tabStopIndex: 
   const virtual = rows.length > 32;
   const heights = useMemo(() => {
     if (!virtual) return null;
-    // The transfer/deletion line is optional. Width and nesting can wrap the share label, so
-    // replace estimates with actual CSS heights as each folder enters the window.
-    // Expanding a branch must preserve measurements above it, including offscreen ancestors.
+    // Wrapping and optional totals make heights variable. Preserve measured ancestors across expansion.
     return Float64Array.from(rows, ({ node }) =>
       measured.get(node) ?? (node.transferBytes || node.deletionBytes ? 75 : 58));
   }, [rows, virtual, measured]);
@@ -60,8 +57,7 @@ export function useVirtualScopeFolders(rows: RunScopeFolderRow[], tabStopIndex: 
     const resize = new ResizeObserver(() => {
       const focused = document.activeElement;
       if (focused && listRef.current?.contains(focused)) {
-        // Layout above the tree can shrink the panel after focus moves. Keep a visible
-        // destination in view without snapping back to a row the user scrolled away from.
+        // Keep visible focus onscreen after resize without undoing a deliberate scroll away.
         const bounds = focused.getBoundingClientRect();
         const top = body.getBoundingClientRect().top;
         if (bounds.bottom > top && bounds.top < top + previousHeight) {
@@ -117,8 +113,7 @@ export function useVirtualScopeFolders(rows: RunScopeFolderRow[], tabStopIndex: 
       logicalBodyHeight, headHeight: 0, viewportHeight: body.clientHeight,
       logicalScrollTop: top < current ? top : bottom - body.clientHeight,
     });
-    // A native scroll event arrives after focus is committed. Mount and measure the entire
-    // destination window now so newly measured neighbors cannot push focus out of view.
+    // Measure neighbors before the native scroll event so layout shifts cannot hide the focused row.
     measure();
   };
 

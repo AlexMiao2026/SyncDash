@@ -1,5 +1,3 @@
-//! First-pass tar decoding and complete metadata/digest validation.
-
 use std::io::Read;
 
 use crate::foundation::path::RootRelativePath;

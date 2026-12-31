@@ -1,22 +1,6 @@
-//! L0 content identity: the BLAKE3 digest, and whether a recorded one can be verified against.
-//!
-//! Two separate questions live here, and conflating them is a data-safety bug in either direction.
-//!
-//! *Is this string a digest at all* — 64 lowercase hex characters. Four modules had each written
-//! that check out by hand (plan validation, pack format validation, version-restore manifests, and
-//! the desktop's evidence artifacts), so a plan, a package, a retained version, and a Compare
-//! result each decided independently what counted as content identity.
-//!
-//! *Is this digest a promise about the whole file* — a `~` prefix marks a **sampled** digest, taken
-//! from a few windows rather than the full stream. A sampled digest is enough to notice a change
-//! and never enough to verify one: comparing it to a freshly computed full hash always disagrees,
-//! so treating it as verifiable would fail every copy, and treating a full one as sampled would
-//! skip the verification the user asked for. That distinction was spelled `starts_with('~')` at
-//! eight execution sites.
-//!
-//! Deliberately **not** here: the 32-character Compare `result_id`. It is a random 128-bit opaque
-//! token that happens to also be lowercase hex, and it identifies evidence rather than content.
-//! Folding it into this vocabulary would let a digest and an identity be used interchangeably.
+//! BLAKE3 digests use 64 lowercase hexadecimal characters. A `~` prefix marks sampled evidence,
+//! which can detect changes but cannot verify a whole file. Compare `result_id` is an unrelated
+//! 128-bit token identifying evidence.
 
 use std::fmt;
 
@@ -25,10 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// The number of hex characters in a BLAKE3-256 digest.
 const BLAKE3_HEX_LENGTH: usize = 64;
 
-/// Whether `value` is exactly a BLAKE3 digest: 64 lowercase hexadecimal characters, nothing else.
-///
-/// Uppercase is rejected rather than folded. These strings are compared for equality all over the
-/// pipeline, and accepting both cases would make two spellings of the same content unequal.
+/// Require 64 lowercase hex characters so equal digests always compare byte-for-byte.
 pub fn is_blake3_hex(value: &str) -> bool {
     value.len() == BLAKE3_HEX_LENGTH
         && value
@@ -45,10 +26,7 @@ pub fn is_sampled_digest(recorded: &str) -> bool {
     recorded.starts_with(SAMPLED_PREFIX)
 }
 
-/// The digest a copy may be verified against, or `None` when the recorded hash is sampled.
-///
-/// Callers that verify written content must go through this rather than testing the sigil inline:
-/// the whole point is that a sampled digest has no verifiable answer.
+/// Return `None` for sampled digests. Only whole-file hashes can verify a copy.
 pub fn verifiable_digest(recorded: &str) -> Option<&str> {
     (!is_sampled_digest(recorded)).then_some(recorded)
 }

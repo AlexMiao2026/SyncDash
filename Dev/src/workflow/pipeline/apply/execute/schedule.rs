@@ -1,9 +1,5 @@
-//! The worker pool and the shared state one apply run hands to its threads.
-//!
-//! Ops are executed in classes rather than in plan order: moves before copies before deletes,
-//! and directory removals deepest-first. `compare` already emits them ranked, but the input to
-//! `apply` is not trusted to have come from `compare` — a plan can arrive from a package built
-//! by another machine, so the ordering is re-derived here.
+//! Rebuild execution order even for imported plans. Moves precede copies and deletions. Remove
+//! directories deepest first.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -29,10 +25,8 @@ pub(in crate::pipeline::apply) struct Shared<'a> {
     pub(in crate::pipeline::apply) target: &'a std::sync::Arc<dyn crate::fs::vfs::Vfs>,
     pub(in crate::pipeline::apply) source_local_root: Option<crate::fs::local_root::LocalRoot>,
     pub(in crate::pipeline::apply) target_local_root: Option<crate::fs::local_root::LocalRoot>,
-    /// Whether the central trash store may take each side's deletions.
-    ///
-    /// Separate from local-capability presence: a mounted share or external disk supports the
-    /// descriptor-local delta lane, but a move into another volume would copy every deleted file.
+    /// Local handles permit delta updates even when a share or external volume cannot rename
+    /// originals into central trash.
     pub(in crate::pipeline::apply) source_trash_ok: bool,
     pub(in crate::pipeline::apply) target_trash_ok: bool,
     pub(in crate::pipeline::apply) central_trash_root: Option<crate::fs::local_root::LocalRoot>,
@@ -223,11 +217,9 @@ pub(in crate::pipeline::apply) fn run_class(
                 break;
             }
             let op = class[i];
-            // The cooperation point between two adjacent ops (a pause spins here, a cancel exits here)
             if sh.checkpoint(pp).is_err() {
                 break;
             }
-            // Per-item timing: "which file slowed this sync down" in the execution ledger can only be measured here
             let window = if small(op) { &admission } else { &large };
             let permit = window.as_ref().map(|window| window.enter());
             let t_op = std::time::Instant::now();

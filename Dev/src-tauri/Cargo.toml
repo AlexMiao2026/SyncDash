@@ -7,9 +7,7 @@ description = "SyncDash desktop shell (Tauri v2) over the syncdash core library"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
-# custom-protocol is the "load the bundled dist" switch: without it even a release build goes to
-# devUrl(localhost:5173) — which shows up as a whole-window ERR_CONNECTION_REFUSED blank page.
-# `tauri build` passes it automatically; we use bare cargo build, so it has to be in default.
+# Bare Cargo builds need custom-protocol by default to load embedded assets instead of devUrl.
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]

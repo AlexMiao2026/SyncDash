@@ -265,9 +265,7 @@ pub(in crate::pipeline::apply::execute) fn execute(
         }
     }
 
-    // The generic lane: stream from `other`, stage on `exec`, rename into place.
-    // The expected value for post-copy verification = **the full blake3 of this
-    // copy stream** — not op.hash, which may be only a sampled `~` digest.
+    // Verify against the full BLAKE3 digest of the copy stream. `op.hash` may be sampled.
     let intended = match op.mtime_ms {
         Some(mt) => Some(mt),
         None => live_meta.as_ref().map(|m| m.mtime_ms),

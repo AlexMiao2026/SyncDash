@@ -1,14 +1,5 @@
-//! Seeding generated job files into a job directory, under the same lock as every other mutation.
-//!
-//! `gen-jobs` writes files a user is about to edit and the registry is about to read. Doing that
-//! with a bare `fs::write` put it outside the two guarantees the rest of this module provides:
-//! the advisory lock that serializes job-directory mutations, and the staged write that makes a
-//! job file appear whole or not at all. A crash mid-write left a truncated TOML the loader then
-//! refused, and an `exists()` check followed by a separate write is a TOCTOU — two generators, or
-//! a generator racing a desktop save, could each see "absent" and the later one silently win.
-//!
-//! `commit_noreplace` is what makes "existing jobs are left alone" a property of the filesystem
-//! rather than of the check that preceded it.
+//! Stage generated jobs under the registry lock so readers never see partial TOML.
+//! `commit_noreplace` prevents a racing save from being overwritten after an absence check.
 
 use std::path::{Path, PathBuf};
 
@@ -24,11 +15,8 @@ pub enum SeedOutcome {
     Kept,
 }
 
-/// Write one generated job file into `dir`, holding the job-mutation lock for the whole attempt.
-///
-/// With `overwrite` false a name already present is kept and reported, and the refusal comes from
-/// the atomic no-replace commit rather than from a prior existence check, so a job created between
-/// the two can never be discarded.
+/// Seed a job under the registry lock. Without `overwrite`, atomic no-replace publication
+/// preserves any job created concurrently.
 pub fn seed_job_file(
     dir: &Path,
     name: &str,

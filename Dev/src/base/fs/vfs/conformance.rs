@@ -1,6 +1,4 @@
-//! The backend contract as executable checks. Every `Vfs` implementation runs this
-//! same suite; passing it is the admission ticket. Seeding happens *through the write
-//! API itself*, so the suite needs nothing but a factory producing fresh empty roots.
+//! All backends must pass the same suite. Seed fresh empty roots through the VFS write API.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -121,7 +119,6 @@ fn abandoned_write_leaves_nothing(v: Arc<dyn Vfs>) {
     {
         let mut w = v.open_write("d/keep.txt", &WriteHint::default()).unwrap();
         w.write(b"half...").unwrap();
-        // dropped without commit
     }
     assert_eq!(
         read_file(&v, "d/keep.txt"),
@@ -352,9 +349,8 @@ fn staged_read_back_returns_written_bytes(v: Arc<dyn Vfs>) {
     w.commit().unwrap();
 }
 
-/// Depth-first delete through the `Vfs` surface itself. Any suite that writes onto someone's real
-/// share has to leave it exactly as it found it; a name that is already gone is a success, not an
-/// error. Shared with the pipeline-level suite in `run::e2e`, which cleans live roots the same way.
+/// Shared live-root cleanup for conformance and `run::e2e`. Already missing entries count as
+/// success.
 pub fn remove_tree(v: &Arc<dyn Vfs>, rel: &str) -> super::error::VfsResult<()> {
     let Some(m) = v.stat(rel)? else {
         return Ok(());
@@ -402,16 +398,8 @@ mod suite {
         });
     }
 
-    /// The contract against a share the **OS** has mounted, reached as a plain path.
-    ///
-    /// This is the zero-configuration route, and it is `LocalVfs` doing the work: `\\host\share`
-    /// and an smbfs mount point both parse as `RootSpec::Local`, so they never touch
-    /// `smb::SmbBackend` and never need a stored credential. It is the one SMB arrangement that
-    /// still leans on the operating system, which is exactly why it needs its own live check —
-    /// nothing else in the suite would notice if it broke.
-    ///
-    /// Ignored by default because it needs a server: point `SYNCDASH_SMB_ROOT` at a writable
-    /// directory on one and run
+    /// UNC and smbfs paths use `LocalVfs` and OS authentication. Set `SYNCDASH_SMB_ROOT` to a
+    /// writable directory on the mounted share.
     ///
     /// ```text
     /// cargo test --lib os_route_smb_conforms -- --ignored --nocapture
@@ -431,10 +419,8 @@ mod suite {
         let mut n = 0usize;
         run_all(&mut || {
             n += 1;
-            // Namespaced per suite, not just per process: this and `smb_backend_conforms` point
-            // at the same share and cargo runs them on two threads of one process, so a shared
-            // `conf-<pid>-<n>` had each clearing roots the other had just made. The failure
-            // looked like a backend fault and was a test one.
+            // The native SMB suite runs against the same share in this process. Distinct prefixes
+            // isolate cleanup.
             let d = base.join(format!("conf-osroute-{}-{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&d);
             std::fs::create_dir_all(&d).unwrap();
@@ -446,17 +432,9 @@ mod suite {
         }
     }
 
-    /// The contract against a live share through `smb::SmbBackend` — the in-process SMB2
-    /// client, no OS mount involved. This is what an `smb://` phrase actually resolves to.
-    ///
-    /// It is the admission ticket the backend was held to before `vfs::open` was pointed at it,
-    /// scored against `os_route_smb_conforms` on the same server. `set_mtime` earns its keep: the
-    /// crate has no high-level call for it, so it is the one operation here written against the
-    /// wire format directly. Root-lock ownership is established by immutable no-replace claims;
-    /// this operation only refreshes the owner-specific heartbeat timestamp for observation.
-    ///
-    /// Needs a server *and* a stored credential; an `smb://` root cannot ride this machine's
-    /// session login the way a `\\host\share` path can:
+    /// `smb://` uses native SMB2 with a stored credential. Compare against `os_route_smb_conforms`
+    /// on the same server. For leases, wire-level `set_mtime` only refreshes the observable
+    /// heartbeat. Immutable claims establish ownership.
     ///
     /// ```text
     /// syncdash cred set "smb://<user>@<host>/<share>"
@@ -464,7 +442,7 @@ mod suite {
     /// cargo test --lib smb_backend_conforms -- --ignored --nocapture
     /// ```
     ///
-    /// Everything it makes lives under `SYNCDASH_SMB_URL` and is removed again on the way out.
+    /// The suite removes its own entries under `SYNCDASH_SMB_URL`.
     #[test]
     #[ignore = "needs a live SMB share in SYNCDASH_SMB_URL and a stored credential"]
     fn smb_backend_conforms() {
@@ -490,8 +468,6 @@ mod suite {
         let mut n = 0usize;
         run_all(&mut || {
             n += 1;
-            // See the note in `os_route_smb_conforms`: both suites share a directory, so each
-            // owns its own prefix rather than racing on one.
             let name = format!("conf-native-{}-{n}", std::process::id());
             // "Fresh and empty" has to hold even if an earlier run died mid-suite.
             remove_tree(&base, &name).unwrap_or_else(|e| panic!("clearing '{name}': {e}"));

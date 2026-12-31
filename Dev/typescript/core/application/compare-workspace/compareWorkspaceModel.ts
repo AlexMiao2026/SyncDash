@@ -1,6 +1,4 @@
-// A retained Compare workspace is review evidence, not execution authority. While the renderer
-// session is alive, this model keeps the exact result and its review state intact as execution
-// eligibility changes independently.
+// Keep review state intact across changes in execution eligibility.
 
 import { isExecutableOperation } from '#core/domain/compare/plan.ts';
 import type { PlanDto, ResultType, Sort } from '#core/domain/compare/plan.ts';

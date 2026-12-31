@@ -70,8 +70,7 @@ export function Menu({ trigger, children, disabled, title, align = 'start', clas
     },
   });
 
-  // The anchor is re-measured on every reposition rather than captured once: a scroll or a resize
-  // moves the trigger, and the panel has to stay attached to it.
+  // Remeasure the anchor because scrolling and resizing move it.
   useFloatingPosition(
     panel,
     (panelElement) => {

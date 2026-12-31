@@ -1,7 +1,4 @@
-//! Opt-in conflict resolution, and the cases it must refuse.
-//!
-//! Delete-versus-change is never auto-resolved under any policy: one side has content the other
-//! deliberately removed, and no timestamp can say which the user meant.
+//! No timestamp can resolve deletion versus change automatically.
 
 use super::super::*;
 use super::fixtures::*;
@@ -38,7 +35,6 @@ fn conflict_copy_keeps_the_loser_and_lands_the_winner() {
     };
     let plan = compare(&s, &t, "sync", None, false, &opts);
 
-    // The loser (target, older mtime) is renamed and archived first
     let mv = plan
         .ops
         .iter()
@@ -56,14 +52,12 @@ fn conflict_copy_keeps_the_loser_and_lands_the_winner() {
         "extension must be preserved: {}",
         mv.path
     );
-    // The winner's content lands on target
     let up = plan
         .ops
         .iter()
         .find(|o| o.action == Action::Update && o.path == "doc/report.pdf")
         .unwrap();
     assert_plan_hash(up, "NEW");
-    // The original conflict row is downgraded to an auditable note and no longer counts as a conflict
     assert_eq!(plan.header.conflict_count, 0);
     assert!(plan
         .ops
@@ -95,7 +89,6 @@ fn conflict_newer_overwrites_without_a_copy() {
 
 #[test]
 fn conflict_resolution_respects_the_older_side_winning() {
-    // target is newer → target wins; both the copy and the overwrite happen on the source side
     let s = snap_named("windows", "WIN", vec![file_at("f.txt", "OLD", 100)]);
     let t = snap_named("macos", "MAC", vec![file_at("f.txt", "NEW", 900)]);
     let opts = CompareOptions {
@@ -116,7 +109,6 @@ fn conflict_resolution_respects_the_older_side_winning() {
 
 #[test]
 fn delete_versus_change_conflicts_are_never_auto_resolved() {
-    // "the other side deleted it but I changed it" — automatically arbitrating "delete or keep" is too dangerous; report only under every policy
     let s = snap_named("windows", "WIN", vec![file("f.txt", "CHANGED")]);
     let t = snap_named("macos", "MAC", Vec::new());
     let a = snap("windows", vec![file("f.txt", "ORIGINAL")]);
@@ -141,7 +133,6 @@ fn conflict_names_are_well_formed() {
         "host must be sanitized and extension kept: {n}"
     );
     assert!(is_conflict_copy(&n));
-    // A hidden file has no extension to speak of
     let h = conflict_name(".gitignore", "H", 0);
     assert!(h.starts_with(".gitignore.sync-conflict-"), "{h}");
     assert!(!is_conflict_copy("a/b/normal.pdf"));

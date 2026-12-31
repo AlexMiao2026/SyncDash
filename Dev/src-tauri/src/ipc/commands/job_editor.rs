@@ -1,13 +1,10 @@
-//! What the job editor needs while a job is being edited: whether the roots look right, what a
-//! filter mask would hit, and the junk presets available to tick.
+//! Job editor path checks, filter previews and junk presets.
 
 use crate::contracts::jobs::JunkPresetDto;
 use crate::contracts::paths::PathVerdict;
 use crate::ipc::{require_window_role, WindowRole};
 
-/// Live health check for the editor: whether the path exists, whether it is a directory, whether it
-/// carries a mount-point marker, and how the two roots relate (identical / nested). A mistyped path costs
-/// too much to be reported only in the status bar once Compare runs.
+/// Report root and mount-marker problems while editing, before Compare.
 #[tauri::command]
 pub fn inspect_paths(
     window: tauri::WebviewWindow,
@@ -18,8 +15,7 @@ pub fn inspect_paths(
     Ok(crate::features::jobs::editor::inspect_paths(source, target))
 }
 
-/// Ad-hoc mask matching for Advanced Filters. The frontend **does not write its own glob** — the FFS mask
-/// semantics have exactly one implementation, in filter.rs, so a mask tried out in the UI behaves identically once written into the job's exclude.
+/// Preview masks with the engine's FFS matcher so saved exclusions behave identically.
 #[tauri::command]
 pub fn mask_match(
     window: tauri::WebviewWindow,
@@ -30,9 +26,7 @@ pub fn mask_match(
     Ok(syncdash::pipeline::filter::mask_hits(&masks, &paths))
 }
 
-/// The junk presets, patterns and all. The frontend **does not carry its own copy of these lists** —
-/// the editor's checkboxes write literally what the engine would have applied, which is the whole
-/// reason a checkbox can now be trusted to describe what a job excludes.
+/// The editor writes the engine's exact preset patterns.
 #[tauri::command]
 pub fn junk_presets(window: tauri::WebviewWindow) -> Result<Vec<JunkPresetDto>, String> {
     require_window_role(&window, WindowRole::Main)?;

@@ -1,7 +1,3 @@
-//! Volume identity as Windows reports it.
-//!
-//! Every item keeps the `cfg` it had before this file existed; the module itself is ungated.
-
 #[cfg(windows)]
 use super::PlatformIdentity;
 #[cfg(windows)]

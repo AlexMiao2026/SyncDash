@@ -36,9 +36,7 @@ pub(crate) fn command_requires_operation_lock(command: &[String]) -> bool {
     })
 }
 
-/// Commands that read or write a packaged output, so Windows outputs left in their old homes
-/// must be in the output home before they run. Purge is left out: it removes both homes, and
-/// filling one first would change a target Builder General has already planned.
+/// Adopt old Windows outputs before use. Purge already targets both locations and must not change its plan.
 pub(crate) fn command_requires_adopted_outputs(command: &[String]) -> bool {
     match command {
         [action] => action == "clean",

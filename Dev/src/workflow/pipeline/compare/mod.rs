@@ -1,13 +1,6 @@
-//! compare: two snapshots in, a plan out — the middle of the three stages.
-//!
-//! Modes: `mirror` makes target match source; `sync` merges both ways using the archive as the
-//! record of what was last agreed; `enrich` only ever adds. The decision for one path is made
-//! once, from the evidence both snapshots carry, and every op records the reason it exists.
-//!
-//! Around the decision itself:
-//! - `matching` — equality keys, move pairing, and recorded naming semantics
-//! - `planning` — mode decisions plus the ordered safety-policy passes
-//! - `evidence` — the read-only layer the UI reads; `compare` itself is unaffected by it
+//! Compare records one reason per operation. Mirror makes the target match the source. Sync uses
+//! the last agreement for two-way merges. Enrich preserves target-only entries. `matching` and
+//! `planning` decide operations independently of the desktop evidence view.
 
 mod conflicts;
 mod entries;

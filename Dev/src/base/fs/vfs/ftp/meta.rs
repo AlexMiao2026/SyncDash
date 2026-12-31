@@ -1,5 +1,3 @@
-//! Translating an FTP listing entry into the VFS metadata shape.
-
 use super::super::VMeta;
 use super::super::VfsEntryKind;
 use suppaftp::list::File as FtpFile;

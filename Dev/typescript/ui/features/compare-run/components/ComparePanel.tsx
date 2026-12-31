@@ -28,8 +28,7 @@ export function ComparePanel({ stages, cancelling, onCancel }: ComparePanelProps
           const rawPercent = stage.bytesTotal > 0 ? (stage.bytesDone / stage.bytesTotal) * 100
             : stage.itemsTotal > 0 ? (stage.itemsDone / stage.itemsTotal) * 100
             : 0;
-          // 100 is a phase boundary, not a rounded counter value. The engine can finish reading
-          // bytes before it seals/verifies/commits the last item, and PhaseEnd is explicit.
+          // Only PhaseEnd earns 100%. Byte totals can precede sealing, verification and commit.
           const percent = stage.done ? 100
             : Math.min(99, Math.max(0, rawPercent));
           const showPercent = stage.done || stage.bytesTotal > 0 || stage.itemsTotal > 0;

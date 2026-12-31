@@ -1,8 +1,5 @@
-//! Reading a retained result back as a workspace, and refusing a stale or unproven one.
-//!
-//! Every path here fails closed: a terminal status cannot be reopened by a late success, a
-//! reconciliation after a configuration change keeps the plan view-only, and a missing
-//! presentation state refuses rather than reusing a stale label.
+//! Late success cannot reopen terminal status. Configuration changes leave plans view-only,
+//! and missing presentation state must never reuse stale labels.
 
 use crate::contracts::compare::{
     CompareExecutionExpiryReasonDto, CompareScopeExecutionStatusDto, CompareWorkspaceLookupDto,

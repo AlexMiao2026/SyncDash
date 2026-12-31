@@ -23,9 +23,8 @@ pub(super) fn open_existing_log_root() -> std::io::Result<Option<LocalRoot>> {
     }
 }
 
-/// Lend an ambient spelling to one presentation callback after descriptor-relative validation.
-/// The callback must not reuse the spelling as read/write authority; a concurrent namespace rename
-/// can still make the operating system's later file-manager lookup fail or resolve differently.
+/// Reveal only. A rename after descriptor-relative validation can redirect this path, so the
+/// callback must never use it for reads or writes.
 pub fn with_validated_reveal_target<T>(
     record_id: Option<&str>,
     reveal: impl FnOnce(&std::path::Path) -> Result<T, String>,
@@ -104,12 +103,8 @@ pub(super) fn history_at(
     Ok(out)
 }
 
-/// History plus **interrupted runs** (newest → oldest).
-///
-/// The index line is only appended inside `finish`, so a run whose process was killed does not exist
-/// in the index at all — only a directory is left. A UI that reads only the index makes crashed runs
-/// completely invisible, and those are exactly the ones that most need to be seen. This merges in the
-/// directory's `summary.json` (the `finished:false` placeholder written by `start`).
+/// Include interrupted runs newest first. Until `finish` appends the index entry, only the
+/// directory's `finished:false` summary identifies the run.
 pub fn history_merged(job: Option<&str>, limit: usize) -> std::io::Result<Vec<RunRecord>> {
     let Some(root) = open_existing_log_root()? else {
         return Ok(Vec::new());

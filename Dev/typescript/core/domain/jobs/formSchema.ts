@@ -4,17 +4,12 @@ import type { AppSettings } from '#core/types/generated/AppSettings.ts';
 import type { Job as JobFull } from '#core/types/generated/Job.ts';
 import type { SettingsNumericLimitsDto } from '#core/types/generated/SettingsNumericLimitsDto.ts';
 
-/// Draft values preserve incomplete text and numbers exactly as typed; domain conversion happens
-/// only at the save boundary.
+/// Preserve partial input until save-time conversion.
 export type FormValues = Record<string, string | boolean>;
 
 export type FormFieldKind = 'text' | 'num' | 'bool' | 'select' | 'lines' | 'dir' | 'file' | 'custom';
 
-/**
- * One row of a settings form.
- *
- * `label` names the setting, `desc` must fit on one line, and longer guidance belongs in `help`.
- */
+/** Keep desc to one line and put longer guidance in help. */
 export interface FormFieldSpec {
   key: string;
   label: string;
@@ -120,9 +115,7 @@ export function formGroupNames(fields: FormFieldSpec[]): string[] {
   return fields.map((f) => f.group).filter((g): g is string => !!g);
 }
 
-/// The fields of one section. `group` marks where a section *starts*, so a field belongs to the
-/// most recent group above it — the list stays flat and a field only ever names its section when
-/// it opens one.
+/// A field inherits the most recent group until a new one starts.
 export function formFieldsInGroup(fields: FormFieldSpec[], group: string): FormFieldSpec[] {
   let cur = '';
   return fields.filter((f) => {
@@ -142,8 +135,7 @@ export const RIGOR_PRESETS: Record<string, { evidence: string; use_cache: boolea
   paranoid: { evidence: 'full', use_cache: false, escalate: false, verify_writes: true },
 };
 
-/// Older job files may leave the details null (follow the preset) — the editor materializes them all
-/// (and writes them explicitly on save)
+/// Null details inherit the preset in older files. The editor saves resolved values explicitly.
 export function applyRigorPresetDefaults(j: JobFull): JobFull {
   const p = RIGOR_PRESETS[j.rigor] ?? RIGOR_PRESETS.standard;
   return {
@@ -191,11 +183,7 @@ export function jobToForm(j: JobFull, name: string): FormValues {
   return out;
 }
 
-/// Returns the job to save, or the reason it cannot be saved.
-///
-/// `base` is the job the form was opened on — the loaded job when editing, the engine's own default job
-/// when creating. Fields the schema does not surface are carried through from it rather than reset to a
-/// value invented here.
+/// Preserve unexposed fields from the loaded job or the engine's default for new jobs.
 export function formToJob(
   v: FormValues,
   base: JobFull,

@@ -30,8 +30,7 @@ fn copy_lands_atomically_and_leaves_no_temp_files() {
 
 #[test]
 fn failed_update_leaves_the_original_intact() {
-    // The source file does not exist → the copy is bound to fail. The destination must be untouched, which is exactly what the atomic write guarantees:
-    // fs::copy used to write the destination directly, so a failure left truncated content behind and the next sync propagated it back to source.
+    // A failed copy must preserve the destination or a later sync could propagate truncation.
     let base = tmproot("fail");
     let (s, t) = (base.join("s"), base.join("t"));
     std::fs::create_dir_all(&s).unwrap();
@@ -111,7 +110,6 @@ fn delta_update_produces_identical_content() {
     let (s, t) = (base.join("s"), base.join("t"));
     std::fs::create_dir_all(&s).unwrap();
     std::fs::create_dir_all(&t).unwrap();
-    // Larger than DELTA_MIN_SIZE, with only a short stretch in the middle differing
     let mut old = vec![0u8; syncdash::model::chunk::DELTA_MIN_SIZE as usize + 256 * 1024];
     for (i, b) in old.iter_mut().enumerate() {
         *b = (i % 251) as u8;
@@ -156,9 +154,7 @@ fn delta_update_handles_shrinking_files() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// The paranoid tier on a local root: both lanes read the staged file back in chunks. The payloads
-/// are deliberately larger than the 8 MiB read granularity so the loop runs more than once — a
-/// single-shot read would satisfy a smaller fixture either way.
+/// Exceed the 8 MiB read size to exercise multiple verification chunks in both lanes.
 #[test]
 fn verify_reads_the_staged_file_back_in_both_lanes() {
     let base = tmproot("verify");
@@ -170,7 +166,6 @@ fn verify_reads_the_staged_file_back_in_both_lanes() {
     for (i, b) in fresh.iter_mut().enumerate() {
         *b = (i % 253) as u8;
     }
-    // The delta lane needs an existing target that differs from the source only in a short stretch
     let mut updated = fresh.clone();
     updated[7_000_000..7_002_000].fill(0xCD);
     std::fs::write(s.join("new.bin"), &fresh).unwrap();

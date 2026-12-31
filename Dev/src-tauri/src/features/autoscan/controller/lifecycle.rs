@@ -107,9 +107,7 @@ impl AutoScanController {
         }
     }
 
-    /// Rename the display label of an active identity without disturbing its watcher generation or
-    /// outstanding ticket. Worker ownership and checkpoints are identity-based, so no scan evidence
-    /// changes when the registry filename changes.
+    /// Renaming changes only the display label. Identity owns the watcher, ticket and checkpoints.
     pub(crate) fn rebind_job_name(
         &self,
         job_id: &str,

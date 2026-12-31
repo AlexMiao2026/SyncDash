@@ -1,8 +1,4 @@
-//! Move detection: a delete and a copy of byte-identical content are one rename.
-//!
-//! This is the FreeFileSync complaint the tool was built around — a renamed directory should not
-//! re-transfer its whole contents. Pairing is by content hash, with a same-parent rename preferred
-//! so the reason reads as what actually happened.
+//! Pair deletes and copies by content hash to avoid retransfers. Prefer same-parent renames.
 
 use std::collections::{HashMap, HashSet};
 
@@ -28,18 +24,14 @@ pub struct MovePair {
     pub mode: Option<u32>,
     /// Same parent dir = rename in place (FFS's "same-directory rename merge")
     pub rename_in_place: bool,
-    /// Number of same-content candidates at pairing time. >1 means `from` was picked arbitrarily among equivalent candidates —
-    /// the resulting content is still correct, but the attribution is uncertain; reason must say so honestly, never feign certainty.
+    /// Multiple same-content candidates make attribution uncertain. Report that ambiguity even
+    /// though the bytes match.
     pub candidates: usize,
 }
 
-/// Move pairing. Pairing priority (in the spirit of FFS's "same-directory rename merge"):
-///   1) same parent dir (rename in place)  2) same file name (whole directory relocated)  3) any same hash
-///
-/// **Empty files never take part in pairing**: every zero-length file has the same blake3, so they all
-/// crowd into one bucket and a pile of unrelated `__init__.py` / `.gitkeep` get paired as "renames".
-/// The very first thing syncthing does in `findRename` (`lib/model/folder.go:930-932`) is exclude
-/// `Size == 0`; we do the same.
+/// Prefer same-parent renames (FFS), then same names, then any matching full hash and size. Empty
+/// files share a digest, so exclude them as in Syncthing `findRename`
+/// (`lib/model/folder.go:930-932`).
 pub(in crate::pipeline::compare) fn detect_moves<'a>(
     adds: Vec<&'a ObservedEntry>,
     dels: Vec<&'a ObservedEntry>,

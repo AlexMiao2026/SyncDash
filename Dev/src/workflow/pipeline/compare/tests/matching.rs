@@ -1,7 +1,4 @@
-//! Which paths on the two sides are the same path.
-//!
-//! NFC/NFD and case folding decide pairing before any action is chosen, so a mistake here is a
-//! spurious copy-and-delete pair rather than a mismatched flag.
+//! Incorrect normalization or folding can turn a match into a copy and deletion.
 
 use super::super::*;
 use super::fixtures::*;
@@ -9,7 +6,6 @@ use crate::model::plan::Action;
 
 #[test]
 fn nfc_nfd_paths_match() {
-    // "café" NFC (U+00E9) vs NFD (e + U+0301): the same file, must produce no op at all
     let nfc = "caf\u{00e9}.txt";
     let nfd = "cafe\u{0301}.txt";
     let s = snap("windows", vec![file(nfc, "h1")]);

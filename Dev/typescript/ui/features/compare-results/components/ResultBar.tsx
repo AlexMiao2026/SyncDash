@@ -21,12 +21,8 @@ import type { CompareResultView } from '#core/application/compare-workspace/comp
 import { useInteractionLayer } from '#ui/shared/interaction/useInteractionLayer.tsx';
 
 /**
- * The three stages of the run decision, plus the constraints that produced them.
- *
- * `foundCount` is the complete difference result. `inScopeCount` is what remains
- * after search and every scope filter. `selectedCount` is the checked, executable
- * subset of that scope. Keeping all three explicit prevents a folded tree from
- * being mistaken for an execution filter.
+ * Found includes all differences. Scope applies filters. Selection counts checked executable rows.
+ * Collapsing a folder affects none of these counts.
  */
 interface RunScopeSummary {
   foundCount: number;
@@ -61,8 +57,7 @@ interface ResultBarProps {
   exportPending: boolean;
   onExportCsv: () => void;
 
-  /// Discarding retained evidence is permanent, so the bar states why it is unavailable instead of
-  /// hiding the control and leaving the only removal path invisible.
+  /// Keep the only removal control visible and explain why it is blocked.
   forgetAvailable: boolean;
   forgetBlockedMessage: string | null;
   forgetPending: boolean;
@@ -82,7 +77,6 @@ interface ResultBarProps {
   identicalTabId: string;
 }
 
-/// One active scope constraint, shown as the control that clears it.
 function ScopeBadge(props: {
   kind: 'folder' | 'result-types' | 'search' | 'filters';
   label: ReactNode;
@@ -114,8 +108,7 @@ interface SegmentedOption {
   onSelect: () => void;
 }
 
-/// A labelled group of mutually exclusive view options. Selecting the active option is a no-op, so
-/// each option owns that guard rather than the group.
+/// Each option guards against reselecting itself.
 function SegmentedControl(props: {
   labelId: string;
   label: ReactNode;

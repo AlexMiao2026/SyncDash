@@ -1,5 +1,4 @@
-// These transitions mutate one exact retained workspace. Repository routing separately decides
-// which review actions require current execution authority and which remain available view-only.
+// Repository routing decides which per-result edits require execution authority.
 
 import { resolutionSteps } from '#core/domain/compare/plan.ts';
 import type { ConflictChoice } from '#core/types/generated/ConflictChoice.ts';

@@ -1,9 +1,5 @@
-//! The read stream and the staged write.
-//!
-//! Both hold the shared `ConnSlot` rather than borrowing the backend, so the connection can be
-//! handed to a transfer while the backend stays usable. FTP's staging is the awkward one: the
-//! server can only set an mtime after the rename, so `commit` reports what it managed rather
-//! than failing the copy.
+//! Transfers own the shared `ConnSlot`. Since mtime can only be set after rename, `commit` reports
+//! failures separately from copy success.
 
 use std::io::{Read, Write};
 
@@ -102,12 +98,8 @@ impl WriteStaged for FtpStaged {
         // fsync does not exist in this protocol; caps say No and the preflight
         // NeedsAck line covered it — the flag is knowingly moot here
         if let Some(mut data) = self.data.take() {
-            // Flush before handing the stream back. Over plain FTP this is invisible — the socket
-            // drains whatever it holds — but `ftps://` writes through a TLS session that buffers,
-            // and finalizing without flushing drops whatever has not been encrypted and sent yet.
-            // Observed against a live server as a 64 KiB file arriving as exactly 32 KiB. The
-            // commit-time size check caught it rather than letting a truncated file land, which is
-            // what that check is for; this is the cause it was reporting.
+            // Flush buffered TLS records before finalizing. Without this, a live FTPS transfer
+            // delivered only 32 KiB of 64 KiB.
             data.flush().map_err(|e| {
                 VfsError::new(
                     VfsErrorKind::Transient,
@@ -125,17 +117,8 @@ impl WriteStaged for FtpStaged {
         Ok(())
     }
 
-    /// What this writer has handed to the upload — **not** a `SIZE` of the temp file.
-    ///
-    /// `staged_len` is asked while the transfer is still open, and a server mid-STOR answers with
-    /// however much it has flushed to disk so far, which is a race, not a length. Over `ftps://` the
-    /// TLS layer widens the window enough to lose it outright: files reconciled as 0, 16384 or
-    /// 32768 bytes against the same 32 KiB write, purely by timing. Plain FTP kept winning the race
-    /// and so never showed it.
-    ///
-    /// The writer already knows the answer, so it gives that. Whether the *server* really holds the
-    /// bytes is a different question, asked at a moment when it can be answered honestly — the
-    /// post-rename `SIZE` in `commit`, once the transfer is finalized.
+    /// Use the writer count during STOR. FTPS `SIZE` raced buffering and reported 0, 16384 or
+    /// 32768 bytes for the same 32 KiB write. `commit` checks server size after rename.
     fn staged_len(&self) -> VfsResult<u64> {
         Ok(self.wrote)
     }
@@ -180,7 +163,6 @@ impl WriteStaged for FtpStaged {
             conn.stream
                 .rename(&self.tmp_abs, &self.dst_abs)
                 .map_err(|e| map_ftp_err("rename into place", e))?;
-            // Write-after confirmation: the landed size must match what we sent
             let landed = conn
                 .stream
                 .size(&self.dst_abs)
@@ -227,9 +209,7 @@ impl Drop for FtpStaged {
             // Close the data connection (the server finishes the partial STOR), then
             // delete the temp — the destination was never touched
             if let Some(mut data) = self.data.take() {
-                // Flushed for the same reason `seal` flushes: a buffered TLS writer that is merely
-                // dropped loses its tail. Here the bytes are being discarded anyway, but the
-                // *stream* still has to end cleanly or the control channel is left mid-transfer.
+                // Flush even on discard so the control channel exits transfer mode cleanly.
                 let _ = data.flush();
                 if let Some(conn) = self.conn.lock().unwrap().as_mut() {
                     let _ = conn.stream.finalize_put_stream(data);

@@ -13,12 +13,8 @@ use builder_core::{
 use std::fs;
 use std::path::Path;
 
-/// Before the output home moved out of the Cargo target, Windows outputs lived in
-/// `target/builder-{tiers,installers}/` with the CLI at its Cargo output, and a supervised
-/// clean parked them in the rescue directory. Brings any found there into the output home; a
-/// copy already in the home was built later and wins. The old target homes are only copied
-/// from, since a running tier holds its file there and the next clean removes them; parked
-/// copies are moved.
+/// Prefer existing published outputs. Move rescued copies, but only copy from Cargo targets
+/// because running tiers can still hold those files until cleanup.
 pub(crate) fn adopt_legacy_windows_outputs(runtime: &Runtime) -> BuildResult<()> {
     if runtime.host() != Host::Windows {
         return Ok(());
@@ -112,7 +108,6 @@ fn require_empty_rescue_root(root: &Path) -> BuildResult<()> {
 pub(crate) fn adopt_legacy_artifacts(runtime: &Runtime) -> BuildResult<()> {
     let cli = cli_binary(runtime);
     match runtime.host() {
-        // A published CLI already in the output home is the kept one.
         Host::Windows => {
             let published = published_cli(runtime)?;
             if cli.is_file() && !published.exists() {
@@ -143,7 +138,6 @@ pub(crate) fn adopt_legacy_artifacts(runtime: &Runtime) -> BuildResult<()> {
 
     let bundle = release_dir(runtime).join("bundle");
     match runtime.host() {
-        // A same-name setup already in the installer home is the kept one.
         Host::Windows => {
             let home = windows_installer_home(runtime);
             for setup in direct_entries_with_suffix(&bundle.join("nsis"), ".exe", false)? {
