@@ -111,6 +111,55 @@ fn packages_keep_legacy_defaults_and_require_exactly_one_named_tier_when_supplie
 }
 
 #[test]
+fn cli_cache_only_moves_intermediates_and_rejects_unusable_paths() {
+    let fixture = Fixture::new("cli-cache");
+    let cache = fixture.root.join("syncdash-cli");
+    fs::create_dir(&cache).unwrap();
+    let template = fixture.root.join("{workspace-root}");
+    fs::create_dir(&template).unwrap();
+    for host in [Host::Macos, Host::Windows] {
+        let runtime = Runtime::new(
+            fixture.root.clone(),
+            &CommonArgs {
+                host,
+                dry_run: true,
+                yes: false,
+                command: vec![],
+            },
+        )
+        .unwrap();
+        let environment =
+            |path: Option<&std::path::Path>| crate::build::cli_environment(&runtime, path);
+        let mut expected = Tier::Dist.release_environment(host);
+        expected.push((
+            "CARGO_TARGET_DIR".into(),
+            Some(runtime.path("target").display().to_string()),
+        ));
+        assert_eq!(environment(None).unwrap(), expected);
+        expected.push((
+            "CARGO_BUILD_BUILD_DIR".into(),
+            Some(cache.display().to_string()),
+        ));
+        assert_eq!(environment(Some(&cache)).unwrap(), expected);
+        assert_eq!(
+            crate::project::cli_binary(&runtime),
+            runtime
+                .path("target/release")
+                .join(crate::project::cli_file_name(&runtime))
+        );
+        assert!(environment(Some(std::path::Path::new("."))).is_err());
+        assert!(environment(Some(&template)).is_err());
+        assert!(environment(Some(&cache.join("missing"))).is_err());
+        #[cfg(unix)]
+        {
+            let link = fixture.root.join(format!("linked{}", host.exe_suffix()));
+            std::os::unix::fs::symlink(&cache, &link).unwrap();
+            assert!(environment(Some(&link)).is_err());
+        }
+    }
+}
+
+#[test]
 fn package_log_and_tauri_environment_use_the_selected_desktop_tier() {
     for host in [Host::Macos, Host::Windows] {
         let runtime = Runtime::new(

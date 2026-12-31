@@ -77,3 +77,19 @@ Use the repository Builder for project builds, development launches, optimized a
 On Windows, use the corresponding `builder.bat` commands. `cargo check`/`test`, type generation, and the documented `npm run build` dist refresh remain direct commands. Optimized Dist, Max, Release, and compact numbered tiers build only the desktop artifact; on Windows it stays inside the checkout under `tools/builder/out/tiers/<tier>/`, outside every build and deep cleanup target, so cleanup and `-c` leave it in place and running and only purge removes it; macOS publishes it to the durable Builder artifact store. `build cli` is the sole standalone-CLI Builder path, uses Dist policy, and writes `target/release/syncdash[.exe]`, then keeps a copy in `tools/builder/out/cli/` on Windows or the durable store on macOS; optimized desktop tiers never build it implicitly.
 
 A desktop process may be closed by Builder when replacing its binary. A running `syncdash` CLI may be applying changes and holding root leases, so report it and obtain explicit approval before terminating it. Interactive GUI acceptance remains the user's step unless they ask for a launch.
+
+## CLI snapshot storage
+
+With a CLI snapshot and an explicit trusted storage profile, Builder prepares a fresh
+source tree at a leased path and supplies `build-cache/syncdash-cli-<workspace-id>` on
+the execution host. Separate workspaces retain separate caches on a shared disk.
+The CLI recipe passes that directory to Cargo as `CARGO_BUILD_BUILD_DIR` for intermediate
+files. Each run still publishes from its own `target/release` and uses a new checkout ID.
+An unavailable selected directory fails the build. Unprofiled snapshots, ordinary
+checkouts and desktop packaging keep their existing paths.
+
+Reuse requires a snapshot containing this recipe and Cargo 1.91 or later on the build
+host. Older snapshots ignore the directory and keep the workspace target. The recipe
+does not probe Cargo's version or guarantee a fallback on older toolchains. A directory
+or successful build alone provides no evidence of reuse. Compare product compiler
+invocations across identical snapshots separately from adapter compilation.

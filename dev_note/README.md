@@ -7,6 +7,7 @@ Historical dates below use the first repository record for each topic.
 
 | Start | Plan or report | Evidence |
 |---|---|---|
+| 2026-12-31 | [CLI snapshot build cache](2026-12-31-cli-snapshot-cache/plan.md) | [Checks](2026-12-31-cli-snapshot-cache/plan.md#checks) |
 | 2026-12-29 | [Background sync and recovery](2026-12-29-background-recovery/plan.md) | [Checks](2026-12-29-background-recovery/plan.md#checks) |
 | 2026-12-29 | [Durable sync jobs](2026-12-29-durable-sync/plan.md) | [Checks](2026-12-29-durable-sync/plan.md#checks) |
 | 2026-12-28 | [Builder and test ownership](2026-12-28-builder-tester/plan.md) | [Focused checks](2026-12-28-builder-tester/plan.md#verification) |

@@ -1,4 +1,4 @@
-use crate::artifacts::require_committed_dist;
+use crate::artifacts::{require_committed_dist, require_real_entry};
 use crate::macos::build_macos_installer;
 use crate::package::Package;
 use crate::processes::{
@@ -10,7 +10,10 @@ use crate::project::{
     published_cli, tier_desktop_binary, tier_store_relative, PROJECT_ID, VITE_PORT,
 };
 use crate::windows::{build_windows_installer, publish_file};
-use builder_core::{format_duration, BuildError, BuildResult, BuildTier as Tier, Host, Runtime};
+use builder_core::{
+    format_duration, ArtifactSourceKind, BuildError, BuildResult, BuildTier as Tier, Host, Runtime,
+};
+use std::path::Path;
 use std::time::Duration;
 
 pub(crate) fn dev(runtime: &Runtime) -> BuildResult<()> {
@@ -83,7 +86,8 @@ pub(crate) fn build_cli(runtime: &Runtime) -> BuildResult<()> {
     runtime.require_program("cargo")?;
     free_cli(runtime)?;
     runtime.wait_unlocked(&cli_binary(runtime))?;
-    let environment = Tier::Dist.release_environment(runtime.host());
+    let cache = std::env::var_os("BUILDER_SYNCDASH_CLI_CACHE");
+    let environment = cli_environment(runtime, cache.as_deref().map(Path::new))?;
     let published_cli = published_cli(runtime)?;
     runtime.wait_unlocked(&published_cli)?;
     runtime.total(|| {
@@ -137,13 +141,32 @@ fn desktop_step(
         .map(|_| ())
 }
 
+pub(crate) fn cli_environment(
+    runtime: &Runtime,
+    cache: Option<&Path>,
+) -> BuildResult<Vec<(String, Option<String>)>> {
+    let mut environment =
+        cargo_environment(runtime, &Tier::Dist.release_environment(runtime.host()));
+    if let Some(cache) = cache {
+        // Cargo expands template variables in build.build-dir. Only accept the
+        // literal directory bound and verified by the snapshot worker.
+        let path = cache
+            .to_str()
+            .filter(|s| cache.is_absolute() && !s.contains(['{', '}']))
+            .ok_or_else(|| BuildError::new("Invalid SyncDash CLI build cache path"))?;
+        require_real_entry(cache, ArtifactSourceKind::Directory, "CLI build cache")?;
+        // The published binary must still come from this fresh workspace.
+        environment.push(("CARGO_BUILD_BUILD_DIR".to_owned(), Some(path.to_owned())));
+    }
+    Ok(environment)
+}
+
 fn cli_step(
     runtime: &Runtime,
     counter: &str,
     tier: Tier,
     environment: &[(String, Option<String>)],
 ) -> BuildResult<()> {
-    let environment = cargo_environment(runtime, environment);
     runtime
         .phase(
             &format!("{counter} CARGO - SyncDash {} CLI", tier.output_label()),
@@ -152,7 +175,7 @@ fn cli_step(
                     "cargo",
                     ["build", "--release", "-p", "syncdash"],
                     runtime.root(),
-                    &environment,
+                    environment,
                 )
             },
         )
