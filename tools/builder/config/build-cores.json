@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "project": "syncdash",
+  "targets": {
+    "dist": "cold3",
+    "max": "cold4",
+    "release": "cold4",
+    "installer": "cold4",
+    "cli": "cold4"
+  }
+}
