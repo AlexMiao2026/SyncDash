@@ -4,11 +4,12 @@
 use crate::foundation::names::{
     APP_LOG_FILE, RUNLOG_ERRORS_FILE, RUNLOG_ITEMS_FILE, RUNLOG_RUN_FILE,
 };
-use crate::foundation::path::EntryName;
-use crate::fs::local_root::LocalDirectory;
+use crate::foundation::path::{EntryName, RootRelativePath};
+use crate::fs::local_root::{LocalDirectory, LocalRoot};
 use crate::model::event::{LogLevel, ProgressEvent};
 use crate::obs::progress::{current, ProgressSink};
-use std::io::Write;
+use std::fs::File;
+use std::io::{self, BufRead, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -242,8 +243,86 @@ pub struct AppLogSink {
     target: Mutex<AppLogTarget>,
 }
 
+pub(crate) fn app_log_path() -> RootRelativePath {
+    RootRelativePath::try_from(APP_LOG_FILE).expect("valid application log name")
+}
+
+// Windows byte-range locks can block writes to the protected file itself. Use a separate
+// handle so all writers can append while relocation requires an exclusive lock.
+pub(crate) fn open_app_log_lock(root: &LocalRoot) -> io::Result<File> {
+    let path = RootRelativePath::try_from(".syncdash.app-log.lock").expect("valid log lock name");
+    root.open_lock_file(&path)
+}
+
+pub(crate) fn app_log_timestamp(raw: &str) -> io::Result<u64> {
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    enum AppEvent {
+        Log {
+            ts_ms: u64,
+            #[serde(rename = "level")]
+            _level: LogLevel,
+            #[serde(rename = "scope")]
+            _scope: String,
+            #[serde(rename = "message")]
+            _message: String,
+        },
+    }
+    let AppEvent::Log { ts_ms, .. } = serde_json::from_str(raw).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Invalid {APP_LOG_FILE} event: {error}"),
+        )
+    })?;
+    Ok(ts_ms)
+}
+
+struct AppLogWriter {
+    file: File,
+    _lock: File,
+    needs_separator: bool,
+}
+
+impl AppLogWriter {
+    fn open(root: &LocalRoot) -> io::Result<Self> {
+        let lock = open_app_log_lock(root)?;
+        lock.try_lock_shared().map_err(io::Error::from)?;
+        let path = app_log_path();
+        match root.metadata_path(&path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{path} is not a regular file"),
+                ))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let file = root.open_append(&path)?;
+        let mut reader = io::BufReader::new(root.open_read(&path)?);
+        let mut line = String::new();
+        let mut needs_separator = false;
+        while reader.read_line(&mut line)? > 0 {
+            needs_separator = !line.ends_with('\n');
+            if !line.trim().is_empty() {
+                app_log_timestamp(&line)?;
+            }
+            line.clear();
+        }
+        if !root.same_open_file(&path, &file)? {
+            return Err(io::Error::other(format!("{path} changed while opening")));
+        }
+        Ok(Self {
+            file,
+            _lock: lock,
+            needs_separator,
+        })
+    }
+}
+
 struct AppLogTarget {
-    w: Option<std::fs::File>,
+    w: Option<AppLogWriter>,
     min_level: LogLevel,
     dir: std::path::PathBuf,
 }
@@ -261,10 +340,14 @@ impl AppLogSink {
     }
 
     fn open_target(dir: &Path, min_level: LogLevel) -> std::io::Result<AppLogTarget> {
-        let root = crate::fs::local_root::LocalRoot::create(dir.to_path_buf())?;
-        let app_log = crate::foundation::path::RootRelativePath::try_from(APP_LOG_FILE)
-            .expect("the application log name is a valid relative path");
-        let w = root.open_append(&app_log)?;
+        if dir.is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "A log directory cannot be a symbolic link",
+            ));
+        }
+        let root = LocalRoot::create(dir.to_path_buf())?;
+        let w = AppLogWriter::open(&root)?;
         Ok(AppLogTarget {
             w: Some(w),
             min_level,
@@ -339,8 +422,15 @@ impl ProgressSink for AppLogSink {
             if *level < target.min_level {
                 return;
             }
-            if let Some(f) = target.w.as_mut() {
-                let _ = writeln!(f, "{line}");
+            if let Some(writer) = target.w.as_mut() {
+                let mut line = line;
+                if writer.needs_separator {
+                    line.insert(0, '\n');
+                }
+                line.push('\n');
+                if writer.file.write_all(line.as_bytes()).is_ok() {
+                    writer.needs_separator = false;
+                }
             }
         }
     }

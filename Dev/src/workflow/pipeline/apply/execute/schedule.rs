@@ -210,28 +210,26 @@ pub(in crate::pipeline::apply) fn run_class(
         );
     }
     let next = AtomicUsize::new(0);
-    let work = || {
-        loop {
-            let i = next.fetch_add(1, Ordering::Relaxed);
-            if i >= class.len() {
-                break;
-            }
-            let op = class[i];
-            if sh.checkpoint(pp).is_err() {
-                break;
-            }
-            let window = if small(op) { &admission } else { &large };
-            let permit = window.as_ref().map(|window| window.enter());
-            let t_op = std::time::Instant::now();
-            let res = exec_op(sh, op, pp);
-            if let Some(mut permit) = permit {
-                permit.ok = res.is_ok();
-            }
-            let bail = matches!(&res, Err(e) if crate::obs::progress::is_cancelled(e) && sh.ctx.ctl.cancelled());
-            record(sh, op, res, pp, acc, t_op.elapsed().as_millis() as u64);
-            if bail {
-                break;
-            }
+    let work = || loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        if i >= class.len() {
+            break;
+        }
+        let op = class[i];
+        if sh.checkpoint(pp).is_err() {
+            break;
+        }
+        let window = if small(op) { &admission } else { &large };
+        let permit = window.as_ref().map(|window| window.enter());
+        let t_op = std::time::Instant::now();
+        let res = exec_op(sh, op, pp);
+        if let Some(mut permit) = permit {
+            permit.ok = res.is_ok();
+        }
+        let bail = matches!(&res, Err(e) if crate::obs::progress::is_cancelled(e) && sh.ctx.ctl.cancelled());
+        record(sh, op, res, pp, acc, t_op.elapsed().as_millis() as u64);
+        if bail {
+            break;
         }
     };
     if width == 1 {

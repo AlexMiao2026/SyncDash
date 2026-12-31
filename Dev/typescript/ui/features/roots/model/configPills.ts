@@ -1,4 +1,5 @@
 import { summarizePresets } from '#core/domain/jobs/junk.ts';
+import { DELETE_RATIO_HELP, deleteRatioEnabled, deleteRatioLabel } from '#core/domain/jobs/deleteRatio.ts';
 import type { Job as JobFull } from '#core/types/generated/Job.ts';
 import type { JunkPresetDto } from '#core/types/generated/JunkPresetDto.ts';
 import type { PeerLinkDto } from '#core/types/generated/PeerLinkDto.ts';
@@ -47,9 +48,12 @@ export function configPills(
     },
     {
       key: 'Gates',
-      value: `≤${formatPercentage(job.max_delete_ratio)} del · ≥${formatPercentage(job.min_free_pct)} free${job.require_marker ? ' · marker' : ''}`,
+      value: `del alert ${deleteRatioLabel(job.max_delete_ratio)} · ≥${formatPercentage(job.min_free_pct)} free${job.require_marker ? ' · marker' : ''}`,
       group: 'Guardrails',
-      title: `A side deleting more than ${formatPercentage(job.max_delete_ratio)} of its own entries is flagged in Review & Apply — a notice, not a block; only an unattended AutoScan Apply refuses on it. The panel reuses the same share to mark large overwrites and moves, which is a panel cue rather than an engine rule. A run is blocked when free space cannot cover the writes plus 10% headroom plus the ${formatPercentage(job.min_free_pct)} reserve.`
+      title: (deleteRatioEnabled(job.max_delete_ratio)
+        ? `Deletion warning ${deleteRatioLabel(job.max_delete_ratio)}. ${DELETE_RATIO_HELP}`
+        : 'Deletion ratio warnings are off.')
+        + `\nA run is blocked when free space cannot cover the writes plus 10% headroom plus the ${formatPercentage(job.min_free_pct)} reserve.`
         + (job.require_marker ? '\nBoth roots must also carry a .syncdash-root marker.' : ''),
     },
     {

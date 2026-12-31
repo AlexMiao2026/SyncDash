@@ -19,7 +19,7 @@ const MACOS: &str = include_str!(concat!(
     "/tests/fixtures/recorded/macos-legacy.ndjson"
 ));
 
-fn with_index(index: &str, test: impl FnOnce(&LocalRoot)) {
+pub(super) fn with_index(index: &str, test: impl FnOnce(&LocalRoot)) {
     let parent = std::env::temp_dir().canonicalize().unwrap();
     let path = parent.join(format!("syncdash-history-{}", random_record_id().unwrap()));
     fs::create_dir(&path).unwrap();

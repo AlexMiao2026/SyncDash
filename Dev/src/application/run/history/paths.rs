@@ -8,7 +8,7 @@ use crate::foundation::names::{
 };
 use crate::foundation::path::{EntryName, RootRelativeDir, RootRelativePath};
 
-use super::model::LogArtifactKind;
+use super::model::{LogArtifactKind, RunKind, RunRecord};
 
 pub fn logs_dir() -> PathBuf {
     crate::store::settings::load().resolved_log_dir()
@@ -50,6 +50,73 @@ pub(super) fn reveal_run_identifier(value: &str) -> Result<EntryName, String> {
             run_id.as_str()
         ))
     }
+}
+
+pub(super) fn run_directory_stem(ts_ms: i64, name: &str, kind: &str) -> String {
+    format!(
+        "{}-{:03}-{}-{kind}",
+        crate::foundation::time::stamp_compact(ts_ms),
+        ts_ms.rem_euclid(1_000),
+        sanitize(name),
+    )
+}
+
+pub(super) fn owned_run_directory(record: &RunRecord) -> std::io::Result<EntryName> {
+    let invalid = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("unexpected directory for run '{}'", record.record_id),
+        )
+    };
+    let id = record.artifacts.run_id().ok_or_else(invalid)?;
+    let matches_kind = |kind: &str| {
+        let name = &record.subject.job_name;
+        // The first directory writer predates millisecond and process suffixes.
+        let legacy = format!(
+            "{}-{}-{kind}",
+            crate::foundation::time::stamp_compact(record.ts_ms),
+            sanitize(name),
+        );
+        if id == legacy {
+            return true;
+        }
+        let Some((prefix, sequence)) = id.rsplit_once('-') else {
+            return false;
+        };
+        let Some((stem, process)) = prefix.rsplit_once('-') else {
+            return false;
+        };
+        stem == run_directory_stem(record.ts_ms, name, kind)
+            && !process.is_empty()
+            && process.bytes().all(|c| c.is_ascii_digit())
+            && !sequence.is_empty()
+            && sequence.bytes().all(|c| c.is_ascii_digit())
+    };
+    if matches_kind(record.kind.as_str())
+        || (record.kind == RunKind::PeerApply && matches_kind("remote-apply"))
+    {
+        return reveal_run_identifier(id).map_err(|_| invalid());
+    }
+    Err(invalid())
+}
+
+pub(super) fn owned_legacy_detail(
+    record: &RunRecord,
+    file_name: &str,
+) -> std::io::Result<EntryName> {
+    let expected = format!(
+        "{}-{}.jsonl",
+        record.ts_ms,
+        sanitize(&record.subject.job_name)
+    );
+    if file_name != expected {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("unexpected legacy detail for run '{}'", record.record_id),
+        ));
+    }
+    EntryName::try_from(expected)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))
 }
 
 pub(super) fn root_directory() -> RootRelativeDir {

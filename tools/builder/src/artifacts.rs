@@ -35,7 +35,16 @@ pub(crate) fn require_real_entry(
             path.display()
         ))
     })?;
-    if metadata_is_link_or_reparse(&metadata) || !metadata_matches_kind(&metadata, expected) {
+    validate_real_entry(path, &metadata, expected, label)
+}
+
+pub(crate) fn validate_real_entry(
+    path: &Path,
+    metadata: &fs::Metadata,
+    expected: ArtifactSourceKind,
+    label: &str,
+) -> BuildResult<()> {
+    if metadata_is_link_or_reparse(metadata) || !metadata_matches_kind(metadata, expected) {
         return Err(BuildError::new(format!(
             "{label} must be a real {:?}: {}",
             expected,
@@ -91,7 +100,7 @@ pub(crate) fn validate_existing_macos_installer(
     Ok(true)
 }
 
-fn real_directory_entries(
+pub(crate) fn real_directory_entries(
     directory: &Path,
     label: &str,
 ) -> BuildResult<Option<Vec<(PathBuf, fs::Metadata)>>> {
@@ -143,10 +152,19 @@ fn real_directory_entries(
     Ok(Some(entries))
 }
 
-pub(crate) fn direct_entries_with_suffix(
+pub(crate) fn direct_exe_files(directory: &Path) -> BuildResult<Vec<PathBuf>> {
+    direct_entries_with_suffix(directory, ".exe", Some(ArtifactSourceKind::File))
+}
+
+pub(crate) fn direct_candidate_paths(directory: &Path, suffix: &str) -> BuildResult<Vec<PathBuf>> {
+    // macOS checks the published installer and candidate counts before inspecting sources.
+    direct_entries_with_suffix(directory, suffix, None)
+}
+
+fn direct_entries_with_suffix(
     directory: &Path,
     suffix: &str,
-    expect_directory: bool,
+    expected: Option<ArtifactSourceKind>,
 ) -> BuildResult<Vec<PathBuf>> {
     let container = match fs::symlink_metadata(directory) {
         Ok(metadata) => metadata,
@@ -179,63 +197,22 @@ pub(crate) fn direct_entries_with_suffix(
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.ends_with(suffix));
-        let metadata = fs::symlink_metadata(&path).map_err(|error| {
-            BuildError::new(format!("failed to inspect {}: {error}", path.display()))
-        })?;
-        if matches_name {
-            let expected = if expect_directory {
-                ArtifactSourceKind::Directory
-            } else {
-                ArtifactSourceKind::File
-            };
-            if metadata_is_link_or_reparse(&metadata) || !metadata_matches_kind(&metadata, expected)
+        if let Some(kind) = expected {
+            let metadata = fs::symlink_metadata(&path).map_err(|error| {
+                BuildError::new(format!("failed to inspect {}: {error}", path.display()))
+            })?;
+            if matches_name
+                && (metadata_is_link_or_reparse(&metadata)
+                    || !metadata_matches_kind(&metadata, kind))
             {
                 return Err(BuildError::new(format!(
                     "artifact candidate must be a real {:?}: {}",
-                    expected,
+                    kind,
                     path.display()
                 )));
             }
-            matches.push(path);
         }
-    }
-    matches.sort();
-    Ok(matches)
-}
-
-pub(crate) fn direct_candidate_paths(directory: &Path, suffix: &str) -> BuildResult<Vec<PathBuf>> {
-    let container = match fs::symlink_metadata(directory) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(BuildError::new(format!(
-                "failed to inspect artifact container {}: {error}",
-                directory.display()
-            )))
-        }
-    };
-    if !container.is_dir() || metadata_is_link_or_reparse(&container) {
-        return Err(BuildError::new(format!(
-            "artifact container is not a real directory: {}",
-            directory.display()
-        )));
-    }
-    let mut matches = Vec::new();
-    for entry in fs::read_dir(directory).map_err(|error| {
-        BuildError::new(format!("failed to read {}: {error}", directory.display()))
-    })? {
-        let entry = entry.map_err(|error| {
-            BuildError::new(format!(
-                "failed to read {} entry: {error}",
-                directory.display()
-            ))
-        })?;
-        let path = entry.path();
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.ends_with(suffix))
-        {
+        if matches_name {
             matches.push(path);
         }
     }
@@ -338,4 +315,54 @@ pub(crate) fn verify_webviews(dir: &Path) -> BuildResult<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn installer_discovery_checks_containers_and_only_validates_exe_files_immediately() {
+    let root = std::env::temp_dir().join(format!("syncdash-discovery-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let missing = root.join("missing");
+    assert!(direct_exe_files(&missing).unwrap().is_empty());
+    assert!(direct_candidate_paths(&missing, ".app").unwrap().is_empty());
+
+    let setup = root.join("setup.exe");
+    fs::write(&setup, b"setup").unwrap();
+    assert!(direct_exe_files(&setup).is_err());
+    assert!(direct_candidate_paths(&setup, ".app").is_err());
+
+    let fake_app = root.join("Fake.app");
+    fs::write(&fake_app, b"not a directory").unwrap();
+    assert_eq!(
+        direct_candidate_paths(&root, ".app").unwrap(),
+        std::slice::from_ref(&fake_app)
+    );
+    assert_eq!(
+        direct_exe_files(&root).unwrap(),
+        std::slice::from_ref(&setup)
+    );
+
+    let fake_exe = root.join("Fake.exe");
+    fs::create_dir(&fake_exe).unwrap();
+    assert!(direct_exe_files(&root)
+        .unwrap_err()
+        .to_string()
+        .contains("artifact candidate must be a real File"));
+    fs::remove_dir(&fake_exe).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let linked_container = root.join("linked");
+        symlink(&root, &linked_container).unwrap();
+        assert!(direct_exe_files(&linked_container).is_err());
+        assert!(direct_candidate_paths(&linked_container, ".app").is_err());
+        fs::remove_file(linked_container).unwrap();
+
+        symlink(&setup, &fake_exe).unwrap();
+        assert!(direct_exe_files(&root).is_err());
+        fs::remove_file(fake_exe).unwrap();
+    }
+    fs::remove_file(fake_app).unwrap();
+    fs::remove_file(setup).unwrap();
+    fs::remove_dir(root).unwrap();
 }

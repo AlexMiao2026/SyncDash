@@ -2,8 +2,12 @@
 //!
 //! `Job::rigor_resolved` and CLI scan flags compose the same five-axis policy.
 
-/// The five axes a rigor setting actually controls. Presets are macros over these; nothing reads
-/// the preset name after resolution.
+/// Persisted choices in editor order. Custom inherits the standard baseline until overridden.
+pub const RIGOR_CHOICES: &[&str] = &[
+    "quick", "fast", "balanced", "standard", "paranoid", "custom",
+];
+
+/// The five axes a rigor setting controls before backend-specific adjustments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RigorResolved {
     pub hash: bool,

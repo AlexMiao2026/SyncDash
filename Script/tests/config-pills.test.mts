@@ -72,6 +72,21 @@ test('a job the router does not route to a peer has no Peer pill', () => {
   assert.equal(peerPill('sftp://host/srv|mount=/Volumes/peer', null), undefined);
 });
 
+test('Gates shows the inclusive warning threshold without rounding it to zero or 100%', () => {
+  const gates = (max_delete_ratio: number) =>
+    configPills({ ...peerJob('/target'), max_delete_ratio }, null, []).find((pill) => pill.key === 'Gates')!;
+  for (const [ratio, label] of [[0.5, '50%'], [0.00001, '0.001%'], [0.9999, '99.99%']] as const) {
+    const pill = gates(ratio);
+    assert.ok(pill.value.includes(`del alert ≥${label}`));
+    assert.match(pill.title, /replacements and deletions together/);
+    assert.match(pill.title, /stop unattended AutoScan Apply/);
+  }
+  for (const ratio of [0, 1, 1.1]) {
+    assert.match(gates(ratio).value, /del alert off/);
+    assert.match(gates(ratio).title, /warnings are off/);
+  }
+});
+
 test('sync history identifies the local archive and opt-in shared history', () => {
   const job = { ...peerJob('/target'), mode: 'sync', archive: '/private/archive.jsonl' };
   const mode = (shared_history: boolean) => configPills({ ...job, shared_history }, null, [])

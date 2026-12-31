@@ -1,4 +1,5 @@
 mod recorded;
+mod retention;
 
 use super::codec::{legacy_record_id, parse_current_record};
 use super::migration::{
@@ -122,7 +123,7 @@ fn legacy_index_and_interrupted_summary_migrate_once_with_immutable_sources() {
         crate::foundation::time::now_ms()
     ));
     let _ = std::fs::remove_dir_all(&root_path);
-    let run_id = "20260101-000000-job-apply";
+    let run_id = "19700101-000000-job-apply";
     std::fs::create_dir_all(root_path.join(run_id)).unwrap();
     let legacy_index = format!(
             "{{\"ts_ms\":9,\"job\":\"job\",\"kind\":\"apply\",\"done\":1,\"skipped\":0,\"errors\":0,\"bytes\":0,\"elapsed_ms\":5,\"cancelled\":false,\"run_id\":\"{run_id}\",\"finished\":true}}\n"
@@ -169,6 +170,16 @@ fn legacy_index_and_interrupted_summary_migrate_once_with_immutable_sources() {
     ));
 
     ensure_current_schema_locked(&root).unwrap();
+    assert_eq!(super::retention::prune_at(&root, 1, 0).unwrap(), 0);
+    assert!(root_path.join(run_id).join(SUMMARY_FILE).exists());
+    assert_eq!(
+        std::fs::read_to_string(root_path.join(RUNLOG_LEGACY_INDEX_FILE)).unwrap(),
+        legacy_index
+    );
+    assert_eq!(
+        std::fs::read_to_string(root_path.join(run_id).join(RUNLOG_LEGACY_SUMMARY_FILE)).unwrap(),
+        legacy_summary
+    );
     let _ = std::fs::remove_dir_all(root_path);
 }
 
@@ -399,7 +410,7 @@ fn orphan_sweep_retains_unrelated_and_unverifiable_directories() {
     )
     .unwrap();
     let root = LocalRoot::open(root_path.clone()).unwrap();
-    let live = std::collections::HashSet::new();
+    let live = super::codec::IndexReferences::default();
 
     sweep_orphans(
         &root,
@@ -429,8 +440,8 @@ fn size_measurement_failure_aborts_before_any_retention_delete() {
     let _ = std::fs::remove_dir_all(&outside);
     std::fs::create_dir_all(&root_path).unwrap();
     std::fs::create_dir_all(&outside).unwrap();
-    let first_id = "20200101-000000-000-job-apply-123-1";
-    let redirected_id = "20200101-000000-000-job-apply-123-2";
+    let first_id = "19700101-000000-001-job-apply-123-1";
+    let redirected_id = "19700101-000000-001-job-apply-123-2";
     std::fs::create_dir_all(root_path.join(first_id)).unwrap();
     std::fs::write(root_path.join(first_id).join(RUNLOG_RUN_FILE), b"keep").unwrap();
     std::fs::write(outside.join("sentinel"), b"outside").unwrap();
@@ -453,11 +464,12 @@ fn size_measurement_failure_aborts_before_any_retention_delete() {
             0,
         ),
     ];
-    let index = records
-        .iter()
-        .map(|record| format!("{}\n", serde_json::to_string(record).unwrap()))
-        .collect::<String>();
-    std::fs::write(root_path.join(INDEX_FILE), index).unwrap();
+    write_current_index(&root_path, &records);
+    std::fs::write(
+        root_path.join(first_id).join(SUMMARY_FILE),
+        serde_json::to_vec(&records[0]).unwrap(),
+    )
+    .unwrap();
     let root = LocalRoot::open(root_path.clone()).unwrap();
 
     assert!(prune_at(&root, 1, 1).is_err());

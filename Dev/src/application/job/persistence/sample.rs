@@ -30,7 +30,8 @@ targets = ['\\host\share\dir']          # local or mounted paths, ssh:// sftp://
 # require_marker = true                 # both roots need .syncdash-root before anything is touched
 #                                       # (`syncdash mark <root>` writes it; stops an unmounted share from looking like an empty directory)
 # min_free_pct = 0.01                   # minimum free ratio to leave after writing; 0 disables
-# max_delete_ratio = 0.5                # refuse to run when one side's deletion share exceeds this (--i-know allows it through); 0 disables
+# max_delete_ratio = 0.5                # warn at 50% deletions on either side, or 50% replacements + deletions (at least two changes)
+#                                       # review before manual Apply. Warnings stop unattended AutoScan Apply. 0 or >=1 disables this check
 # fsync = true                          # fsync the temp file before renaming; turn off if SMB makes it too slow (at your own risk)
 #
 # --- conflicts and permissions ---

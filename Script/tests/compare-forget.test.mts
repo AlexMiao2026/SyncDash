@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import test from 'node:test';
 
 import {
@@ -17,118 +16,28 @@ import {
   deriveCompareForgetAvailability,
   resolveCompareResultForget,
 } from '#core/application/compare-workspace/compareWorkspaceForget.ts';
-import { reduceCompareWorkspaces } from '#core/application/compare-workspace/compareWorkspaceRepository.ts';
-import type { CompareWorkspaceAction } from '#core/application/compare-workspace/compareWorkspaceRepository.ts';
-import type { PlanDto, PlanOperation } from '#core/domain/compare/plan.ts';
-import type { CompareIdentity } from '#core/types/generated/CompareIdentity.ts';
-import type { CompareOwner } from '#core/types/generated/CompareOwner.ts';
-import type { CompareScopeExecutionStatusDto } from '#core/types/generated/CompareScopeExecutionStatusDto.ts';
-import type { CompareWorkspaceSnapshotDto } from '#core/types/generated/CompareWorkspaceSnapshotDto.ts';
+import type { PlanDto } from '#core/domain/compare/plan.ts';
+import {
+  dispatch,
+  fresh,
+  operation,
+  owner,
+  plan,
+  publish,
+  snapshot,
+} from './compareWorkspaceFixtures.mts';
 
-function identity(jobId: string, targetIndex: number, configRevision: string, compareRunId: number): CompareIdentity {
-  const resultId = createHash('sha256')
-    .update(JSON.stringify([jobId, targetIndex, configRevision, compareRunId]))
-    .digest('hex')
-    .slice(0, 32);
+function forgetPlan(compareRunId: number): PlanDto {
+  const result = plan(owner('job-a', 0, 'rev-a', compareRunId), [
+    operation('copy', 'docs/a.txt'),
+    operation('delete', 'archive/old.txt'),
+  ]);
   return {
-    result_id: resultId,
-    job_id: jobId,
-    target_index: targetIndex,
-    config_revision: configRevision,
-    compare_run_id: compareRunId,
-  };
-}
-
-function owner(jobId: string, targetIndex: number, configRevision: string, compareRunId: number): CompareOwner {
-  return { identity: identity(jobId, targetIndex, configRevision, compareRunId), job_name: jobId };
-}
-
-function operation(action: PlanOperation['action'], path: string): PlanOperation {
-  return {
-    side: 'target',
-    action,
-    path,
-    size: 128,
-    mtime_ms: 1_700_000_000_000,
-    reason: `${action} fixture`,
-  };
-}
-
-function plan(resultOwner: CompareOwner): PlanDto {
-  const operations = [operation('copy', 'docs/a.txt'), operation('delete', 'archive/old.txt')];
-  return {
-    owner: resultOwner,
-    header: {
-      schema: 1,
-      kind: 'compare',
-      mode: 'mirror',
-      generated_at_ms: 1_700_000_000_000,
-      source_root: '/source',
-      source_host: 'source',
-      target_root: '/target',
-      target_host: 'target',
-      op_count: operations.length,
-      conflict_count: 0,
-      source_entries: 2,
-      target_entries: 2,
-      source_excluded: 0,
-      target_excluded: 0,
-      source_walk_errors: 0,
-      target_walk_errors: 0,
-      source_walk_err_samples: [],
-      target_walk_err_samples: [],
-      source_icloud_stubs: 0,
-      target_icloud_stubs: 0,
-      source_icloud_stub_samples: [],
-      target_icloud_stub_samples: [],
-      source_unread_paths: [],
-      target_unread_paths: [],
-      source_unread_entries: 0,
-      target_unread_entries: 0,
-    },
-    ops: operations,
-    metas: operations.map(() => null),
+    ...result,
+    header: { ...result.header, source_entries: 2, target_entries: 2 },
     identical_count: 1,
     identical_bytes: 64,
-    mtime_window_ms: 2000,
   };
-}
-
-function fresh(
-  resultPlan: PlanDto,
-  verificationEpoch: number,
-): Extract<CompareScopeExecutionStatusDto, { status: 'fresh' }> {
-  return {
-    status: 'fresh',
-    scope: compareScopeFromIdentity(resultPlan.owner.identity),
-    attempt: {
-      verification_epoch: verificationEpoch,
-      compare_run_id: resultPlan.owner.identity.compare_run_id,
-    },
-    owner: resultPlan.owner,
-  };
-}
-
-function snapshot(resultPlan: PlanDto, verificationEpoch: number): CompareWorkspaceSnapshotDto {
-  return { plan: resultPlan, execution_status: fresh(resultPlan, verificationEpoch) };
-}
-
-function dispatch(
-  repository: CompareWorkspaceRepository,
-  ...actions: CompareWorkspaceAction[]
-): CompareWorkspaceRepository {
-  return actions.reduce(reduceCompareWorkspaces, repository);
-}
-
-function publish(
-  repository: CompareWorkspaceRepository,
-  resultPlan: PlanDto,
-  verificationEpoch: number,
-): CompareWorkspaceRepository {
-  return dispatch(repository, {
-    type: 'manual_compare_published',
-    snapshot: snapshot(resultPlan, verificationEpoch),
-  });
 }
 
 function publishAutoScan(
@@ -140,7 +49,7 @@ function publishAutoScan(
 ): CompareWorkspaceRepository {
   return dispatch(repository, {
     type: 'autoscan_compare_published',
-    snapshot: snapshot(resultPlan, verificationEpoch),
+    snapshot: snapshot(resultPlan, fresh(resultPlan, verificationEpoch)),
     generation,
     ticketId,
   });
@@ -153,8 +62,8 @@ function onlyScope(repository: CompareWorkspaceRepository): CompareScopeWorkspac
 
 const IDLE_GATE = { runInFlight: false, reviewPending: false };
 
-const planA = plan(owner('job-a', 0, 'rev-a', 11));
-const planB = plan(owner('job-a', 0, 'rev-a', 12));
+const planA = forgetPlan(11);
+const planB = forgetPlan(12);
 const keyA = compareResultKey(planA.owner.identity);
 const keyB = compareResultKey(planB.owner.identity);
 const scopeKeyA = compareScopeKey(compareScopeFromIdentity(planA.owner.identity));
@@ -186,7 +95,7 @@ test('forgetting the active result promotes the staged AutoScan candidate rather
   const scope = onlyScope(repository);
   assert.equal(scope.active?.key, keyB, 'the surviving result must remain reachable without a reload');
   assert.equal(scope.candidate, null);
-  assert.equal(scope.execution?.status, 'fresh', 'the candidate owned execution authority and keeps it');
+  assert.deepEqual(scope.execution, fresh(planB, 2), 'the candidate keeps its original execution authority');
 });
 
 test('forgetting a staged candidate leaves the active review workspace and its cursors clean', () => {
@@ -199,6 +108,7 @@ test('forgetting a staged candidate leaves the active review workspace and its c
   const scope = onlyScope(repository);
   assert.equal(scope.active?.key, keyA);
   assert.equal(scope.candidate, null);
+  assert.equal(scope.execution, null, 'forgetting the candidate must revoke its execution authority');
   assert.equal(
     scope.latestAutoScanPublication,
     null,

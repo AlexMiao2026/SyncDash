@@ -83,8 +83,9 @@ pub struct Job {
     /// Minimum free-disk ratio to keep (0.01 = 1%). 0 disables
     #[serde(default = "default_min_free")]
     pub min_free_pct: f64,
-    /// Refuse to run when one side's share of deleted entries exceeds this (0.5 = 50%). 0 or >=1 disables.
-    /// A wrong filter, swapped source/target, and an unmounted share all look exactly like this.
+    /// Warn when deletions reach this share of either side's entries (0.5 = 50%).
+    /// With replacements, also check their combined share for at least two changes.
+    /// Warnings stop unattended AutoScan Apply but allow manual review. 0 or >=1 disables this check.
     #[serde(default = "default_max_delete_ratio")]
     pub max_delete_ratio: f64,
     /// fsync the temp file before renaming. On by default; turn it off if SMB makes it too slow (at your own risk)

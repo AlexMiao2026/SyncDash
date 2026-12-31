@@ -1,4 +1,5 @@
 import { effectiveOperation, resolutionSteps, rowTransferBytes, type PlanDto, type Resolutions } from '#core/domain/compare/plan.ts';
+import { deleteRatioEnabled } from '#core/domain/jobs/deleteRatio.ts';
 
 export interface ApplyReviewTotals {
   copyCount: number;
@@ -105,7 +106,7 @@ export function planShareIsHigh(
   entries: number,
   threshold: number,
 ): boolean {
-  if (!(threshold > 0 && threshold < 1)) return false;
+  if (!deleteRatioEnabled(threshold)) return false;
   const share = planShare(count, entries);
   return share !== null && share >= threshold;
 }
@@ -115,7 +116,7 @@ export function formatPlanShare(count: number, targetEntries: number): string {
   return share === null ? '' : `${Math.round(share * 100)}% of target`;
 }
 
-/** Preserve both findings in engine order when both sides exceed the threshold. */
+/** Preserve both findings in engine order when both sides reach the threshold. */
 export function flaggedDeletionSides(
   totals: ApplyReviewTotals,
   threshold: number,

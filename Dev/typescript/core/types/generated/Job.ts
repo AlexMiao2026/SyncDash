@@ -92,8 +92,9 @@ require_marker: boolean,
  */
 min_free_pct: number,
 /**
- * Refuse to run when one side's share of deleted entries exceeds this (0.5 = 50%). 0 or >=1 disables.
- * A wrong filter, swapped source/target, and an unmounted share all look exactly like this.
+ * Warn when deletions reach this share of either side's entries (0.5 = 50%).
+ * With replacements, also check their combined share for at least two changes.
+ * Warnings stop unattended AutoScan Apply but allow manual review. 0 or >=1 disables this check.
  */
 max_delete_ratio: number,
 /**

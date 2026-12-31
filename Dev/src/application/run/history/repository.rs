@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use crate::foundation::path::{EntryName, RootRelativeDir};
 use crate::fs::local_root::LocalRoot;
 
-use super::codec::{invalid_data, parse_current_record, validate_hex_identity};
+use super::codec::{
+    current_index_lines, invalid_data, parse_current_summary, validate_hex_identity,
+};
 use super::migration::with_index_lock;
 use super::model::{LatestRunRecord, LogArtifactKind, RunArtifacts, RunRecord};
 use super::paths::{
@@ -85,12 +87,8 @@ pub(super) fn history_at(
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
-    for (line_index, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let record =
-            parse_current_record(line.trim(), &format!("run index line {}", line_index + 1))?;
+    for row in current_index_lines(&text) {
+        let (_, record) = row?;
         if job
             .map(|job_name| record.subject.job_name == job_name)
             .unwrap_or(true)
@@ -157,16 +155,7 @@ pub(super) fn history_merged_at(
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(error) => return Err(error),
                 };
-                let r = parse_current_record(
-                    &t,
-                    &format!("run summary in directory '{}'", entry.name),
-                )?;
-                if r.artifacts.run_id() != Some(entry.name.as_str()) {
-                    return Err(invalid_data(format!(
-                        "run summary in '{}' names a different artifact directory",
-                        entry.name
-                    )));
-                }
+                let r = parse_current_summary(&t, &entry.name)?;
                 if job
                     .map(|job_name| r.subject.job_name == job_name)
                     .unwrap_or(true)
@@ -194,12 +183,8 @@ pub fn latest_by_job() -> std::io::Result<Vec<LatestRunRecord>> {
         let Some(text) = read_optional_text(root, &index_relative_path())? else {
             return Ok(Vec::new());
         };
-        for (line_index, line) in text.lines().enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let record =
-                parse_current_record(line.trim(), &format!("run index line {}", line_index + 1))?;
+        for row in current_index_lines(&text) {
+            let (_, record) = row?;
             if record.kind.is_compare() {
                 continue;
             }

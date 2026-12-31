@@ -10,13 +10,7 @@ impl Job {
     /// Validate every persisted engine setting before the job can be compared or written.
     pub fn validate(&self) -> Result<(), String> {
         validate_choice("mode", &self.mode, &["mirror", "sync", "enrich"])?;
-        validate_choice(
-            "rigor",
-            &self.rigor,
-            &[
-                "quick", "fast", "balanced", "standard", "paranoid", "custom",
-            ],
-        )?;
+        validate_choice("rigor", &self.rigor, crate::job::rigor::RIGOR_CHOICES)?;
         if let Some(evidence) = self.evidence.as_deref() {
             validate_choice("evidence", evidence, &["none", "sampled", "full"])?;
         }

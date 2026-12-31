@@ -1,6 +1,28 @@
 //! Job-registry and editor wire contracts.
 
 use serde::Serialize;
+use syncdash::job::rigor::RigorResolved;
+
+#[derive(Serialize, ts_rs::TS)]
+#[cfg_attr(feature = "export-types", ts(export))]
+#[ts(export_to = "../Dev/typescript/core/types/generated/")]
+pub(crate) struct RigorSettingsDto {
+    pub(crate) evidence: &'static str,
+    pub(crate) use_cache: bool,
+    pub(crate) escalate: bool,
+    pub(crate) verify_writes: bool,
+}
+
+impl From<RigorResolved> for RigorSettingsDto {
+    fn from(policy: RigorResolved) -> Self {
+        Self {
+            evidence: syncdash::pipeline::scan::evidence_tier(policy.hash, policy.sampled).as_str(),
+            use_cache: policy.use_cache,
+            escalate: policy.escalate,
+            verify_writes: policy.verify_writes,
+        }
+    }
+}
 
 #[derive(Clone, Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +43,8 @@ pub(crate) struct JobDto {
     pub(crate) name: String,
     pub(crate) mode: String,
     pub(crate) rigor: String,
+    /// Configured settings after overrides, before a backend can require stronger evidence.
+    pub(crate) rigor_resolved: RigorSettingsDto,
     pub(crate) source: String,
     /// Derived from the root phrase; no separate host field may duplicate that authority.
     pub(crate) is_peer_job: bool,
@@ -35,8 +59,7 @@ pub(crate) struct JobDto {
     #[ts(type = "number | null")]
     pub(crate) autoscan_interval_secs: Option<u64>,
     pub(crate) autoscan_auto_apply: bool,
-    /// The share of a side's entries past which the review panel colors a category. It is the same
-    /// number the job's Gates chip shows, so what the operator configured is what turns red.
+    /// Review highlights shares at or above this threshold. 0 or >=1 disables the highlights.
     pub(crate) max_delete_ratio: f64,
     /// The canonical target roots; a single-target job has exactly one entry.
     pub(crate) targets: Vec<String>,
@@ -121,4 +144,30 @@ pub(crate) struct JunkPresetDto {
     pub(crate) label: String,
     pub(crate) hint: String,
     pub(crate) patterns: Vec<String>,
+}
+
+#[cfg(feature = "export-types")]
+#[test]
+fn export_bindings_rigor_presets() {
+    use std::fmt::Write;
+    use ts_rs::TS;
+
+    let mut body = String::from(concat!(
+        "// Generated from syncdash::job::rigor by `npm run gen:types`. Do not edit.\n",
+        "import type { RigorSettingsDto } from \"./RigorSettingsDto\";\n\n",
+        "export const RIGOR_DEFAULTS: Record<string, RigorSettingsDto> = {\n",
+    ));
+    for name in syncdash::job::rigor::RIGOR_CHOICES {
+        let settings = RigorSettingsDto::from(RigorResolved::from_preset(name));
+        let json = serde_json::to_string(&settings).unwrap();
+        writeln!(body, "  \"{name}\": {json},").unwrap();
+    }
+    body.push_str("};\n");
+
+    let path = ts_rs::Config::from_env()
+        .out_dir()
+        .join(RigorSettingsDto::output_path().unwrap())
+        .with_file_name("rigorPresets.ts");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, body).unwrap();
 }

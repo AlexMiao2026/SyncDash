@@ -1,7 +1,8 @@
-use syncdash::job::{self};
+use syncdash::job;
 use syncdash::run;
 
 use crate::contracts::jobs::{JobDetailDto, JobDto, JobFileSchemaDto, PeerLinkDto};
+use crate::features::jobs::list_entry;
 use crate::ipc::{require_window_role, WindowRole};
 
 #[tauri::command]
@@ -10,30 +11,7 @@ pub fn list_jobs(window: tauri::WebviewWindow) -> Result<Vec<JobDto>, String> {
     job::load_all()
         .map_err(|error| error.to_string())?
         .into_iter()
-        .map(|(name, j)| {
-            let config_revision =
-                job::config_revision(&j).map_err(|e| format!("Job '{name}': {e}"))?;
-            Ok(JobDto {
-                job_id: j.job_id.clone(),
-                name,
-                config_revision,
-                mode: j.mode.clone(),
-                rigor: j.rigor.clone(),
-                source: j.source.clone(),
-                is_peer_job: run::is_peer_job(&j),
-                shared_history: j.shared_history,
-                ssh_checks: run::diagnostics::supported_targets(&j),
-                versioning: j.versioning,
-                delta: j.delta,
-                parallel: j.parallel,
-                include: j.include.clone(),
-                exclude: j.exclude.clone(),
-                autoscan_interval_secs: j.autoscan_interval_secs,
-                autoscan_auto_apply: j.autoscan_auto_apply,
-                max_delete_ratio: j.max_delete_ratio,
-                targets: j.targets.clone(),
-            })
-        })
+        .map(|(name, job)| list_entry(name, job))
         .collect()
 }
 

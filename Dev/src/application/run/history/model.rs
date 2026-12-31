@@ -18,6 +18,18 @@ pub enum LogArtifactKind {
 }
 
 impl LogArtifactKind {
+    pub(super) fn from_file_name(name: &str) -> Option<Self> {
+        [
+            Self::Run,
+            Self::Errors,
+            Self::Items,
+            Self::Plan,
+            Self::Summary,
+        ]
+        .into_iter()
+        .find(|kind| kind.file_name() == name)
+    }
+
     pub(super) fn file_name(self) -> &'static str {
         match self {
             Self::Run => RUNLOG_RUN_FILE,

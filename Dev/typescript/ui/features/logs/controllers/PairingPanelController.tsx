@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { deleteRatioLabel } from '#core/domain/jobs/deleteRatio.ts';
 import { applyBaseline, exportPair, importPair, previewBaseline, previewPair } from '#core/infrastructure/tauri/commands/maintenance.ts';
 import { formatCount, humanSize } from '#core/shared/format.ts';
 import type { BaselinePreview } from '#core/types/generated/BaselinePreview.ts';
@@ -94,7 +95,7 @@ export function PairingPanelController({ target, busy, onPaired }: {
           <p>Removable exclusions · {details.deletable.join(', ') || 'None'}</p>
           <p>Case {details.case_sensitive ? 'sensitive' : 'insensitive'} · Links {details.symlinks} · Permissions {details.sync_mode ? 'on' : 'off'} · Versioning {details.versioning ? 'on' : 'off'}</p>
           <p>Folder markers {details.require_marker ? 'required' : 'optional'} · Write verification {details.verify_writes ? 'on' : 'off'} · Flush {details.fsync ? 'on' : 'off'} · Delta {details.delta ? 'on' : 'off'}</p>
-          <p>Free space reserve {details.min_free_pct * 100}% · Deletion warning {details.max_delete_ratio > 0 && details.max_delete_ratio < 1 ? `${details.max_delete_ratio * 100}%` : 'off'}</p>
+          <p>Free space reserve {details.min_free_pct * 100}% · Deletion warning {deleteRatioLabel(details.max_delete_ratio)}</p>
           <code>{details.archive}</code>
         </details>
       </article>}

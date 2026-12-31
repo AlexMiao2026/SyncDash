@@ -124,6 +124,31 @@ mod tests {
     }
 
     #[test]
+    fn configured_delete_ratio_warns_at_the_boundary_without_blocking_manual_apply() {
+        use crate::pipeline::guard::{ratio::check_delete_ratio, stats::SideStats, Verdict};
+
+        let side = SideStats {
+            deletes: 60,
+            ..Default::default()
+        };
+        for (threshold, warns) in [
+            (0.5, true),
+            (0.6, true),
+            (0.601, false),
+            (0.0, false),
+            (1.0, false),
+            (1.1, false),
+        ] {
+            let mut job = job("standard");
+            job.max_delete_ratio = threshold;
+            let mut verdict = Verdict::default();
+            check_delete_ratio("target", &side, 100, &job.guards(), &mut verdict);
+            assert!(verdict.ok(), "{threshold}: {verdict:?}");
+            assert_eq!(!verdict.warnings.is_empty(), warns, "{threshold}");
+        }
+    }
+
+    #[test]
     fn job_resolution_applies_detail_overrides() {
         let mut j = job("fast");
         j.evidence = Some("full".into());

@@ -1,71 +1,93 @@
 //! Two-axis retention and conservative orphan cleanup.
 
-use std::io::Write;
+use std::io::{self, Write};
+use std::path::Path;
 
+use crate::foundation::names::RUNLOG_LEGACY_SUMMARY_FILE;
 use crate::foundation::path::{EntryName, RootRelativeDir};
 use crate::fs::local_root::LocalRoot;
 
+use super::codec::{current_index_lines, invalid_data, validate_run_identity, IndexReferences};
 use super::migration::with_index_lock;
 use super::model::{LogArtifactKind, RunArtifacts, RunRecord};
 use super::paths::{
-    artifact_relative_path, index_relative_path, legacy_detail_relative_path, root_directory,
-    run_identifier,
+    artifact_relative_path, index_relative_path, legacy_detail_relative_path, owned_legacy_detail,
+    owned_run_directory, reveal_run_identifier, root_directory,
 };
-use super::repository::open_existing_log_root;
-use super::storage::read_optional_text;
+use super::storage::{
+    existing_log_root, optional_file, read_optional_text, verify_legacy_stream, RunDirectory,
+};
 
-fn child_directory(parent: &RootRelativeDir, name: &EntryName) -> RootRelativeDir {
-    let relative = if parent.as_str().is_empty() {
-        name.as_str().to_owned()
-    } else {
-        format!("{parent}/{name}")
-    };
-    RootRelativeDir::try_from(relative)
-        .expect("validated directory and entry names form a valid relative directory")
+impl RunDirectory {
+    fn remove(self, root: &LocalRoot, name: &EntryName) -> io::Result<()> {
+        let mut files = Vec::new();
+        let mut backup = false;
+        for entry in self.entries {
+            if entry.name.as_str() == RUNLOG_LEGACY_SUMMARY_FILE {
+                backup = true;
+                continue;
+            }
+            let kind = LogArtifactKind::from_file_name(entry.name.as_str())
+                .expect("run_directory_files validated the artifact");
+            if kind != LogArtifactKind::Summary {
+                let path = artifact_relative_path(name, kind);
+                let file = root.open_read(&path)?;
+                files.push((path, file));
+            }
+        }
+        // Keep the summary until the end. Never recurse into late arrivals or migration backups.
+        if !root.same_open_file(&self.summary_path, &self.summary)? {
+            return Err(invalid_data(format!("run summary changed in '{name}'")));
+        }
+        for (path, file) in files {
+            root.remove_open_file(&path, &file)?;
+        }
+        root.remove_open_file(&self.summary_path, &self.summary)?;
+        drop(self.summary);
+        if !backup {
+            let directory = RootRelativeDir::try_from(name.as_str())
+                .expect("a run identifier is a valid relative directory");
+            root.remove_directory(&directory)?;
+        }
+        Ok(())
+    }
 }
 
-fn directory_size(root: &LocalRoot, directory: &RootRelativeDir) -> std::io::Result<u64> {
-    let mut bytes = 0;
-    for entry in root.read_directory(directory)?.entries {
-        bytes += if entry.metadata.is_dir() {
-            directory_size(root, &child_directory(directory, &entry.name))?
-        } else {
-            entry.metadata.len()
-        };
-    }
-    Ok(bytes)
-}
-
-/// Delete one run record's detail (the old format's flat file / the new format's directory).
-fn drop_detail(r: &RunRecord, root: &LocalRoot) -> std::io::Result<()> {
-    if let RunArtifacts::Directory { run_id } = &r.artifacts {
-        let id = run_identifier(run_id)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        let directory = RootRelativeDir::try_from(id.as_str())
-            .expect("a run identifier is a valid relative directory");
-        match root.remove_directory_all(&directory) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+fn drop_detail(record: &RunRecord, root: &LocalRoot) -> io::Result<()> {
+    match &record.artifacts {
+        RunArtifacts::Directory { .. } => {
+            let name = owned_run_directory(record)?;
+            let Some(directory) = RunDirectory::inspect(root, &name)? else {
+                return Ok(());
+            };
+            validate_run_identity(record, &directory.record)?;
+            if !directory.record.finished {
+                return Err(invalid_data("run summary is unfinished"));
+            }
+            directory.remove(root, &name)
         }
-    }
-    if let RunArtifacts::LegacyFile { file_name } = &r.artifacts {
-        let detail = EntryName::try_from(file_name.as_str()).map_err(|error| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
-        })?;
-        match root.remove_file(&legacy_detail_relative_path(&detail)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        RunArtifacts::LegacyFile { file_name } => {
+            let detail = owned_legacy_detail(record, file_name)?;
+            let path = legacy_detail_relative_path(&detail);
+            let Some(file) = optional_file(root, &path)? else {
+                return Ok(());
+            };
+            verify_legacy_stream(&file)?;
+            root.remove_open_file(&path, &file)
         }
+        RunArtifacts::SummaryOnly | RunArtifacts::Unavailable => Ok(()),
     }
-    Ok(())
 }
 
 /// Return the number of runs pruned by age in days and total size in MB. Zero disables the
 /// corresponding limit.
 pub fn prune(keep_days: u64, max_total_mb: u64) -> std::io::Result<u64> {
-    let Some(root) = open_existing_log_root()? else {
+    prune_log_dir(&super::paths::logs_dir(), keep_days, max_total_mb)
+}
+
+/// Apply the limits to the chosen log root without resolving settings again.
+pub fn prune_log_dir(path: &Path, keep_days: u64, max_total_mb: u64) -> io::Result<u64> {
+    let Some(root) = existing_log_root(path)? else {
         return Ok(0);
     };
     with_index_lock(&root, |root| prune_at(root, keep_days, max_total_mb))
@@ -81,33 +103,34 @@ pub(super) fn prune_at(
     let cutoff = (crate::foundation::time::now_ms() as i64)
         .saturating_sub(retention_ms.min(i64::MAX as u64) as i64);
 
-    struct RetentionEntry {
+    struct RetentionEntry<'a> {
         record: RunRecord,
-        raw: String,
+        raw: &'a str,
         bytes: u64,
         drop: bool,
     }
 
+    let mut references = IndexReferences::default();
     let mut entries = Vec::new();
-    for (line_index, line) in text.lines().enumerate() {
-        let raw = line.trim();
-        if raw.is_empty() {
-            continue;
-        }
-        let record = serde_json::from_str::<RunRecord>(raw).map_err(|error| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("invalid run index line {}: {error}", line_index + 1),
-            )
-        })?;
-        let bytes = record_detail_size(root, &record)?;
+    for row in current_index_lines(&text) {
+        let (raw, record) = row?;
+        references.insert(&record)?;
         let drop = keep_days > 0 && record.ts_ms < cutoff;
         entries.push(RetentionEntry {
             record,
-            raw: raw.to_owned(),
-            bytes,
+            raw,
+            bytes: 0,
             drop,
         });
+    }
+
+    for entry in &mut entries {
+        if entry.drop || max_total_mb > 0 {
+            match record_detail_size(root, &entry.record, !entry.drop)? {
+                Some(bytes) if entry.record.finished => entry.bytes = bytes,
+                _ => entry.drop = false,
+            }
+        }
     }
 
     if max_total_mb > 0 {
@@ -126,12 +149,7 @@ pub(super) fn prune_at(
             if total <= cap {
                 break;
             }
-            if !entry.drop
-                && matches!(
-                    entry.record.artifacts,
-                    RunArtifacts::Directory { .. } | RunArtifacts::LegacyFile { .. }
-                )
-            {
+            if !entry.drop && entry.bytes > 0 {
                 entry.drop = true;
                 total = total.saturating_sub(entry.bytes);
             }
@@ -145,8 +163,10 @@ pub(super) fn prune_at(
                 Ok(()) => dropped += 1,
                 Err(error) => {
                     entry.drop = false;
-                    eprintln!(
-                        "runlog: retaining a record whose detail could not be removed: {error}"
+                    crate::log_warn!(
+                        "runlog",
+                        "Retaining run {}: {error}",
+                        entry.record.record_id
                     );
                 }
             }
@@ -154,118 +174,77 @@ pub(super) fn prune_at(
     }
 
     if dropped > 0 {
-        let body: String = entries
-            .iter()
-            .filter(|entry| !entry.drop)
-            .map(|entry| format!("{}\n", entry.raw))
-            .collect();
         let mut staged = root.create_staged(&index_relative_path())?;
-        staged.write_all(body.as_bytes())?;
+        {
+            let mut writer = io::BufWriter::new(&mut staged);
+            for entry in entries.iter().filter(|entry| !entry.drop) {
+                writeln!(writer, "{}", entry.raw)?;
+            }
+            writer.flush()?;
+        }
         staged.seal(true)?;
         staged.commit()?;
     }
 
     if keep_days > 0 {
-        let live: std::collections::HashSet<&str> = entries
-            .iter()
-            .filter(|entry| !entry.drop)
-            .filter_map(|entry| entry.record.artifacts.run_id())
-            .collect();
-        sweep_orphans(root, &live, cutoff)?;
+        sweep_orphans(root, &references, cutoff)?;
     }
     Ok(dropped)
 }
 
-fn record_detail_size(root: &LocalRoot, record: &RunRecord) -> std::io::Result<u64> {
-    let mut bytes = 0u64;
-    if let RunArtifacts::Directory { run_id } = &record.artifacts {
-        let run_id = run_identifier(run_id)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        let directory = RootRelativeDir::try_from(run_id.as_str())
-            .expect("a run identifier is a valid relative directory");
-        match directory_size(root, &directory) {
-            Ok(size) => {
-                bytes = bytes
-                    .checked_add(size)
-                    .ok_or_else(|| std::io::Error::other("run-log detail size overflowed"))?
+fn record_detail_size(
+    root: &LocalRoot,
+    record: &RunRecord,
+    counts_toward_cap: bool,
+) -> io::Result<Option<u64>> {
+    match &record.artifacts {
+        RunArtifacts::Directory { .. } => {
+            let name = owned_run_directory(record)?;
+            let Some(directory) = RunDirectory::inspect(root, &name)? else {
+                return Ok(Some(0));
+            };
+            validate_run_identity(record, &directory.record)?;
+            if !directory.record.finished {
+                return Ok(None);
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+            directory
+                .entries
+                .iter()
+                .filter(|entry| entry.name.as_str() != RUNLOG_LEGACY_SUMMARY_FILE)
+                .try_fold(0u64, |bytes, entry| {
+                    bytes
+                        .checked_add(entry.metadata.len())
+                        .ok_or_else(|| io::Error::other("run-log detail size overflowed"))
+                })
+                .map(Some)
         }
-    }
-    if let RunArtifacts::LegacyFile { file_name } = &record.artifacts {
-        let detail = EntryName::try_from(file_name.as_str()).map_err(|error| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string())
-        })?;
-        match root.metadata_path(&legacy_detail_relative_path(&detail)) {
-            Ok(metadata) if metadata.is_file() => {
-                bytes = bytes
-                    .checked_add(metadata.len())
-                    .ok_or_else(|| std::io::Error::other("run-log detail size overflowed"))?;
+        RunArtifacts::LegacyFile { file_name } => {
+            let detail = owned_legacy_detail(record, file_name)?;
+            let path = legacy_detail_relative_path(&detail);
+            let Some(file) = optional_file(root, &path)? else {
+                return Ok(Some(0));
+            };
+            // An unowned stream must never displace older history under the size cap.
+            if counts_toward_cap {
+                return verify_legacy_stream(&file).map(Some);
             }
-            Ok(_) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("legacy log detail {detail} is not a regular file"),
-                ))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+            Ok(Some(0))
         }
+        RunArtifacts::SummaryOnly | RunArtifacts::Unavailable => Ok(Some(0)),
     }
-    Ok(bytes)
-}
-
-fn generated_run_identifier(run_id: &EntryName) -> bool {
-    let value = run_id.as_str();
-    let bytes = value.as_bytes();
-    if bytes.len() < 24
-        || !bytes[..8].iter().all(u8::is_ascii_digit)
-        || bytes[8] != b'-'
-        || !bytes[9..15].iter().all(u8::is_ascii_digit)
-        || bytes[15] != b'-'
-        || !bytes[16..19].iter().all(u8::is_ascii_digit)
-        || bytes[19] != b'-'
-    {
-        return false;
-    }
-    let mut suffixes = value.rsplitn(3, '-');
-    let Some(sequence) = suffixes.next() else {
-        return false;
-    };
-    let Some(process_id) = suffixes.next() else {
-        return false;
-    };
-    let Some(stem) = suffixes.next() else {
-        return false;
-    };
-    !stem.is_empty()
-        && !sequence.is_empty()
-        && sequence.bytes().all(|byte| byte.is_ascii_digit())
-        && !process_id.is_empty()
-        && process_id.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 pub(super) fn sweep_orphans(
     root: &LocalRoot,
-    live: &std::collections::HashSet<&str>,
+    indexed: &IndexReferences,
     cutoff: i64,
-) -> std::io::Result<()> {
+) -> io::Result<()> {
     for entry in root.read_directory(&root_directory())?.entries {
-        if !entry.metadata.is_dir() {
-            continue;
-        }
-        if live.contains(entry.name.as_str()) || !generated_run_identifier(&entry.name) {
-            continue;
-        }
-        let summary_path = artifact_relative_path(&entry.name, LogArtifactKind::Summary);
-        let Some(summary) = read_optional_text(root, &summary_path)? else {
-            continue;
-        };
-        let Ok(record) = serde_json::from_str::<RunRecord>(&summary) else {
-            continue;
-        };
-        if record.artifacts.run_id() != Some(entry.name.as_str()) {
+        if !entry.metadata.is_dir()
+            || entry.metadata.is_symlink()
+            || indexed.references(&entry.name)
+            || reveal_run_identifier(entry.name.as_str()).is_err()
+        {
             continue;
         }
         let modified = entry.metadata.modified()?.into_std();
@@ -276,9 +255,22 @@ pub(super) fn sweep_orphans(
         if !old_enough {
             continue;
         }
-        let directory = RootRelativeDir::try_from(entry.name.as_str())
-            .expect("a directory entry name is a valid relative directory");
-        root.remove_directory_all(&directory)?;
+        let directory = match RunDirectory::inspect(root, &entry.name) {
+            Ok(Some(directory)) => directory,
+            Ok(None) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                crate::log_warn!("runlog", "Retaining directory '{}': {error}", entry.name);
+                continue;
+            }
+        };
+        if !directory.record.finished
+            || directory.record.ts_ms >= cutoff
+            || indexed.records.contains(&directory.record.record_id)
+        {
+            continue;
+        }
+        directory.remove(root, &entry.name)?;
     }
     Ok(())
 }

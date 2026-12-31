@@ -1,8 +1,12 @@
 import { MTIME_WINDOW_FLOOR_MS } from '#core/types/generated/comparePlanRuleVectors.ts';
+import { RIGOR_DEFAULTS } from '#core/types/generated/rigorPresets.ts';
+import type { JobDto } from '#core/types/generated/JobDto.ts';
+import type { RigorSettingsDto } from '#core/types/generated/RigorSettingsDto.ts';
 import { formatCount } from '#core/shared/format.ts';
 import type { AppSettings } from '#core/types/generated/AppSettings.ts';
 import type { Job as JobFull } from '#core/types/generated/Job.ts';
 import type { SettingsNumericLimitsDto } from '#core/types/generated/SettingsNumericLimitsDto.ts';
+import { DELETE_RATIO_HELP } from './deleteRatio.ts';
 
 /// Preserve partial input until save-time conversion.
 export type FormValues = Record<string, string | boolean>;
@@ -21,6 +25,39 @@ export interface FormFieldSpec {
   parent?: string;
   /// Starts a section that continues until the next field with a group.
   group?: string;
+}
+
+/// Selecting custom keeps the current details. Only missing values inherit its baseline.
+export const RIGOR_PRESETS = Object.fromEntries(
+  Object.entries(RIGOR_DEFAULTS).filter(([name]) => name !== 'custom'),
+);
+
+function describeRigor(settings: RigorSettingsDto, peer: boolean): string {
+  const parts = [settings.evidence === 'none' ? 'size and time only'
+    : settings.evidence === 'full' ? 'full hash' : 'sampled digest'];
+  if (settings.evidence !== 'none') parts.push(settings.use_cache ? 'uses cache' : 'no cache');
+  if (settings.evidence === 'sampled') parts.push(!peer && settings.escalate ? 'escalate on divergence' : 'no escalation');
+  if (peer) {
+    parts.push('peer pushes always verified', `mounted pull verification ${settings.verify_writes ? 'on' : 'off'}`);
+  } else {
+    parts.push(settings.verify_writes ? 'verify after write' : 'write verification off');
+  }
+  return parts.join(' · ');
+}
+
+export const RIGOR_SUMMARIES: Record<string, string> = Object.fromEntries(
+  Object.entries(RIGOR_DEFAULTS).map(([name, settings]) => [name, describeRigor(settings, false)]),
+);
+
+export function compareRigorSummary(job: Pick<JobDto, 'rigor' | 'rigor_resolved' | 'shared_history' | 'delta' | 'is_peer_job'>): string {
+  const settings = job.rigor_resolved;
+  const matches = detectRigor(settings.evidence, settings.use_cache, settings.escalate, settings.verify_writes);
+  const overrides = job.rigor !== 'custom' && job.rigor !== matches ? ' with overrides' : '';
+  const summary = `${job.rigor}${overrides} · ${describeRigor(settings, job.is_peer_job)}`;
+  if (job.is_peer_job) return summary;
+  if (job.shared_history) return summary + '\nShared history requires full scans without cache.';
+  return job.delta || settings.evidence === 'sampled'
+    ? summary + '\nStorage capabilities may require full scans.' : summary;
 }
 
 export const JOB_FORM_FIELDS: FormFieldSpec[] = [
@@ -42,9 +79,10 @@ export const JOB_FORM_FIELDS: FormFieldSpec[] = [
     help: 'Use one target, report conflicts, and choose a separate new local archive file on each device. SyncDash reads both folders in full and stores file names and digests inside both .syncdash folders. Upgrade both devices first.',
   },
   {
-    key: 'rigor', label: 'Rigor', kind: 'select', opts: ['quick', 'fast', 'balanced', 'standard', 'paranoid', 'custom'],
-    desc: 'A preset for the four knobs below. Changing one by hand switches this to custom.',
-    help: 'quick = size and time only · fast = sampled digest with cache · balanced = cached comparison plus write verification · standard = fresh sampled evidence · paranoid = fresh full evidence.',
+    key: 'rigor', label: 'Rigor', kind: 'select', opts: Object.keys(RIGOR_DEFAULTS),
+    desc: 'The four settings below override the preset. Choose custom to keep your current settings.',
+    help: Object.keys(RIGOR_PRESETS).map((name) => `${name} = ${RIGOR_SUMMARIES[name]}`).join('. ')
+      + '. Peer Compare skips escalation. Peer pushes always verify writes. The verification setting applies to mounted pulls.',
   },
   {
     key: 'evidence', label: 'Content evidence', kind: 'select', opts: ['none', 'sampled', 'full'], parent: 'rigor',
@@ -70,7 +108,11 @@ export const JOB_FORM_FIELDS: FormFieldSpec[] = [
 
   { key: 'require_marker', label: 'Require a .syncdash-root marker', kind: 'bool', group: 'Guardrails', desc: 'Refuse to run unless both roots carry the marker file — catches an unmounted drive.' },
   { key: 'min_free_pct', label: 'Minimum free disk ratio', kind: 'num', desc: '0.01 = 1%. The run is blocked below this.' },
-  { key: 'max_delete_ratio', label: 'Delete ratio notice', kind: 'num', desc: '0.5 = 50%. A plan deleting more than this share of a side is marked in Review & Apply; it never withholds a manual Apply. Only an unattended AutoScan auto-apply refuses on it. Review & Apply also borrows this number to mark a large overwrite or move share, which the engine does not judge and which carries no such consequence.' },
+  {
+    key: 'max_delete_ratio', label: 'Delete ratio notice', kind: 'num',
+    desc: 'Warn when deletions reach this share of either side (0.5 = 50%). Enter 0 or 1 and above to disable.',
+    help: DELETE_RATIO_HELP,
+  },
 
   {
     key: '__junk', label: 'Junk presets', kind: 'custom', group: 'Filters',
@@ -126,18 +168,9 @@ export function formFieldsInGroup(fields: FormFieldSpec[], group: string): FormF
 
 const NULLABLE_JOB_TEXT_FIELDS = new Set(['archive']);
 
-/// These values must remain identical to `Job::rigor_resolved` in `Dev/src/application/job/policy/execution.rs`.
-export const RIGOR_PRESETS: Record<string, { evidence: string; use_cache: boolean; escalate: boolean; verify_writes: boolean }> = {
-  quick: { evidence: 'none', use_cache: false, escalate: false, verify_writes: false },
-  fast: { evidence: 'sampled', use_cache: true, escalate: true, verify_writes: false },
-  balanced: { evidence: 'sampled', use_cache: true, escalate: true, verify_writes: true },
-  standard: { evidence: 'sampled', use_cache: false, escalate: true, verify_writes: true },
-  paranoid: { evidence: 'full', use_cache: false, escalate: false, verify_writes: true },
-};
-
 /// Null details inherit the preset in older files. The editor saves resolved values explicitly.
 export function applyRigorPresetDefaults(j: JobFull): JobFull {
-  const p = RIGOR_PRESETS[j.rigor] ?? RIGOR_PRESETS.standard;
+  const p = RIGOR_DEFAULTS[j.rigor] ?? RIGOR_DEFAULTS.standard;
   return {
     ...j,
     evidence: j.evidence ?? p.evidence,
@@ -152,16 +185,6 @@ export function detectRigor(evidence: string, useCache: boolean, escalate: boole
     p.evidence === evidence && p.use_cache === useCache && p.escalate === escalate && p.verify_writes === verifyWrites);
   return hit ? hit[0] : 'custom';
 }
-
-/// These labels describe the preset baselines in `Dev/src/application/job/rigor.rs`.
-export const RIGOR_SUMMARIES: Record<string, string> = {
-  quick: 'size and time only',
-  fast: 'sampled digest · uses cache',
-  balanced: 'cached digest · verify after write',
-  standard: 'sampled digest · no cache · escalate on divergence',
-  paranoid: 'full hash · verify after write',
-  custom: 'per the four detail knobs',
-};
 
 export const MODE_SUMMARIES: Record<string, string> = {
   mirror: 'source wins', sync: 'two-way', enrich: 'add only, never delete',

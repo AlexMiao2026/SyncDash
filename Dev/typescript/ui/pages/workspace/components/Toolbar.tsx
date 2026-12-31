@@ -8,7 +8,7 @@ import {
   Sigma,
   Timer,
 } from 'lucide-react';
-import { MODE_SUMMARIES, RIGOR_SUMMARIES } from '#core/domain/jobs/formSchema.ts';
+import { compareRigorSummary, MODE_SUMMARIES } from '#core/domain/jobs/formSchema.ts';
 import { formatCount, humanSize } from '#core/shared/format.ts';
 import { RESULT_TYPE_ICON } from '#ui/shared/icons/compareIcons.tsx';
 import type { ReactNode } from 'react';
@@ -79,11 +79,6 @@ export function Toolbar(props: ToolbarProps) {
   const autoScanMode = autoScanActive ? autoScanStatus.mode : null;
   const autoScanLabel = autoScanButtonLabel(autoScanStatus, autoScanControlPending);
 
-  const rigorSummary = job ? RIGOR_SUMMARIES[job.rigor] : undefined;
-  const compareConfigurationLabel = job
-    ? (rigorSummary ? `${job.rigor} · ${rigorSummary}` : job.rigor)
-    : 'Select a job';
-
   return (
     <header className="toolbar">
       <div className="tb-run">
@@ -101,7 +96,7 @@ export function Toolbar(props: ToolbarProps) {
           type="button"
           className="btn accent"
           disabled={busy || !job}
-          title={job ? `Walk both roots and build a plan (F5).\nRigor: ${compareConfigurationLabel}` : 'Select a job first'}
+          title={job ? `Walk both roots and build a plan (F5).\nConfigured rigor: ${compareRigorSummary(job)}` : 'Select a job first'}
           onClick={onCompare}
         ><RefreshCw size={13} /> Compare</button>
 

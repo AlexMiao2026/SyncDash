@@ -17,7 +17,7 @@ use crate::obs::progress::{ApplyOutcome, ProgressSink, RunCtx};
 use super::codec::validate_record;
 use super::migration::with_index_lock;
 use super::model::{RunArtifacts, RunKind, RunRecord, RunSubject, RUN_RECORD_SCHEMA};
-use super::paths::{index_relative_path, random_record_id, root_directory, sanitize};
+use super::paths::{index_relative_path, random_record_id, root_directory, run_directory_stem};
 
 static NEXT_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -28,16 +28,10 @@ pub(super) fn create_run_dir(
     kind: RunKind,
 ) -> std::io::Result<(String, LocalDirectory)> {
     let root_directory = root.open_directory(&root_directory())?;
+    let stem = run_directory_stem(ts_ms, name, kind.as_str());
     loop {
         let sequence = NEXT_RUN_ID.fetch_add(1, Ordering::Relaxed);
-        let run_id = format!(
-            "{}-{:03}-{}-{}-{}-{sequence}",
-            crate::foundation::time::stamp_compact(ts_ms),
-            ts_ms.rem_euclid(1_000),
-            sanitize(name),
-            kind.as_str(),
-            std::process::id(),
-        );
+        let run_id = format!("{stem}-{}-{sequence}", std::process::id());
         let entry_name = EntryName::try_from(run_id.as_str())
             .expect("generated run identifiers satisfy the entry-name contract");
         match root_directory.create_child_directory(&entry_name) {
@@ -227,11 +221,8 @@ impl Recorder {
             ops_found: None,
             finished: true,
         };
-        if let Some(dir) = &self.dir {
-            write_summary(dir, &rec);
-        }
         if let Some(root) = &self.root {
-            append_index(root, &rec);
+            append_index(root, &rec, self.dir.as_ref());
         }
         Some(rec)
     }
@@ -307,12 +298,20 @@ fn write_plan(dir: &LocalDirectory, ops: &[Op]) {
     }
 }
 
-fn append_index(root: &LocalRoot, rec: &RunRecord) {
+pub(super) fn append_index(root: &LocalRoot, rec: &RunRecord, dir: Option<&LocalDirectory>) {
     let append = || -> std::io::Result<()> {
         validate_record(rec)?;
         with_index_lock(root, |root| {
+            // Cleanup must never observe a finished summary awaiting its index entry.
+            if let Some(dir) = dir {
+                write_summary(dir, rec);
+            }
             let relative = index_relative_path();
             let mut file = root.open_append(&relative)?;
+            let len = file.metadata()?.len();
+            if len > 0 && root.read_range(&relative, len - 1, 1)? != b"\n" {
+                writeln!(file)?;
+            }
             writeln!(file, "{}", serde_json::to_string(rec)?)?;
             file.sync_all()?;
             root.sync_parent(&relative)
@@ -362,7 +361,7 @@ pub fn compare_summary(
         finished: true,
     };
     match LocalRoot::create(root_path) {
-        Ok(root) => append_index(&root, &record),
+        Ok(root) => append_index(&root, &record, None),
         Err(error) => eprintln!("runlog: opening the log root failed: {error}"),
     }
 }

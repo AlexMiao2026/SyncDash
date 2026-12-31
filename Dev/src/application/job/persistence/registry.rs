@@ -102,10 +102,13 @@ pub fn load_named(name: &str) -> std::io::Result<(String, Job)> {
 }
 
 pub fn load_all() -> std::io::Result<Vec<(String, Job)>> {
-    let dir = crate::foundation::dirs::jobs_dir();
-    let _lock = lock_job_mutations(&dir)?;
+    load_all_in(&crate::foundation::dirs::jobs_dir())
+}
+
+fn load_all_in(dir: &Path) -> std::io::Result<Vec<(String, Job)>> {
+    let _lock = lock_job_mutations(dir)?;
     let mut jobs = Vec::new();
-    for entry in std::fs::read_dir(&dir)? {
+    for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
         if path
@@ -225,6 +228,53 @@ pub(super) fn registered_job_path_in(dir: &Path, name: &str) -> std::io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleared_peer_host_keeps_the_local_job_and_its_neighbor_in_the_registry() {
+        let id = crate::foundation::token::random_token_128().unwrap();
+        let dir = std::env::temp_dir().join(format!("syncdash-job-list-{id}"));
+        std::fs::create_dir(&dir).unwrap();
+        let local = dir.join("local.toml");
+        let peer = dir.join("peer.toml");
+        let text = "# Host cleared in the old editor\nschema = 2\nmode = 'mirror'\n\
+                    source = '/work/code'\ntarget = '/mnt/Code Share'\n\
+                    remote_root = '/srv/code'\nremote_exe = '~/bin/syncdash'\n";
+        let other = "schema = 2\nmode = 'mirror'\nsource = '/work/docs'\n\
+                     target = '/mnt/docs'\nremote_host = 'studio'\nremote_root = '/srv/docs'\n";
+        std::fs::write(&local, text).unwrap();
+        std::fs::write(&peer, other).unwrap();
+
+        let (_, direct) = load(&local.to_string_lossy()).unwrap();
+        assert_eq!(direct.targets, ["/mnt/Code Share"]);
+        assert!(!crate::run::is_peer_job(&direct));
+        assert_eq!(std::fs::read(&local).unwrap(), text.as_bytes());
+        let jobs = load_all_in(&dir).unwrap();
+        assert_eq!(jobs.len(), 2);
+        for ((name, job), (expected_name, path, original)) in jobs
+            .iter()
+            .zip([("local", &local, text), ("peer", &peer, other)])
+        {
+            assert_eq!(name, expected_name);
+            validate_job_id(&job.job_id).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(path).unwrap(),
+                format!("job_id = \"{}\"\n{original}", job.job_id)
+            );
+        }
+        assert_eq!(jobs[0].1.targets, direct.targets);
+        assert_eq!(
+            jobs[1].1.targets,
+            ["peer://studio/srv/docs|mount=/mnt/docs"]
+        );
+        let (_, registered) = load_registered_path(&local).unwrap();
+        assert_eq!(registered.job_id, jobs[0].1.job_id);
+        assert_eq!(registered.targets, direct.targets);
+
+        std::fs::remove_file(local).unwrap();
+        std::fs::remove_file(peer).unwrap();
+        std::fs::remove_file(dir.join(".syncdash-jobs.lock")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn registered_job_names_cannot_be_reinterpreted_as_paths() {
