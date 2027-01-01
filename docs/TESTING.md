@@ -129,6 +129,53 @@ base + index + worktree + untracked files      change intent + target hosts
                                    evidence for the exact inputs
 ```
 
+## Builder selection summary
+
+`plan --json` adds a `selection` object beside the native plan. Builder validates it and
+computes its digest for `./builder plan ... --selection`. A queued run writes the same object
+before it starts or reuses anything, then reports one outcome per step.
+
+```text
+test.py plan --json --> selection -------------------------+
+queued run --> BUILDER_TEST_SELECTION, before execution ---+--> Builder compares step IDs
+           --> receipt outcomes, or BUILDER_TEST_OUTCOMES -+    --> coverage in its history
+```
+
+`steps` holds exactly the checks that `run` would start here, in execution order, with the
+native selector as ID. Everything else that the plan selects is in `pending`.
+
+| Native concept | Summary |
+| --- | --- |
+| Check in `checks` | A step. Its reasons name each owner, the stage and the level. |
+| Any entry in `blocked` or `required` | No steps. The run stops before its first check, so each check is `deferred`. |
+| Intent without a scope, such as `--level 1` with no changes | `manual` item `scope`, because the plan and the run both refuse it. |
+| Iteration | Its local checks are steps. Checks and paths left to handoff are `deferred`. A `deferred` item named `handoff` is always present, even when nothing else is missing. |
+| `review`, policy changes | `review` until `--reviewed` is passed. Nothing adds that flag for the caller. |
+| Impact declaration, full-suite authorization | `manual` until declared or authorized. |
+| Separate lane | `host` or `manual` as declared under `lanes` in the [policy](../tools/testing/policy.json). |
+| `--reviewed`, `--tooling-only`, `--verified` | `manual`, confirmed by the caller. The run did not check it, so coverage stays `partial`. |
+| `--omit` | Keeps its lane with the exclusion as the reason. |
+| Unmapped path | `unmapped`, with the path. |
+
+A plan with an entry in `blocked`, such as an unmapped path, still exits 2. Builder then shows its preview as
+`failed`, while a queued run records the selection and its pending items.
+
+A blocked queued run ends with receipt status `blocked` and exit 2. Builder history shows its
+coverage as `partial` with 0 steps and the number of pending items. The task itself still fails.
+All 12 scopes in the December 2026 audit select `review`, so without a confirmation they are
+blocked. With every required confirmation their checks run, and coverage is still `partial`.
+
+An undeclared stage is a handoff, as in the native plan. `--stage classify` never runs
+anything and publishes no selection. User-supplied references and reasons stay out of it.
+
+Each outcome is the final state of its check: `passed`, `failed`, `cancelled`, `skipped`
+when an earlier failure stopped the run, `blocked` when preparation failed, `stale` when inputs
+changed, or `reused` with the source run ID in `from`. Selectors of one Rust target, or Node files of
+one batch, share a native command and its state. A run that cannot record its selection exits
+2 without a receipt. One interrupted during
+preparation reports no outcomes. Without the Builder variables nothing is recorded and the run is
+unchanged. Builder's job options accept no stage. Declare one with `./builder workflow syncdash run --stage iterate --paths <files>`.
+
 ## Checkpoints and intensity
 
 | Checkpoint | Decision | Exit condition |
@@ -345,7 +392,8 @@ tools/testing/policy.json --------------+--> tools/builder/testing/matrix.json -
    Use exact paths or a directory ending in `/**`. The `tier` becomes the risk floor.
    The local `checks` use stable IDs such as `core-pipeline-apply` for `core:pipeline::apply::`,
    `integration-apply_ops` for `integration:apply_ops` and `ui-log-parsing` for `ui:log-parsing`.
-   Keep native selectors in `also` and separate host requirements in `separate`.
+   Keep native selectors in `also` and separate host requirements in `separate`. Declare a new
+   lane under `lanes` in the policy as `host` or `manual`.
    Add acceptance examples, overlays and intent flags to [policy](../tools/testing/policy.json).
    Run `node --experimental-strip-types tools/builder/generate.mts` after editing these sources.
 2. Give Node files a simple stem and use top-level `test('literal title', ...)` calls.

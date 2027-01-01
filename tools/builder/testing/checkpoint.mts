@@ -50,6 +50,17 @@ export function options(args: string[]) {
 export type Options = ReturnType<typeof options>;
 export type Changes = ReturnType<typeof readChanges>;
 
+// Everything a plan leaves open besides its checks, in the vocabulary of the public summary.
+export interface Obligation {
+  id: string;
+  kind: 'host' | 'manual' | 'review' | 'unmapped' | 'deferred';
+  reason: string;
+  paths?: string[];
+  covers?: string[];
+}
+
+export const noScope = 'Specify a changed path or --module';
+
 function decisions(entries: string[] = []) {
   const results = new Map<string, string>();
   for (const entry of entries) {
@@ -77,7 +88,7 @@ export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
   const local = evaluate(matrix, changes, opts, policyChanged);
   const handoff = opts.stage === 'iterate' && local.rows.length
     ? evaluate(matrix, changes, { ...opts, stage: 'handoff' }, policyChanged) : undefined;
-  const { required, ...plan } = local;
+  const { required, duties: _, ...plan } = local;
   const unverified: string[] = [];
   const verified = decisions(opts.verified);
   const omitted = decisions(opts.omit);
@@ -88,11 +99,17 @@ export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
     }
     if (mandatory.has(lane) && omitted.has(lane)) throw new Error('Required check cannot be omitted ' + lane);
   }
-  const lanes = plan.separate.map(lane => {
-    const status = verified.has(lane) ? 'PASS' : omitted.has(lane) ? 'NOT REQUESTED' : 'UNVERIFIED';
-    if (status === 'UNVERIFIED') unverified.push(lane);
-    return { lane, status, evidence: verified.get(lane) ?? omitted.get(lane) };
+  const decide = (lane: string) => ({
+    lane, status: verified.has(lane) ? 'PASS' : omitted.has(lane) ? 'NOT REQUESTED' : 'UNVERIFIED',
+    evidence: verified.get(lane) ?? omitted.get(lane),
   });
+  const lanes = plan.separate.map(decide);
+  unverified.push(...lanes.filter(item => item.status === 'UNVERIFIED').map(item => item.lane));
+  const { rows, duties, separate } = handoff ?? local;
+  // Intent alone selects nothing. The run refuses it, so it must not look like an empty change.
+  const unscoped = plan.rows.length > 0 && !plan.checks.length && !lanes.length;
+  if (unscoped) duties.push({ id: 'scope', kind: 'manual', reason: noScope });
+  const obligations = { rows, duties, unscoped, lanes: separate.map(decide) };
   // Only the declared local checks qualify. Consumers, risk overlays and pending work stay queued.
   const quick = plan.level === 1 && plan.pending === 1 && plan.rows.length > 0 &&
     !plan.blocked.length && !required.length && !lanes.length && !opts.flags.length &&
@@ -104,7 +121,7 @@ export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
         row.checks.every(check => local.includes(check) && /^(ui|audit):/.test(check));
     });
   const execution = decision(quick ? 'quick' : 'standard', opts);
-  if (!handoff) return { ...local, pendingHandoff: undefined, lanes, unverified, execution };
+  if (!handoff) return { ...plan, required, pendingHandoff: undefined, lanes, unverified, execution, obligations };
   const pendingHandoff = {
     level: handoff.level,
     paths: handoff.rows.filter(row => row.path && !plan.rows.some(local =>
@@ -115,24 +132,40 @@ export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
     impact: handoff.impact,
     lanes: handoff.separate.filter(lane => !verified.has(lane) && !omitted.has(lane)),
   };
-  return { ...local, pending: handoff.level, pendingHandoff, lanes, unverified, execution };
+  return { ...plan, required, pending: handoff.level, pendingHandoff, lanes, unverified, execution, obligations };
 }
 
 function evaluate(matrix: Matrix, changes: Changes, opts: Options, policyChanged: boolean) {
   const plan = select(matrix, { ...changes, ...opts });
   const required: string[] = [];
-  if (opts.staged && changes.dirty) plan.blocked.push('Worktree differs from the index');
+  const duties: Obligation[] = plan.rows.filter(row => row.owner === 'unmapped').map(({ path }) =>
+    ({ id: 'unmapped:' + path, kind: 'unmapped', reason: 'No module owns this path', paths: [path] }));
+  // A confirmation clears the gate. It stays visible because no check of this run replaces it.
+  function confirm(duty: Obligation, flag?: string) {
+    if (!flag) required.push(duty.reason);
+    duties.push(flag ? { ...duty, kind: 'manual', reason: 'Confirmed by the caller with ' + flag } : duty);
+  }
+  if (opts.staged && changes.dirty) {
+    const reason = 'Worktree differs from the index';
+    plan.blocked.push(reason);
+    duties.push({ id: 'index-drift', kind: 'deferred', reason });
+  }
   if (opts.stage !== 'iterate') {
-    if ((plan.checks.includes('review') || policyChanged) && !opts.reviewed) {
-      required.push('Confirm the diff and any policy changes with --reviewed');
+    if (plan.checks.includes('review') || policyChanged) {
+      confirm({ id: 'review', kind: 'review', reason: 'Confirm the diff and any policy changes with --reviewed' },
+        opts.reviewed ? '--reviewed' : undefined);
     }
     const affected = opts.modules.some(key => !matrix.requires_impact_review.includes(key) && matrix.rules[key].floor > 0);
-    if (plan.impact.length && !affected && !opts['tooling-only']?.trim() && plan.level < 3) {
-      required.push('Declare affected --module, --tooling-only REASON or --level 3 for ' + plan.impact.join(', '));
+    if (plan.impact.length && !affected && plan.level < 3) {
+      confirm({ id: 'impact', kind: 'manual', covers: plan.impact,
+        reason: 'Declare affected --module, --tooling-only REASON or --level 3 for ' + plan.impact.join(', ') },
+        opts['tooling-only']?.trim() ? '--tooling-only' : undefined);
     }
   }
-  if (plan.level === 3 && !opts['allow-full']) required.push('Full suite requires --allow-full');
-  return { ...plan, required };
+  if (plan.level === 3 && !opts['allow-full']) {
+    confirm({ id: 'full-authorization', kind: 'manual', reason: 'Full suite requires --allow-full' });
+  }
+  return { ...plan, required, duties };
 }
 
 export function decision(preferredMode: 'quick' | 'standard', opts: Options) {

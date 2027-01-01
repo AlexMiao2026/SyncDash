@@ -108,7 +108,9 @@ function verifyBatch(target: string, names: string[], lines: string[]): void {
   }
 }
 
-export function executeRust(groups: readonly RustGroup[], run: Run): number {
+type Around = <T>(target: string, action: () => T) => T;
+
+export function executeRust(groups: readonly RustGroup[], run: Run, around: Around = (_, action) => action()): number {
   const seen = new Set<string>();
   for (const { target, names } of groups) {
     if (!targets.has(target) || seen.has(target) || !Array.isArray(names) || !names.length
@@ -121,12 +123,12 @@ export function executeRust(groups: readonly RustGroup[], run: Run): number {
     }
   }
   let passed = 0;
-  for (const { target, names } of groups) {
+  for (const { target, names } of groups) around(target, () => {
     for (const batch of batches(names)) {
       verifyBatch(target, batch, libtest(target, ['--exact', ...batch], run));
       passed += batch.length;
     }
-  }
+  });
   return passed;
 }
 

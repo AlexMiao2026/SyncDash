@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 
 import { readChanges } from '../../tools/builder/testing/changes.mts';
 import { nativeRunner, NativeFailure } from '../../tools/builder/testing/diagnostics.mts';
 import { environment, preparation, receipt, unchanged } from '../../tools/builder/testing/evidence.mts';
-import { discover, execute, verifyFull } from '../../tools/builder/testing/runner.mts';
+import { discover, execute, ordered, verifyFull } from '../../tools/builder/testing/runner.mts';
 import { removeScratch, scratch } from '../testing/scratch.mjs';
 import { suites } from '../../tools/builder/testing/suites.mts';
-import { readMatrix } from '../../tools/builder/testing/selection.mts';
+import { directSelector, readMatrix } from '../../tools/builder/testing/selection.mts';
+import { tracker, withOutcomes, type Outcome, type Summary } from '../../tools/builder/testing/summary.mts';
 
 const inventory = {
   rust: ['core', 'desktop'].map(target => ({ target, names: ['pipeline::one'] })),
@@ -70,6 +73,8 @@ test('the CLI only previews requested cases and denies unauthorized full executi
   assert.equal(plan.data.status, 'PLAN');
   assert.equal(plan.data.passed, undefined);
   assert.deepEqual(plan.data.checks, ['ui:log-parsing']);
+  assert.deepEqual(plan.data.selection.steps.map((step: { id: string }) => step.id), ['ui:log-parsing']);
+  assert.equal(invoke('plan', '--stage', 'classify', '--module', 'logs-ui').data.selection, undefined);
   const blocked = invoke('changed', '--stage', 'milestone', '--reviewed');
   assert.equal(blocked.code, 2);
   assert.equal(blocked.data.status, 'BLOCKED');
@@ -199,11 +204,10 @@ test('receipt identity rejects different inputs and bounds age to the original r
   }
 });
 
-test('history follows the verification result independently of receipts and previews', (t) => {
-  const root = scratch('SyncDash', 'runner-history-');
+// One synthetic checkout whose only test file is discovered through a Git stand-in.
+function checkout(t: TestContext, name: string) {
+  const root = scratch('SyncDash', name);
   t.after(() => removeScratch(root));
-  const mirror = join(root, 'mirror');
-  const local = join(root, 'tools/testing/running-history');
   const input = join(root, 'Script/tests/example.test.mts');
   for (const dir of ['tools/builder/testing', 'Script/tests', 'Script/audits']) mkdirSync(join(root, dir), { recursive: true });
   const matrix = {
@@ -211,8 +215,10 @@ test('history follows the verification result independently of receipts and prev
     rules: {
       example: { paths: ['src/'], own: ['ui:example'], also: [], floor: 1 },
       docs: { paths: ['docs/'], own: ['review'], also: [], floor: 0 },
+      backend: { paths: ['backend/'], own: ['core:unit::'], also: [], floor: 1 },
     },
     flags: { platform: { floor: 1, separate: ['native-host'] } },
+    lanes: { 'native-host': 'host' },
   };
   writeFileSync(join(root, 'tools/builder/testing/matrix.json'), JSON.stringify(matrix));
   // Expose just the synthetic input to discovery and keep task receipts in scratch.
@@ -221,6 +227,9 @@ test('history follows the verification result independently of receipts and prev
     import { appendFileSync, existsSync } from 'node:fs';
     let inventories = 0;
     import { syncBuiltinESMExports } from 'node:module';
+    // Every native Cargo command is interrupted.
+    const spawn = child.spawnSync;
+    child.spawnSync = (command, ...rest) => command === 'cargo' ? { status: 130, signal: null } : spawn(command, ...rest);
     child.execFileSync = (command, args) => {
       if (command !== 'git') throw new Error(command);
       if (args.includes('--absolute-git-dir')) return process.cwd();
@@ -236,6 +245,13 @@ test('history follows the verification result independently of receipts and prev
     };
     syncBuiltinESMExports();
   `);
+  return { root, input };
+}
+
+test('history follows the verification result independently of receipts and previews', (t) => {
+  const { root, input } = checkout(t, 'runner-history-');
+  const mirror = join(root, 'mirror');
+  const local = join(root, 'tools/testing/running-history');
   const seen = new Set<string>();
   function invoke(mode: string, ...args: string[]) {
     const outcome = join(root, 'outcome-' + seen.size + '.json');
@@ -340,6 +356,240 @@ test('history follows the verification result independently of receipts and prev
   }
   assert.equal(failure.report.diagnosticRef, failure.record.diagnosticRef);
   assert.equal(failure.report.canContinue, false);
+});
+
+test('a queued run records its selection first and accounts for every selected check', t => {
+  const { root, input } = checkout(t, 'selection-');
+  let count = 0;
+  function run(args: string[], env: Record<string, string> = {}) {
+    const paths = Object.fromEntries(['RECEIPT', 'SELECTION', 'OUTCOMES'].map(name =>
+      ['BUILDER_TEST_' + name, join(root, name + '-' + count + '.json')]));
+    count++;
+    const child = spawnSync(process.execPath, ['--experimental-strip-types', '--import', './git.mjs',
+      resolve('tools/builder/testing/cli.mts'), 'run', '--json', ...args], { cwd: root, encoding: 'utf8', env: {
+      ...process.env, NODE_TEST_CONTEXT: undefined, RUN_HISTORY_DIR: join(root, 'mirror'), ...paths, ...env } });
+    const read = (name: string) => existsSync(paths['BUILDER_TEST_' + name])
+      ? JSON.parse(readFileSync(paths['BUILDER_TEST_' + name], 'utf8')) : undefined;
+    const report = JSON.parse(child.stdout);
+    assert.equal(report.selection, undefined);
+    return { code: child.status, report, selection: read('SELECTION'), receipt: read('RECEIPT') };
+  }
+  // The comparison Builder documents for its history. Only an exact account is complete.
+  interface Result {
+    code: number | null;
+    selection: Summary;
+    receipt: { status: string; outcomes?: Outcome[] };
+  }
+  const ids = (items: { id: string }[]) => items.map(item => item.id);
+  function coverage({ code, selection: { steps, pending }, receipt: { status, outcomes } }: Result) {
+    if (!outcomes) return 'unreported';
+    const unpassed = outcomes.some(o => !['passed', 'reused'].includes(o.state));
+    const claimed = ['passed', 'reused'].includes(status);
+    if (unpassed && (claimed || code === 0)) return 'contradictory';
+    const unproven = outcomes.some(o => o.state === 'reused' && !o.from);
+    if (unpassed || unproven || ids(outcomes).sort().join() !== ids(steps).sort().join()) return 'incomplete';
+    const open = pending.length > 0 && (['partial', 'pending', 'deferred', 'skipped'].includes(status) ||
+      (status === 'blocked' && !steps.length));
+    if (!open && !(status === 'skipped' && !steps.length && code === 0) && !(claimed && code === 0)) return 'contradictory';
+    return pending.length ? 'partial' : steps.length ? 'complete' : 'empty';
+  }
+  const body = (code: string) => writeFileSync(input, `import test from 'node:test';
+    import { appendFileSync } from 'node:fs';
+    test('case', () => { ${code} });`);
+
+  // A nested run could otherwise claim the paths of its parent.
+  body("if (Object.keys(process.env).some(key => /^BUILDER_TEST_/.test(key))) throw new Error('Inherited');");
+  const full = run(['--task', 'one']);
+  assert.equal(coverage(full), 'complete', full.report.detail);
+  assert.deepEqual(full.receipt, { status: 'passed', runId: full.report.runId, canContinue: true,
+    outcomes: [{ id: 'ui:example', state: 'passed' }] });
+  const reused = run(['--task', 'one']);
+  assert.equal(coverage(reused), 'complete');
+  assert.deepEqual(reused.receipt.outcomes, [{ id: 'ui:example', state: 'reused', from: full.report.runId }]);
+
+  const alter = (source: Result, outcomes: Outcome[]) =>
+    coverage({ ...source, receipt: { ...source.receipt, outcomes } });
+  const [outcome] = full.receipt.outcomes;
+  for (const outcomes of [[], [outcome, { id: 'ui:other', state: 'passed' }], [{ id: 'ui:other', state: 'passed' }]]) {
+    assert.equal(alter(full, outcomes), 'incomplete');
+  }
+  assert.equal(alter(reused, [{ id: 'ui:example', state: 'reused' }]), 'incomplete');
+
+  // The same passing check leaves an iteration, an unverified host and a confirmation distinguishable.
+  const pending = (result: Result) => result.selection.pending.map(p => p.kind + ' ' + p.id);
+  const iteration = run(['--stage', 'iterate']);
+  assert.equal(iteration.code, 0);
+  assert.equal(coverage(iteration), 'partial');
+  assert.deepEqual(pending(iteration), ['deferred handoff']);
+  assert.notDeepEqual(iteration.selection.steps, full.selection.steps);
+  const host = run(['--flag', 'platform']);
+  assert.equal(coverage(host), 'partial');
+  assert.deepEqual(pending(host), ['host native-host']);
+  const confirmed = run(['--flag', 'platform', '--verified', 'native-host=smoke']);
+  assert.equal(confirmed.receipt.status, 'passed');
+  assert.equal(coverage(confirmed), 'partial');
+  assert.deepEqual(pending(confirmed), ['manual native-host']);
+
+  const unmapped = run(['--path', 'elsewhere/new.ts']);
+  assert.equal(unmapped.code, 2);
+  assert.deepEqual(unmapped.selection.steps, []);
+  assert.deepEqual(pending(unmapped), ['unmapped unmapped:elsewhere/new.ts', 'review review']);
+  const unreviewed = run(['--module', 'docs']);
+  assert.equal(unreviewed.code, 2);
+  assert.deepEqual(pending(unreviewed), ['deferred ui:example', 'review review']);
+  assert.deepEqual(unreviewed.receipt.outcomes, []);
+  const reviewed = run(['--path', 'docs/note.md', '--reviewed']);
+  assert.deepEqual(reviewed.selection.steps, []);
+  assert.deepEqual(pending(reviewed), ['manual review']);
+  assert.equal(reviewed.receipt.status, 'skipped');
+  // A refused request without any scope states what it lacks instead of looking like an empty change.
+  unlinkSync(input);
+  const scopeless = run(['--level', '1']);
+  body('');
+  assert.equal(scopeless.report.detail, 'Specify a changed path or --module');
+  assert.deepEqual(scopeless.selection.steps, []);
+  assert.deepEqual(pending(scopeless), ['manual scope']);
+  for (const result of [unmapped, unreviewed, scopeless]) {
+    assert.equal(result.code, 2);
+    assert.equal(result.receipt.status, 'blocked');
+  }
+  for (const result of [unmapped, unreviewed, scopeless, reviewed]) assert.equal(coverage(result), 'partial');
+
+  writeFileSync(join(root, 'simulate-drift'), '');
+  const stale = run([]);
+  assert.deepEqual(stale.receipt.outcomes, [{ id: 'ui:example', state: 'stale' }]);
+  unlinkSync(join(root, 'simulate-drift'));
+  body("throw new Error('broken');");
+  const failed = run([]);
+  assert.deepEqual(failed.receipt.outcomes, [{ id: 'ui:example', state: 'failed' }]);
+  writeFileSync(input, 'not a test');
+  const blocked = run([]);
+  assert.deepEqual(blocked.receipt.outcomes, [{ id: 'ui:example', state: 'blocked' }]);
+  for (const result of [stale, failed, blocked]) assert.equal(coverage(result), 'incomplete');
+
+  // Discovery was interrupted, so there is no outcome that could read as a result.
+  const interrupted = run(['--path', 'backend/one.txt']);
+  assert.equal(interrupted.report.status, 'CANCELLED');
+  assert.deepEqual(ids(interrupted.selection.steps), ['core:unit::']);
+  assert.deepEqual(interrupted.receipt, { status: 'cancelled', runId: interrupted.report.runId, canContinue: false });
+  assert.equal(coverage(interrupted), 'unreported');
+
+  // Without a recorded selection nothing starts and nothing is claimed.
+  const taken = join(root, 'taken.json');
+  writeFileSync(taken, 'kept');
+  const refusals = [taken, 'relative.json', join(root, 'missing/selection.json')].map(path =>
+    run([], { BUILDER_TEST_SELECTION: path }));
+  const policy = join(root, 'tools/builder/testing/matrix.json');
+  const matrix = JSON.parse(readFileSync(policy, 'utf8'));
+  matrix.rules['long' + 'x'.repeat(140_000)] = { paths: ['long/'], own: ['ui:example'], also: [], floor: 1 };
+  writeFileSync(policy, JSON.stringify(matrix));
+  const oversized = run(['--path', 'long/one.ts']);
+  assert.match(oversized.report.detail, /bytes exceed 262144$/);
+  for (const refused of [...refusals, oversized]) {
+    assert.equal(refused.code, 2);
+    assert.match(refused.report.detail, /Cannot record the test selection/);
+    assert.equal(refused.report.runId, undefined);
+    assert.equal(refused.receipt, undefined);
+  }
+  assert.equal(readFileSync(taken, 'utf8'), 'kept');
+});
+
+test('checks start in the published order and a failure leaves later ones skipped', () => {
+  const checks = ['adapter', 'bindings', 'core:a::', 'core:b::', 'desktop:c::', 'format', 'lint:core', 'review',
+    'typecheck', 'ui:log-parsing'];
+  const names = ['a::one', 'b::two'];
+  const group = {
+    rust: [{ target: 'core', names }, { target: 'desktop', names: ['c::three'] }],
+    node: [{ file: 'Script/tests/log-parsing.test.mts', names: ['case'] }], count: 4,
+  };
+  const libtest = (cases: string[]) => ['running ' + cases.length + ' tests', ...cases.map(name => `test ${name} ... ok`),
+    `test result: ok. ${cases.length} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s`].join('\n');
+  function outcomes(broken?: string, error = new Error('broken')) {
+    const started: string[] = [];
+    const tracked = tracker(ordered(checks).map(id => ({ id })));
+    const run = () => execute(checks, group, (program, args) => {
+      if (args.includes(broken!)) throw error;
+      if (args.at(-1) === 'verify') return 'test result: ok. 3 passed; 0 failed;';
+      if (args.includes('--check') && program !== 'cargo') return 'done: 71 generated types are current.';
+      if (args.includes('--exact')) return libtest(args.includes('syncdash-desktop') ? ['c::three'] : names);
+      return args.includes('--test') ? JSON.stringify({ file: 'Script/tests/log-parsing.test.mts', name: 'case', passed: true }) : '';
+    }, undefined, (ids, action) => {
+      started.push(...ids);
+      return tracked.track(ids, action);
+    });
+    if (broken) assert.throws(run);
+    else run();
+    return { started, states: tracked.report() };
+  }
+  const passed = outcomes();
+  assert.deepEqual(passed.started, ['adapter', 'format', 'lint:core', 'typecheck', 'bindings', 'core:a::', 'core:b::',
+    'desktop:c::', 'ui:log-parsing']);
+  assert.deepEqual(ordered(checks), passed.started);
+  assert.ok(passed.states.every(item => item.state === 'passed'));
+  // Selectors of one target share its command, so they share its state.
+  const states = Object.fromEntries(outcomes('a::one').states.map(item => [item.id, item.state]));
+  assert.deepEqual(states, { adapter: 'passed', format: 'passed', 'lint:core': 'passed', typecheck: 'passed',
+    bindings: 'passed', 'core:a::': 'failed', 'core:b::': 'failed', 'desktop:c::': 'skipped', 'ui:log-parsing': 'skipped' });
+  const cancelled = outcomes('c::three', new NativeFailure('stopped', 130, null)).states;
+  assert.deepEqual(cancelled.slice(-2), [{ id: 'desktop:c::', state: 'cancelled' }, { id: 'ui:log-parsing', state: 'skipped' }]);
+});
+
+test('Node files share the state of their batch of 32 and keep their order', () => {
+  const files = ['Script/audits', 'Script/tests'].flatMap(dir => readdirSync(dir).map(name => dir + '/' + name))
+    .filter(file => directSelector(file)).sort();
+  assert.ok(files.length > 33 && files.length <= 64);
+  const checks = files.map(file => directSelector(file)!);
+  const group = { rust: [], node: files.map(file => ({ file, names: ['case'] })), count: files.length };
+  for (const broken of [undefined, 0, 1]) {
+    const tracked = tracker(ordered(checks).map(id => ({ id })));
+    let batch = 0;
+    const run = () => execute(checks, group, (_, args) => {
+      if (batch++ === broken) throw new NativeFailure('broken', 1, null);
+      return args.filter(arg => files.includes(arg)).map(file => JSON.stringify({ file, name: 'case', passed: true })).join('\n');
+    }, undefined, tracked.track);
+    if (broken === undefined) assert.equal(run().passed, files.length);
+    else assert.throws(run);
+    const states = broken === undefined ? ['passed', 'passed'] : broken ? ['passed', 'failed'] : ['failed', 'skipped'];
+    assert.deepEqual(tracked.report(), checks.map((id, index) => ({ id, state: states[index < 32 ? 0 : 1] })));
+  }
+});
+
+test('outcomes that do not fit the receipt move to their own new file', t => {
+  const root = scratch('SyncDash', 'outcomes-');
+  t.after(() => removeScratch(root));
+  const path = join(root, 'outcomes.json');
+  const result = { status: 'passed', runId: 'run-a', canContinue: true };
+  const many = Array.from({ length: 300 }, (_, n) => ({ id: 'ui:case-' + n, state: 'passed' }));
+  assert.deepEqual(JSON.parse(withOutcomes(result, many.slice(0, 2), path)), { ...result, outcomes: many.slice(0, 2) });
+  assert.equal(existsSync(path), false);
+  const text = withOutcomes(result, many, path);
+  const data = readFileSync(path);
+  assert.deepEqual(JSON.parse(text), { ...result, outcomesRef: {
+    sha256: createHash('sha256').update(data).digest('hex'), bytes: data.length } });
+  assert.deepEqual(JSON.parse(data.toString()), many);
+  // An occupied path loses the outcomes, which Builder reports, and never the receipt.
+  assert.deepEqual(JSON.parse(withOutcomes(result, many, path)), result);
+});
+
+test('only an explicit admission leaves the summary out, whatever the shell exports', () => {
+  const args = ['--json', '--path', 'unknown/new.ts'];
+  const env = { ...process.env, SYNCDASH_TEST_ADMISSION: '1', BUILDER_QUEUE_WORKER: undefined, RUN_HISTORY_SOURCE: 'cli' };
+  const native = (output: string) => {
+    const { elapsedMs, selection, ...report } = JSON.parse(output);
+    assert.equal(typeof elapsedMs, 'number');
+    return { selection, report };
+  };
+  const [python, ...flags] = process.platform === 'win32' ? ['py', '-3'] : ['python3'];
+  const entry = (mode: string) => {
+    const child = spawnSync(python, [...flags, '-B', 'tools/builder/test.py', mode, ...args], { encoding: 'utf8', env });
+    assert.equal(child.status, 2, child.stderr);
+    return native(child.stdout);
+  };
+  const plan = entry('plan');
+  const refused = entry('run');
+  assert.deepEqual(plan.selection.pending.map((item: { id: string }) => item.id), ['unmapped:unknown/new.ts', 'review']);
+  assert.equal(refused.selection, undefined);
+  assert.deepEqual(refused.report, plan.report);
 });
 
 test('named paths keep commit and push focused and defer Rust discovery even at release', () => {

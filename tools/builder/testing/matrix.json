@@ -386,6 +386,20 @@
       "add": []
     }
   ],
+  "lanes": {
+    "delivery": "manual",
+    "exfat-volume": "manual",
+    "live-ftp": "manual",
+    "live-ftps": "manual",
+    "live-sftp": "manual",
+    "live-smb": "manual",
+    "loopback-ssh": "manual",
+    "native-host": "host",
+    "native-watcher": "host",
+    "native-window": "host",
+    "performance": "manual",
+    "visual": "manual"
+  },
   "flags": {
     "boundary": {
       "floor": 2

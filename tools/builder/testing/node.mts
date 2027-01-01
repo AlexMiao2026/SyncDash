@@ -109,7 +109,9 @@ export default async function* report(events: AsyncIterable<TestEvent>) {
   }
 }
 
-export function executeNode(groups: readonly NodeGroup[], run: Run): number {
+type Around = <T>(checks: string[], action: () => T) => T;
+
+export function executeNode(groups: readonly NodeGroup[], run: Run, around: Around = (_, action) => action()): number {
   if (!groups.length) return 0;
   const allowed = new Set(catalog().values());
   for (const { file, names } of groups) {
@@ -121,11 +123,10 @@ export function executeNode(groups: readonly NodeGroup[], run: Run): number {
   let passed = 0;
   for (let offset = 0; offset < groups.length; offset += 32) {
     const batch = groups.slice(offset, offset + 32);
-    const output = run(process.execPath, [
+    passed += around(batch.map(group => directSelector(group.file)!), () => verifyNode(batch, run(process.execPath, [
       '--experimental-strip-types', '--test', nodeConcurrency,
       `--test-reporter=${import.meta.url}`, ...batch.map(group => group.file),
-    ]);
-    passed += verifyNode(batch, output);
+    ])));
   }
   return passed;
 }

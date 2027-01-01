@@ -43,6 +43,8 @@ export interface Matrix {
   nodeGroups?: Record<string, string[]>;
   additive_checks: (Overlay & { paths: string[] })[];
   flags: Record<string, Overlay>;
+  // Separate checks that need another host, or a person. Revisions before this key have none.
+  lanes?: Record<string, 'host' | 'manual'>;
   examples: Example[];
 }
 
@@ -109,6 +111,9 @@ export function parseMatrix(raw: unknown): Matrix {
       throw new Error('Invalid Node group ' + name);
     }
   }
+  for (const [lane, kind] of Object.entries(matrix.lanes ?? {})) {
+    if (!['host', 'manual'].includes(kind)) throw new Error('Invalid lane ' + lane);
+  }
   const paths = new Set<string>();
   for (const [key, rule] of Object.entries(matrix.rules)) {
     if (!/^[a-z][\w-]*$/.test(key)) throw new Error('Invalid owner ' + key);
@@ -142,6 +147,9 @@ export function parseMatrix(raw: unknown): Matrix {
       }
     }
     if (rule.separate !== undefined) strings(rule.separate, 'separate');
+    for (const lane of rule.separate ?? []) {
+      if (matrix.lanes && !Object.hasOwn(matrix.lanes, lane)) throw new Error('Undeclared lane ' + lane);
+    }
     const checks = 'own' in rule ? [...rule.own, ...rule.also] : rule.add ?? [];
     strings(checks, 'checks');
     for (const s of checks) {

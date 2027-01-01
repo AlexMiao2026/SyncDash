@@ -14,6 +14,26 @@ function rustCheck(check: string) {
   return !sideChecks.includes(check) && !nodeCheck(check);
 }
 
+interface Phase {
+  name: string;
+  checks: string[];
+}
+
+// The only source of execution order. Phase names are the history steps. A review is never executed.
+export function schedule(checks: string[]): Phase[] {
+  const each = (...names: string[]) => checks.filter(check => names.includes(check))
+    .map(check => ({ name: check, checks: [check] }));
+  const together = (name: string, members: string[]) => members.length ? [{ name, checks: members }] : [];
+  const first = [...each('adapter', 'format', 'lint:core', 'lint:desktop'), ...each('typecheck')];
+  if (checks.includes('full')) return [...first, ...each('full')];
+  return [...first, ...each('bindings'), ...together('Rust tests', checks.filter(rustCheck)),
+    ...together('Node tests', checks.filter(nodeCheck))];
+}
+
+export function ordered(checks: string[]) {
+  return schedule(checks).flatMap(phase => phase.checks);
+}
+
 export function discover(checks: string[], files: string[], matrix: Matrix, invoke: Run, measure: Measure = unmeasured) {
   const full = checks.includes('full');
   const nodes = full ? files.map(directSelector).filter((s): s is string => !!s) : checks.filter(nodeCheck);
@@ -70,36 +90,57 @@ export function verifyFull(inventory: Inventory, invoke: Run) {
   return { passed: node + rust.passed, bindings, ignored: rust.ignored };
 }
 
+function verifyAdapter(invoke: Run) {
+  const output = process.platform === 'win32'
+    ? invoke('cmd.exe', ['/d', '/c', 'builder.bat', 'verify'])
+    : invoke('./builder.command', ['verify']);
+  const totals = [...output.matchAll(/^test result: ok\. (\d+) passed; 0 failed;/gm)];
+  const count = totals.reduce((n, item) => n + Number(item[1]), 0);
+  if (!Number.isSafeInteger(count) || count < 1) {
+    throw new Error('Builder verification reported no passing adapter tests');
+  }
+  return count;
+}
+
 type Check = <T>(name: string, action: () => T) => T;
+// Wraps one native command with the selected checks that it decides.
+export type Track = <T>(checks: string[], action: () => T) => T;
 
 export function execute(checks: string[], inventory: Inventory, invoke: Run,
-  check: Check = (_, action) => action()) {
-  let adapterPassed = 0;
-  for (const s of checks) {
-    if (s === 'adapter') adapterPassed = check(s, () => {
-      const output = process.platform === 'win32'
-        ? invoke('cmd.exe', ['/d', '/c', 'builder.bat', 'verify'])
-        : invoke('./builder.command', ['verify']);
-      const totals = [...output.matchAll(/^test result: ok\. (\d+) passed; 0 failed;/gm)];
-      const count = totals.reduce((n, item) => n + Number(item[1]), 0);
-      if (!Number.isSafeInteger(count) || count < 1) {
-        throw new Error('Builder verification reported no passing adapter tests');
+  check: Check = (_, action) => action(), track: Track = (_, action) => action()) {
+  const verify: Check = (name, action) => check(name, () => track([name], action));
+  const result = { passed: 0, bindings: 0, ignored: 0, adapterPassed: 0 };
+  for (const { name, checks: members } of schedule(checks)) {
+    switch (name) {
+      case 'adapter':
+        result.adapterPassed = verify(name, () => verifyAdapter(invoke));
+        break;
+      case 'format':
+        verify(name, () => invoke('cargo', ['fmt', '--all', '--', '--check']));
+        break;
+      case 'lint:core': case 'lint:desktop': {
+        const crate = name === 'lint:core' ? 'syncdash' : 'syncdash-desktop';
+        verify(name, () => invoke('cargo', ['clippy', '--locked', '-p', crate, '--all-targets', '--no-deps', '--', '-D', 'warnings']));
+        break;
       }
-      return count;
-    });
-    if (s === 'format') check(s, () => invoke('cargo', ['fmt', '--all', '--', '--check']));
-    if (s === 'lint:core' || s === 'lint:desktop') {
-      const crate = s === 'lint:core' ? 'syncdash' : 'syncdash-desktop';
-      check(s, () => invoke('cargo', ['clippy', '--locked', '-p', crate, '--all-targets', '--no-deps', '--', '-D', 'warnings']));
+      case 'typecheck':
+        verify(name, () => runSuite(name, invoke));
+        break;
+      case 'full':
+        Object.assign(result, verify(name, () => verifyFull(inventory, invoke)));
+        break;
+      case 'bindings':
+        result.bindings = verify(name, () => bindingCount(runSuite('gen:types:check', invoke)));
+        break;
+      case 'Rust tests':
+        result.passed += check(name, () => executeRust(inventory.rust, invoke, (target, action) =>
+          track(members.filter(selector => parseRustSelector(selector).target === target), action)));
+        break;
+      case 'Node tests':
+        result.passed += check(name, () => executeNode(inventory.node, invoke, track));
+        break;
+      default: throw new Error('No command for ' + name);
     }
   }
-  if (checks.includes('typecheck')) check('typecheck', () => runSuite('typecheck', invoke));
-  if (checks.includes('full')) {
-    return { ...check('full', () => verifyFull(inventory, invoke)), adapterPassed };
-  }
-  const bindings = checks.includes('bindings') ? check('bindings', () => bindingCount(runSuite('gen:types:check', invoke))) : 0;
-  let passed = 0;
-  if (inventory.rust.length) passed += check('Rust tests', () => executeRust(inventory.rust, invoke));
-  if (inventory.node.length) passed += check('Node tests', () => executeNode(inventory.node, invoke));
-  return { passed, bindings, ignored: 0, adapterPassed };
+  return result;
 }

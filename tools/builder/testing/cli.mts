@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { readChanges } from './changes.mts';
-import { checkpoint, decision, help, options } from './checkpoint.mts';
+import { checkpoint, decision, help, noScope, options } from './checkpoint.mts';
 import { NativeFailure, nativeRunner, type Transcript } from './diagnostics.mts';
 import { digest, environment, preparation, receipt, unchanged } from './evidence.mts';
 import { Run, type Step } from '../../../Script/testing/run-history.mjs';
 import { discover, execute } from './runner.mts';
 import { directSelector, levels, readMatrix } from './selection.mts';
+import { record, summarize, tracker, withOutcomes } from './summary.mts';
 
 const costs = [
   'Diff review only', 'Seconds warm, compilation may dominate',
@@ -27,7 +28,7 @@ function finish(status: string, code = 0, detail?: string) {
 
 function main() {
   if (args.includes('--help')) return console.log(help);
-  if (!['plan', 'list', 'run', 'changed'].includes(mode)) throw new Error(help);
+  if (!['plan', 'admit', 'list', 'run', 'changed'].includes(mode)) throw new Error(help);
   const opts = options(args);
   const matrix = readMatrix();
   if (mode === 'list') {
@@ -39,7 +40,9 @@ function main() {
     else for (const [id, item] of entries) console.log(id + ' · ' + item.execution.executionMode);
     return;
   }
-  const preview = mode === 'plan' || opts.stage === 'classify';
+  // test.py asks to admit a run before queueing it. This is a plan without the public summary,
+  // because its output becomes that of the run when the plan is refused.
+  const preview = mode === 'plan' || mode === 'admit' || opts.stage === 'classify';
   if (mode === 'changed' && !preview && process.env.BUILDER_QUEUE_WORKER !== '1'
     && existsSync('tools/builder/test.py')) {
     const [python, ...flags] = process.platform === 'win32' ? ['py', '-3'] : ['python3'];
@@ -49,16 +52,22 @@ function main() {
     return;
   }
   const receiptPath = preview ? undefined : process.env.BUILDER_TEST_RECEIPT;
-  delete process.env.BUILDER_TEST_RECEIPT;
+  // Only the owner of the receipt reports to Builder. Nested runs must not inherit these paths.
+  const selectionPath = receiptPath && process.env.BUILDER_TEST_SELECTION;
+  const outcomesPath = process.env.BUILDER_TEST_OUTCOMES;
+  for (const name of ['BUILDER_TEST_RECEIPT', 'BUILDER_TEST_SELECTION', 'BUILDER_TEST_OUTCOMES']) delete process.env[name];
+  let tracked: ReturnType<typeof tracker> | undefined;
   function publish(status: string) {
     report.verification = status;
     report.canContinue = ['passed', 'reused', 'skipped'].includes(status);
-    if (receiptPath) writeFileSync(receiptPath, JSON.stringify({
-      status, runId: report.runId, canContinue: report.canContinue,
-    }), { flag: 'wx' });
+    if (!receiptPath) return;
+    const result = { status, runId: report.runId, canContinue: report.canContinue };
+    writeFileSync(receiptPath, tracked ? withOutcomes(result, tracked.report(), outcomesPath)
+      : JSON.stringify(result), { flag: 'wx' });
   }
   const changes = readChanges(opts);
-  const plan = checkpoint(matrix, changes, opts);
+  const planned = checkpoint(matrix, changes, opts);
+  const { obligations, ...plan } = planned;
   const actual = process.env.SYNCDASH_TEST_EXECUTION;
   delete process.env.SYNCDASH_TEST_EXECUTION;
   if (!preview) {
@@ -72,6 +81,14 @@ function main() {
   const { checks, level, pending, rows, blocked, required, unverified, lanes } = plan;
   Object.assign(report, { head, base, inputs, policy, node: opts.node, stage: opts.stage, staged: opts.staged,
     flags: opts.flags, ...plan, cost: costs[level] });
+  if (json && mode === 'plan' && opts.stage !== 'classify') {
+    report.selection = summarize(matrix, planned, changes, opts);
+  }
+  if (selectionPath) {
+    const selection = summarize(matrix, planned, changes, opts);
+    record(selectionPath, selection);
+    tracked = tracker(selection.steps);
+  }
   log('Execution ' + plan.execution.executionMode + ' · preferred ' + plan.execution.preferredMode);
   log(opts.stage + ' · L' + level + ' ' + levels[level] + ' · ' + costs[level]);
   log('Revision ' + head.slice(0, 10) + ' · inputs ' + inputs.slice(0, 12));
@@ -108,9 +125,9 @@ function main() {
     publish('skipped');
     return finish('NO CHANGES', 0, 'No tests requested');
   }
-  if (!checks.length && !lanes.length) {
+  if (obligations.unscoped) {
     publish('blocked');
-    return finish('BLOCKED', 2, 'Specify a changed path or --module');
+    return finish('BLOCKED', 2, noScope);
   }
 
   if (preview) return finish('PLAN', 0, 'Case discovery and toolchain checks deferred to execution');
@@ -170,12 +187,14 @@ function main() {
     preparing = false;
     const prepared = steps.length;
     if (prior) steps.push({ name: 'Task receipt', status: 'reused' });
-    const result = prior ?? execute(checks, inventory, invoke, check);
+    if (prior) tracked?.settle('reused', prior.reusedFrom);
+    const result = prior ?? execute(checks, inventory, invoke, check, tracked?.track);
     if (checks.includes('adapter') !== (result.adapterPassed > 0)) throw new Error('Missing or unexpected adapter evidence');
     if (result.passed !== inventory.count) throw new Error('Incomplete verification');
     const executed = steps.length > prepared;
     if (!prepare('Input recheck', 'inputRecheck', () => unchanged(changes, readChanges(opts), opts.staged))) {
       history.finish('stale', { steps, exitCode: 2 });
+      tracked?.settle('stale');
       publish('stale');
       return finish('BLOCKED', 2, 'Inputs changed during verification. Replan before handoff.');
     }
@@ -215,6 +234,9 @@ function main() {
       console.error('Failed to append diagnostics:', failure);
     }
     history.finish(status, { steps, exitCode, ...(signal ? { signal } : {}) });
+    // An interrupted preparation decided nothing about any check, so it reports no outcomes.
+    if (preparing && cancelled) tracked = undefined;
+    else if (preparing) tracked?.settle(status);
     publish(status);
     finish(cancelled ? 'CANCELLED' : preparing ? 'BLOCKED' : 'FAIL', signal ? 128 + signal : exitCode, detail);
   }

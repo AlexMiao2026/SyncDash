@@ -39,7 +39,7 @@ def main(args):
         if os.getenv("BUILDER_QUEUE_WORKER") != "1":
             # Ask the same native planner before admission. The executor rechecks
             # the selection after waiting and owns the only history record.
-            preview = subprocess.run([*command[:3], "plan", *command[4:], "--json"],
+            preview = subprocess.run([*command[:3], "admit", *command[4:], "--json"],
                                      cwd=root, stdout=subprocess.PIPE)
             if preview.returncode:
                 if "--json" in args:

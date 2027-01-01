@@ -37,6 +37,20 @@
     {"paths": ["Dev/src/shell/"], "floor": 1, "add": ["cli"]},
     {"paths": ["Dev/src/workflow/pipeline/apply/execute/file_transaction.rs", "Dev/src/application/run/archive/binding.rs", "Dev/src/services/store/version/restore/transaction.rs", "Dev/src-tauri/src/features/operations/authorization/store/issuance.rs"], "floor": 3, "add": []}
   ],
+  "lanes": {
+    "delivery": "manual",
+    "exfat-volume": "manual",
+    "live-ftp": "manual",
+    "live-ftps": "manual",
+    "live-sftp": "manual",
+    "live-smb": "manual",
+    "loopback-ssh": "manual",
+    "native-host": "host",
+    "native-watcher": "host",
+    "native-window": "host",
+    "performance": "manual",
+    "visual": "manual"
+  },
   "flags": {
     "boundary": {"floor": 2},
     "wire": {"floor": 2, "add": ["bindings", "typecheck", "audit:ipc-capabilities"]},

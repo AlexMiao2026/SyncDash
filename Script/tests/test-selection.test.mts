@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { checkpoint, options, type Changes } from '../../tools/builder/testing/checkpoint.mts';
 import { parseMatrix, policyFile, readMatrix, replayExamples, select } from '../../tools/builder/testing/selection.mts';
+import { summarize } from '../../tools/builder/testing/summary.mts';
 
 const matrix = readMatrix();
 const logs = 'Dev/typescript/core/domain/runs/logs.ts';
@@ -280,4 +281,136 @@ test('only an isolated geometry edit may defer the other results checks', () => 
   const bad = structuredClone(matrix);
   bad.rules.results.iterate![geometry] = ['ui:log-parsing'];
   assert.throws(() => parseMatrix(bad), /Invalid iteration subset/);
+});
+
+function published(paths: string[], args: string[], extra: Partial<Changes> = {}) {
+  const input = { ...changes, paths, ...extra };
+  const opts = options(args);
+  const plan = checkpoint(matrix, input, opts);
+  return { plan, selection: summarize(matrix, plan, input, opts) };
+}
+
+test('the public summary accounts for every native check, lane, obligation and unmapped path exactly once', () => {
+  const unknown = 'unknown/new.rs';
+  const gone = 'Script/tests/gone.test.mts';
+  const scopes = [...matrix.examples.map(example => example.files), [logs, scope, binding, unknown], [gone, logs],
+    ['package.json'], [policyFile], []];
+  const variants: { args: string[], decided?: 'verified' | 'omit' }[] = [
+    { args: [] }, { args: ['--level', '1'] }, { args: ['--level', '3'] }, { args: ['--module', 'run-scope'] },
+    { args: ['--flag', 'platform', '--flag', 'presentation'] }, { args: ['--reviewed'] },
+    { args: ['--tooling-only', 'test'] }, { args: ['--allow-full'] },
+    { args: ['--reviewed', '--allow-full', '--tooling-only', 'test'] },
+    { args: [], decided: 'verified' }, { args: ['--reviewed'], decided: 'omit' },
+  ];
+  const seen = { executable: 0, confirmed: 0, verified: 0, omit: 0 };
+  for (const paths of scopes) for (const stage of ['iterate', 'handoff', 'publish', 'milestone']) {
+    for (const { args, decided } of variants) for (const dirty of [false, true]) {
+      const extra = { dirty, deleted: paths.filter(path => path === gone) };
+      const inputs = ['--stage', stage, ...args];
+      // The lanes that this request selects before anyone decides about one of them.
+      const undecided = checkpoint(matrix, { ...changes, paths, ...extra }, options(inputs));
+      const lanes = undecided.pendingHandoff?.lanes ?? undecided.separate;
+      if (decided && !lanes.length) continue;
+      const { plan, selection } = published(paths,
+        [...inputs, ...(decided ? ['--' + decided, lanes[0] + '=private note'] : [])], extra);
+      const gap = plan.pendingHandoff;
+      const has = (flag: string) => args.includes(flag);
+
+      // Everything below comes from the native plan and the request, never from the summary.
+      const expected = new Map<string, string>();
+      const expect = (id: string, kind: string) => {
+        assert.ok(!expected.has(id), id);
+        expected.set(id, kind);
+      };
+      const blocked = plan.blocked.length > 0 || plan.required.length > 0;
+      const selected = plan.checks.filter(check => check !== 'review');
+      for (const check of selected) expect(check, blocked ? 'deferred' : 'step');
+      for (const check of gap?.checks ?? []) if (check !== 'review') expect(check, 'deferred');
+      for (const row of gap?.paths ?? []) {
+        if (row.owner !== 'unmapped') expect('path:' + row.owner + ':' + row.path, 'deferred');
+      }
+      if (gap) expect('handoff', 'deferred');
+      for (const text of new Set([...plan.blocked, ...(gap?.blocked ?? [])])) {
+        if (text.startsWith('unmapped ')) expect(text.replace(' ', ':'), 'unmapped');
+        else expect('index-drift', 'deferred');
+      }
+      const level = gap?.level ?? plan.level;
+      if ([...plan.checks, ...(gap?.checks ?? [])].includes('review') || paths.includes(policyFile)) {
+        expect('review', has('--reviewed') ? 'confirmed' : 'review');
+      }
+      if ((gap?.impact ?? plan.impact).length && level < 3 && !has('--module')) {
+        expect('impact', has('--tooling-only') ? 'confirmed' : 'manual');
+      }
+      if (level === 3 && !has('--allow-full')) expect('full-authorization', 'manual');
+      if (plan.rows.length && !plan.checks.length && !plan.separate.length) expect('scope', 'manual');
+      for (const lane of lanes) expect(lane, decided && lane === lanes[0]
+        ? { verified: 'confirmed', omit: 'excluded' }[decided] : matrix.lanes![lane]);
+
+      const found = [...selection.steps.map(step => [step.id, 'step']), ...selection.pending.map(item => [item.id,
+        item.reason.startsWith('Confirmed by the caller with --') && item.kind === 'manual' ? 'confirmed'
+          : item.reason === 'Excluded by the caller with --omit' && item.kind === matrix.lanes![item.id] ? 'excluded'
+          : item.kind])];
+      const label = [...inputs, decided, ...paths, dirty].join(' ');
+      assert.deepEqual(found.sort(), [...expected].sort(), label);
+      assert.doesNotMatch(JSON.stringify(selection), /private/);
+      if (selection.steps.length) seen.executable++;
+      if ([...expected.values()].includes('confirmed')) seen.confirmed++;
+      if (decided) seen[decided]++;
+      if (stage === 'iterate' && plan.rows.length) assert.ok(selection.pending.length, label);
+    }
+  }
+  for (const [kind, count] of Object.entries(seen)) assert.ok(count > 50, kind + ' ' + count);
+});
+
+test('the source names the requested scope and only a base comparison has a base', () => {
+  const source = (...args: string[]) => published([logs, scope], args).selection.source;
+  const paths = [logs, scope];
+  const head = changes.head;
+  assert.deepEqual(source('--path', logs, '--path', scope), { kind: 'paths', paths, base: null, head });
+  assert.deepEqual(source('--path', logs, '--module', 'run-scope'), { kind: 'paths', paths, base: null, head });
+  assert.deepEqual(source('--staged'), { kind: 'staged', paths, base: null, head });
+  assert.deepEqual(source('--stage', 'publish'), { kind: 'staged', paths, base: null, head });
+  assert.deepEqual(source('--base', 'main'), { kind: 'base', paths, base: changes.base, head });
+  assert.deepEqual(source('--module', 'run-scope'), { kind: 'module', paths, base: null, head });
+  assert.deepEqual(source(), { kind: 'worktree', paths, base: null, head });
+});
+
+test('the summary follows the declared stage and keeps a default handoff as the project resolves it', () => {
+  const geometry = ['Dev/typescript/ui/features/compare-results/model/virtualGeometry.ts'];
+  const ids = (items: { id: string }[]) => items.map(item => item.id);
+  const iterate = published(geometry, ['--stage', 'iterate']).selection;
+  assert.deepEqual(ids(iterate.steps), ['ui:virtual-geometry']);
+  assert.deepEqual(ids(iterate.pending), ['typecheck', 'ui:display-path', 'ui:grouping', 'ui:recorded-compare', 'handoff']);
+  const handoff = published(geometry, ['--stage', 'handoff']).selection;
+  assert.deepEqual(ids(handoff.steps),
+    ['typecheck', 'ui:display-path', 'ui:grouping', 'ui:recorded-compare', 'ui:virtual-geometry']);
+  assert.deepEqual(handoff.pending, []);
+  assert.deepEqual(published(geometry, []).selection, handoff);
+  assert.deepEqual(handoff.steps[4], {
+    id: 'ui:virtual-geometry', kind: 'ui', host: 'any', target: 'virtual-geometry', filters: [], needs: [],
+    covers: ['results'], reasons: ['results: handoff L1'],
+  });
+  assert.match(handoff.selector, /^[0-9a-f]{64}$/);
+});
+
+test('a confirmation is never invented and never presented as a result', () => {
+  const css = ['Dev/typescript/styles/results.css'];
+  const pending = (...args: string[]) => published(css, args).selection.pending.map(({ id, kind }) => [id, kind]);
+  assert.deepEqual(pending(), [['review', 'review'], ['visual', 'manual']]);
+  assert.deepEqual(pending('--reviewed'), [['review', 'manual'], ['visual', 'manual']]);
+  // A flag for a review that nothing requires confirms nothing.
+  assert.deepEqual(published([logs], ['--reviewed', '--tooling-only', 'none']).selection.pending, []);
+  assert.deepEqual(published(css, ['--reviewed', '--omit', 'visual=private note']).selection.pending[1],
+    { id: 'visual', kind: 'manual', reason: 'Excluded by the caller with --omit' });
+  const { selection } = published(css, ['--reviewed', '--verified', 'visual=private note']);
+  assert.ok(selection.pending.every(item => item.reason.startsWith('Confirmed by the caller')));
+  assert.doesNotMatch(JSON.stringify(selection), /private/);
+});
+
+test('each separate lane declares whether it needs another host or a person', () => {
+  for (const lanes of [{ ...matrix.lanes, visual: 'robot' }, { 'native-host': 'host' }]) {
+    assert.throws(() => parseMatrix({ ...matrix, lanes }), /lane/);
+  }
+  // Earlier revisions are still replayed from Git history.
+  assert.ok(parseMatrix({ ...matrix, lanes: undefined }));
 });
