@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { relative } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 import { assertCurrent, compileParameters, compilePolicy } from '../../tools/builder/testing/catalog.mts';
 import { readChanges } from '../../tools/builder/testing/changes.mts';
@@ -22,7 +26,8 @@ test('the test matrix assigns an owner to every tracked path in scope', () => {
 
 test('each owner and additive path pattern matches a live file', () => {
   // New rules and their files can be reviewed together before either reaches the index.
-  const patterns = [...rules, ...matrix.additive_checks].flatMap(rule => rule.paths);
+  const patterns = [...rules, ...matrix.additive_checks].flatMap(rule => rule.paths)
+    .concat(rules.flatMap(rule => Object.keys(rule.iterate ?? {})));
   const stale = patterns.filter(pattern => !files.some(path =>
     pattern.endsWith('/') ? path.startsWith(pattern) : path === pattern));
   assert.deepEqual(stale, []);
@@ -76,4 +81,36 @@ test('the current test policy satisfies its recorded selection examples', () => 
     }
   }
   replayExamples(matrix);
+});
+
+test('named value imports select their direct behavior witnesses at handoff', () => {
+  const consumers = new Map<string, Set<string>>();
+  for (const path of files) {
+    const check = directSelector(path);
+    if (!check?.startsWith('ui:')) continue;
+    const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest);
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) ||
+          statement.importClause?.isTypeOnly || !/^#(core|ui)\//.test(statement.moduleSpecifier.text)) continue;
+      const names = statement.importClause?.namedBindings;
+      if (!names || !ts.isNamedImports(names) || !names.elements.some(item => !item.isTypeOnly)) continue;
+      const file = relative(repositoryRoot, fileURLToPath(import.meta.resolve(statement.moduleSpecifier.text)))
+        .replaceAll('\\', '/');
+      const checks = consumers.get(file) ?? new Set<string>();
+      checks.add(check);
+      consumers.set(file, checks);
+    }
+  }
+  function missing(policy: typeof matrix) {
+    return [...consumers].flatMap(([path, expected]) => {
+      const plan = select(policy, { paths: [path], stage: 'handoff' });
+      return [...expected].filter(check => !files.includes(path) || !plan.rows[0].checks.includes(check))
+        .map(check => path + ' requires ' + check);
+    });
+  }
+  assert.deepEqual(missing(matrix), []);
+  const broken = structuredClone(matrix);
+  const pill = 'Dev/typescript/ui/features/roots/model/configPills.ts';
+  broken.additive_checks = broken.additive_checks.filter(rule => !rule.paths.includes(pill));
+  assert.deepEqual(missing(broken), [pill + ' requires ui:config-pills']);
 });

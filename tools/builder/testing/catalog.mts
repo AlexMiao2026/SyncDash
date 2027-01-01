@@ -29,7 +29,18 @@ function suite(id: string) {
     if (/[?*:\x00-\x1f]/.test(path) || pattern.endsWith('/')) throw new Error('Invalid suite path ' + pattern);
     return path;
   });
+  const iterate: Record<string, string[]> = {};
+  if (data.iterate !== undefined) {
+    if (!data.iterate || Array.isArray(data.iterate) || typeof data.iterate !== 'object') {
+      throw new Error('Invalid iteration map ' + id);
+    }
+    for (const [path, ids] of Object.entries(data.iterate)) {
+      if (!Array.isArray(ids)) throw new Error('Invalid iteration subset ' + path);
+      iterate[path] = ids.map(selector);
+    }
+  }
   return { paths, floor: data.tier, own: data.checks.map(selector), also: data.also,
+    ...(data.iterate === undefined ? {} : { iterate }),
     ...(data.execution === undefined ? {} : { execution: data.execution }),
     ...(data.separate === undefined ? {} : { separate: data.separate }) };
 }

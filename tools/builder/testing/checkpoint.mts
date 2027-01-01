@@ -74,25 +74,16 @@ export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
     replayExamples(matrix);
     if (changes.previousMatrix) replayExamples(matrix, parseMatrix(changes.previousMatrix).examples);
   }
-  const plan = select(matrix, { ...changes, ...opts });
-  const required: string[] = [];
+  const local = evaluate(matrix, changes, opts, policyChanged);
+  const handoff = opts.stage === 'iterate' && local.rows.length
+    ? evaluate(matrix, changes, { ...opts, stage: 'handoff' }, policyChanged) : undefined;
+  const { required, ...plan } = local;
   const unverified: string[] = [];
-  if (opts.staged && changes.dirty) plan.blocked.push('Worktree differs from the index');
-  if (opts.stage !== 'iterate') {
-    if ((plan.checks.includes('review') || policyChanged) && !opts.reviewed) {
-      required.push('Confirm the diff and any policy changes with --reviewed');
-    }
-    const affected = opts.modules.some(key => !matrix.requires_impact_review.includes(key) && matrix.rules[key].floor > 0);
-    if (plan.impact.length && !affected && !opts['tooling-only']?.trim() && plan.level < 3) {
-      required.push('Declare affected --module, --tooling-only REASON or --level 3 for ' + plan.impact.join(', '));
-    }
-  }
-  if (plan.level === 3 && !opts['allow-full']) required.push('Full suite requires --allow-full');
   const verified = decisions(opts.verified);
   const omitted = decisions(opts.omit);
   const mandatory = new Set(opts.flags.flatMap(flag => matrix.flags[flag].separate ?? []));
   for (const lane of [...verified.keys(), ...omitted.keys()]) {
-    if (!plan.separate.includes(lane) || (verified.has(lane) && omitted.has(lane))) {
+    if (!(handoff ?? plan).separate.includes(lane) || (verified.has(lane) && omitted.has(lane))) {
       throw new Error('Unknown or conflicting check decision ' + lane);
     }
     if (mandatory.has(lane) && omitted.has(lane)) throw new Error('Required check cannot be omitted ' + lane);
@@ -113,7 +104,35 @@ export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
         row.checks.every(check => local.includes(check) && /^(ui|audit):/.test(check));
     });
   const execution = decision(quick ? 'quick' : 'standard', opts);
-  return { ...plan, required, lanes, unverified, execution };
+  if (!handoff) return { ...local, pendingHandoff: undefined, lanes, unverified, execution };
+  const pendingHandoff = {
+    level: handoff.level,
+    paths: handoff.rows.filter(row => row.path && !plan.rows.some(local =>
+      local.path === row.path && local.owner === row.owner)).map(({ path, owner }) => ({ path, owner })),
+    checks: handoff.checks.filter(check => !plan.checks.includes(check)),
+    blocked: handoff.blocked,
+    required: handoff.required,
+    impact: handoff.impact,
+    lanes: handoff.separate.filter(lane => !verified.has(lane) && !omitted.has(lane)),
+  };
+  return { ...local, pending: handoff.level, pendingHandoff, lanes, unverified, execution };
+}
+
+function evaluate(matrix: Matrix, changes: Changes, opts: Options, policyChanged: boolean) {
+  const plan = select(matrix, { ...changes, ...opts });
+  const required: string[] = [];
+  if (opts.staged && changes.dirty) plan.blocked.push('Worktree differs from the index');
+  if (opts.stage !== 'iterate') {
+    if ((plan.checks.includes('review') || policyChanged) && !opts.reviewed) {
+      required.push('Confirm the diff and any policy changes with --reviewed');
+    }
+    const affected = opts.modules.some(key => !matrix.requires_impact_review.includes(key) && matrix.rules[key].floor > 0);
+    if (plan.impact.length && !affected && !opts['tooling-only']?.trim() && plan.level < 3) {
+      required.push('Declare affected --module, --tooling-only REASON or --level 3 for ' + plan.impact.join(', '));
+    }
+  }
+  if (plan.level === 3 && !opts['allow-full']) required.push('Full suite requires --allow-full');
+  return { ...plan, required };
 }
 
 export function decision(preferredMode: 'quick' | 'standard', opts: Options) {

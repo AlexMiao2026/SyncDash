@@ -10,12 +10,32 @@ export function digest(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-export function environment(rust: boolean, run: Run) {
+// Names come only from fixed operations and validated Rust targets. Keep raw command data private.
+export function preparation() {
+  const results: Record<string, number> = {};
+  function measure<T>(name: string, action: () => T): T {
+    const start = performance.now();
+    try {
+      return action();
+    } finally {
+      const count = name + 'Calls';
+      const elapsed = name + 'Ms';
+      results[count] = (results[count] ?? 0) + 1;
+      results[elapsed] = (results[elapsed] ?? 0) + Math.round(performance.now() - start);
+    }
+  }
+  return { results, measure };
+}
+
+export type Measure = ReturnType<typeof preparation>['measure'];
+export const unmeasured: Measure = (_, action) => action();
+
+export function environment(rust: boolean, run: Run, measure: Measure = unmeasured) {
   return {
     host: process.platform + '-' + process.arch, os: release(), node: process.version,
     npm: process.env.npm_config_user_agent?.split(' ')[0],
-    cargo: rust ? run('cargo', ['--version']).trim() : undefined,
-    rustc: rust ? run('rustc', ['--version']).trim() : undefined,
+    cargo: rust ? measure('cargoVersion', () => run('cargo', ['--version']).trim()) : undefined,
+    rustc: rust ? measure('rustcVersion', () => run('rustc', ['--version']).trim()) : undefined,
     target: process.env.CARGO_BUILD_TARGET ?? 'native', features: 'default',
   };
 }

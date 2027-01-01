@@ -52,7 +52,8 @@ Use [test selection](TESTING.md) for the executable workflow. From the repositor
 root run `npm run test:plan` and inspect the owners, missing evidence and cost. Run
 `npm run test:changed` at handoff with the same change-intent flags. Plans never compile or run tests.
 Execution discovers cases and can compile the selected targets. Add `--stage iterate` for a
-preliminary module check. Keep visual, performance, live and native evidence separate.
+preliminary module check. A successful nonempty iteration always reports partial coverage.
+Read `pendingHandoff` and run the handoff before using its continuation decision. Keep visual, performance, live and native evidence separate.
 
 Select by risk. Time and resource estimates below assume available dependencies and warm caches.
 Record actual elapsed time when practical. Report the host, results and any missing evidence.

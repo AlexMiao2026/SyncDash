@@ -121,21 +121,27 @@ export function executeNode(groups: readonly NodeGroup[], run: Run): number {
   let passed = 0;
   for (let offset = 0; offset < groups.length; offset += 32) {
     const batch = groups.slice(offset, offset + 32);
-    const expected = new Map(batch.map(({ file, names }) => [file, new Set(names)]));
     const output = run(process.execPath, [
       '--experimental-strip-types', '--test', nodeConcurrency,
-      `--test-reporter=${import.meta.url}`, ...expected.keys(),
+      `--test-reporter=${import.meta.url}`, ...batch.map(group => group.file),
     ]);
-    for (const line of output.split(/\r?\n/).filter(Boolean)) {
-      const result = JSON.parse(line);
-      if (result.passed !== true || !expected.get(result.file)?.delete(result.name)) {
-        throw new Error(`Skipped, failed or unexpected Node test: ${line}`);
-      }
-      passed++;
+    passed += verifyNode(batch, output);
+  }
+  return passed;
+}
+
+export function verifyNode(groups: readonly NodeGroup[], output: string) {
+  const expected = new Map(groups.map(({ file, names }) => [file, new Set(names)]));
+  let passed = 0;
+  for (const line of output.split(/\r?\n/).filter(Boolean)) {
+    const result = JSON.parse(line);
+    if (result.passed !== true || !expected.get(result.file)?.delete(result.name)) {
+      throw new Error(`Skipped, failed or unexpected Node test: ${line}`);
     }
-    for (const [file, names] of expected) {
-      if (names.size) throw new Error(`Missing Node tests in ${file}: ${[...names].join(', ')}`);
-    }
+    passed++;
+  }
+  for (const [file, names] of expected) {
+    if (names.size) throw new Error(`Missing Node tests in ${file}: ${[...names].join(', ')}`);
   }
   return passed;
 }

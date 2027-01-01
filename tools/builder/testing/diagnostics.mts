@@ -51,13 +51,14 @@ function copy(fd: number, stream: 'stdout' | 'stderr', log: Transcript, limit: n
 }
 
 export function nativeRunner(log: Transcript, limit = 32 * 1024 * 1024) {
-  return (program: string, args: string[]) => {
+  return (program: string, args: string[], capture?: 'ordered') => {
     const root = scratch('SyncDash', 'native-');
     const fds: number[] = [];
     try {
       for (const stream of ['stdout', 'stderr']) fds.push(openSync(join(root, stream), 'wx+', 0o600));
       const child = spawnSync(program, args, {
-        stdio: ['ignore', fds[0], fds[1]],
+        // Cargo writes target boundaries to stderr and libtest rows to stdout.
+        stdio: ['ignore', fds[0], capture === 'ordered' ? fds[0] : fds[1]],
         env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: undefined, CARGO_NET_OFFLINE: 'true' },
       });
       log.write('\n[' + program + ' · ' + (child.signal ?? child.status ?? 'launch error') + ']');

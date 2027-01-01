@@ -13,6 +13,9 @@
     "ui-display-path",
     "ui-recorded-compare"
   ],
+  "iterate": {
+    "Dev/typescript/ui/features/compare-results/model/virtualGeometry.ts": ["ui-virtual-geometry"]
+  },
   "also": [
     "ui:run-scope",
     "ui:compare-workspace",

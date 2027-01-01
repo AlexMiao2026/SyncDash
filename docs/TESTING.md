@@ -106,7 +106,12 @@ review or host evidence. With no changes, request a module or a milestone explic
 
 ## Data flow
 
-The local `run` and `npm run test:changed` entries submit their arguments to the shared Builder queue when installed. The selector recomputes the scope after admission. Node suites use at most four concurrent files and honor smaller task allocations. Preview, classification and CI remain independent. A successful iteration with pending verification still leaves the build gate incomplete.
+The local `run` and `npm run test:changed` entries submit their arguments to the shared Builder queue when installed. The selector recomputes the scope after admission. Node suites use at most four concurrent files and honor smaller task allocations. Preview, classification and CI remain independent. Every nonempty iteration leaves the build gate incomplete. The CLI compares the original paths,
+modules, deletions, exports, package classification and flags with an unrestricted handoff.
+It reports the remaining paths and owners, check IDs, required reviews and impact declarations,
+risk level, blockers and separate lanes in `pendingHandoff`. This comparison never runs the handoff.
+An iteration can exit zero with `verification: partial` and `canContinue: false`, including on a receipt
+hit. A genuine empty change still skips. Evaluate handoff independently before continuing.
 
 ```text
 base + index + worktree + untracked files      change intent + target hosts
@@ -142,6 +147,21 @@ base + index + worktree + untracked files      change intent + target hosts
 | L3 Regression | Run `npm run test:all` once and keep uncovered requirements. | Archive binding, replacement transaction, architectural refactor | 12 s in one warm Mac run, allow minutes and substantial CPU and disk on a cold build |
 
 The highest level is a reporting summary. A Run Scope change and an independent log parser edit select 65 + 4 cases. The log edit stays at L1. Promote both ends of a changed interface with `boundary`. A single L3 requirement covers the whole default suite. Extra checks such as typechecking remain independent. Authorization follows [local limits](local-development.md#limits). List any missing permission once at classification and continue the eligible work.
+
+### Comparing selection changes
+
+Freeze a revision and the input fingerprint, host, stage, mode, paths, intent flags, required
+reviews and lane decisions. Compare the same positive and neighboring negative inputs before
+and after the change. For the static survey, use the tracked paths returned by Git discovery
+and call `select` on each path at iterate and handoff without inferred diff metadata. Record
+equal-level additions separately from raised floors. Count declarations separately from the
+discovered non-ignored Rust target/name and Node file/title pairs, executed cases, reused
+evidence and side checks. Historical case counts are observations only.
+
+The testing-policy audit resolves named value imports from `#core/` and `#ui/` in direct
+behavior tests through the package import map. Each source handoff must reach that witness.
+The audit excludes type-only, relative, dynamic and transitive imports. Exact-path additions
+preserve the other files' existing owners and floors.
 
 ## Reference measurements
 
@@ -181,7 +201,7 @@ Keep synthetic failure cases, isolated filesystem tests and [recorded runs](reco
 2. Match direct Node test and audit files to themselves. Otherwise use the longest matching exact file or directory prefix ending in a slash. Reject ties, unknown paths and stale selectors. Keep valid requirements visible on a blocked plan. New tests run themselves. A removed test needs review of its replacement or the intentional loss of coverage.
 3. Combine all matching additive checks with the owning rule, including those for old paths. Check Rust export declarations on both sides independently. Validate every export source against the binding and typecheck requirements even if a path was omitted from the matrix. Keep generated output and generators paired.
 4. Include a short change-intent review. Use `boundary` for shared behavior, `wire` for schema changes, `platform` for OS seams, `presentation` for rendering and `resource` for measurable workload changes. Require `high-risk` for changed write authority, data-loss potential, incompatible persistence or broad architectural changes. A path alone cannot decide those semantics. For shared manifests, build files and module roots record affected owners or a reviewed tooling-only explanation. Unbounded runtime impact requires L3.
-5. Take the maximum applicable floor per path. A higher requested level may raise it. Iteration can preview only `own` and must display the pending floor. At handoff or publication union each path's selectors and additions. Deduplicate by target and exact test identity. Do not follow `also` recursively. Collapse the covered checks to one full command when L3 applies. Carry `separate` candidates forward for an explicit applicability decision.
+5. Take the maximum applicable floor per path. A higher requested level may raise it. Iteration normally selects `own`. An exact `iterate` entry in an L1 suite can select a nonempty subset of its own UI checks for a single unflagged, undeleted file with no module or raised level. The geometry pilot defers grouping, display-path and recorded Compare while editing `virtualGeometry.ts`. Hook edits, mixed paths and boundary changes retain the normal route. Handoff always restores all four files and typechecking. At handoff or publication union each path's selectors and additions. Deduplicate by target and exact test identity. Do not follow `also` recursively. Collapse the covered checks to one full command when L3 applies. Carry `separate` candidates forward for an explicit applicability decision.
 6. Compare the plan with actual execution. An empty filter or unexpected skip fails a required selection even if the command exits zero. A missing host is unverified. Require a reviewed alternative for any untested invariant. Replan after fixes and reuse only identical successful checks.
 
 ### Native delivery checks
@@ -199,8 +219,9 @@ floor must be declared explicitly in the new example for the same inputs.
 [Git discovery](../tools/builder/testing/changes.mts) feeds [pure selection](../tools/builder/testing/selection.mts).
 [Checkpoint rules](../tools/builder/testing/checkpoint.mts) collect review and host evidence.
 [Execution](../tools/builder/testing/runner.mts) accepts typed selectors and fixed command templates.
-The L3 path calls the package's `test:all` once and checks the reported Rust and Node names
-against the discovered inventory. The package script remains available directly.
+The L3 path executes the shared `test:all` commands once. The Node reporter verifies file and
+title. Cargo target markers delimit each libtest result set, including its summary. Missing or
+ambiguous boundaries and equal names from a different file or target fail reconciliation. The package script remains available directly.
 The matrix cannot supply arbitrary commands.
 
 | Selector | Resolution |
@@ -265,10 +286,11 @@ build, smoke and packaging steps and prints their run IDs in the job log.
 
 History cannot authorize a checkpoint or replace a task receipt. A no-change or review-only
 request is `skipped`. Reused receipts report `reusedCases` separately from fresh passes.
-A higher pending floor or unverified lane makes coverage `partial`. Changed inputs make
+A nonempty iteration or unverified lane makes coverage `partial`. Changed inputs make
 it `stale`. The CLI still owns the exit code, diagnostic details and JSON report.
 Native stdout and stderr, including Node test messages, assertion causes and stack frames,
-are captured separately per command. The CLI prints a short stderr excerpt after each
+are captured separately per command except for the full Cargo workspace step, which captures
+both streams in order to retain target identity. The CLI prints a short stderr excerpt after each
 command and keeps stdout available for JSON. For the full report, open
 `syncdash-diagnostics/<diagnosticRef>` under the executor's host history directory
 (on macOS, `~/Library/Application Support/Builder General/run-history` by default).
@@ -279,7 +301,22 @@ Keep raw diagnostics private and share only reviewed excerpts.
 Run `python3 -B tools/builder/test.py run --paths Script/tests/test-runner.test.mts` to check
 the lifecycle against isolated inputs and a disposable host directory.
 
+### Preparation costs
+
+The JSON `preparation` counters and history step results record calls and elapsed milliseconds
+for Node parsing, both Cargo lists per selected target, tool versions, task lookup when enabled
+and the final input reread. Treat counters as details of their enclosing step. Keep queue delay
+and test execution separate. Each task hit still requires current inventory and tool versions.
+No compiled artifact or cross-run inventory cache is used.
+
 ## Separate checks
+
+The E2E `openssh.rs` entry and its child fixtures require L3 plus loopback and live SFTP
+decisions. The production client retains L2 and native-host coverage. E2E `lanes.rs` requires
+decisions for `live-sftp`, `live-smb`, `live-ftp`, `live-ftps` and `exfat-volume`. Its sibling
+`unicode.rs` only adds live SFTP. Both keep local conformance. Give an inapplicability reason
+for each optional omission. Leave applicable missing evidence unverified. No selection starts
+a live transfer, mounts a volume or authorizes an ignored test.
 
 | Trigger | Procedure and acceptance | Planning cost |
 | --- | --- | --- |

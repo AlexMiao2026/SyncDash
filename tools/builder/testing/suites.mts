@@ -29,7 +29,7 @@ export const suites = {
   'test:frontend:audit': [audits],
   'test:all': [
     bindings,
-    ['Rust workspace tests', 'cargo', 'test', '--workspace', '--quiet', '--', '--format', 'pretty'],
+    ['Rust workspace tests', 'cargo', 'test', '--workspace', '--locked', '--color', 'never', '--', '--format', 'pretty'],
     behavior, audits,
   ],
 } satisfies Record<string, Command[]>;

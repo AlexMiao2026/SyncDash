@@ -150,6 +150,16 @@ test('Apply fixtures keep the integration floor and history still selects only t
   const history = select(matrix, { paths: ['Dev/src/application/run/history/migration.rs'], stage: 'handoff' });
   assert.ok(history.checks.includes('integration:apply_ops#ledger_'));
   assert.ok(!history.checks.includes('integration:apply_ops'));
+  for (const [path, witness] of [
+    ['Dev/typescript/core/application/operations/operationReview.ts', 'desktop:features::operations::authorization::'],
+    ['Dev/typescript/core/domain/compare/plan.ts', 'core:pipeline::apply::tests::stale::'],
+    ['tests/version_restore.rs', 'integration:version_restore'],
+    ['Dev/src/base/fs/vfs/sftp/resume.rs', 'core:pipeline::apply::tests::stale::resume::'],
+    ['tests/fixtures/recorded/windows-mirror.json', 'ui:recorded-privacy'],
+  ]) {
+    const { checks } = select(matrix, { paths: [logs, path], stage: 'handoff' });
+    assert.ok(checks.includes(witness), path + ' requires ' + witness);
+  }
 });
 
 test('suite changes require review and preserve the previous acceptance examples', () => {
@@ -182,4 +192,92 @@ test('Quick requires only declared checks and overrides never narrow a checkpoin
   const changed = structuredClone(matrix);
   changed.rules['logs-ui'].execution = { preferredMode: 'quick', expectedDurationMs: 2300 };
   assert.equal(checkpoint(parseMatrix(changed), changes, options(['--module', 'logs-ui'])).execution.executionMode, 'quick');
+});
+
+test('iteration reports unrestricted handoff obligations even at an equal level', () => {
+  const pending = (paths: string[], args: string[] = [], extra: Partial<Changes> = {}) =>
+    checkpoint(matrix, { ...changes, paths, ...extra }, options(['--stage', 'iterate', ...args])).pendingHandoff!;
+  assert.deepEqual(pending([logs]).checks, ['typecheck']);
+  const css = pending(['Dev/typescript/styles/results.css']);
+  assert.deepEqual(css.lanes, ['visual']);
+  assert.match(css.required.join(), /--reviewed/);
+  const mixed = pending([scope, logs, binding, 'unknown/new.rs'], ['--module', 'run-scope']);
+  assert.equal(mixed.level, 3);
+  assert.deepEqual(mixed.paths.map(row => row.path), [logs, binding, 'unknown/new.rs']);
+  assert.ok(mixed.checks.includes('full'));
+  assert.match(mixed.required.join(), /--allow-full/);
+  assert.deepEqual(mixed.blocked, ['unmapped unknown/new.rs']);
+  const removed = ['Script/tests/gone.test.mts', 'Dev/src/application/run/history/migration.rs'];
+  const impact = pending([...removed, 'package.json'], [], { deleted: removed, exports: [removed[1]] });
+  assert.ok(impact.checks.includes('bindings') && impact.checks.includes('typecheck'));
+  assert.match(impact.required.join(), /--reviewed/);
+  assert.match(impact.required.join(), /--tooling-only/);
+  assert.ok(impact.impact.includes('shared'));
+  assert.equal(checkpoint(matrix, changes, options(['--stage', 'iterate'])).pendingHandoff, undefined);
+});
+
+test('exact consumer overlays leave neighbors alone and preserve generated contracts', () => {
+  const plan = (...paths: string[]) => select(matrix, {
+    paths: paths.map(path => 'Dev/typescript/' + path), stage: 'handoff',
+  }).checks;
+  const workspace = 'core/application/compare-workspace/';
+  const checks = plan(workspace + 'compareWorkspaceModel.ts', workspace + 'compareWorkspaceExecution.ts',
+    'core/infrastructure/preferences/compareWorkspacePreferences.ts');
+  assert.equal(checks.filter(check => check === 'ui:run-scope').length, 1);
+  assert.ok(checks.includes('ui:recorded-compare'));
+  assert.ok(!plan(workspace + 'compareWorkspaceRepository.ts').includes('ui:run-scope'));
+  for (const [file, check] of [['comparePlanRuleVectors', 'ui:compare-plan-rules'], ['rigorPresets', 'ui:job-fields']]) {
+    const checks = plan('core/types/generated/' + file + '.ts');
+    for (const item of [check, 'bindings', 'typecheck']) assert.ok(checks.includes(item), file + ' ' + item);
+  }
+  assert.ok(!plan('core/types/generated/Job.ts').includes('ui:job-fields'));
+});
+
+test('fixture applicability follows the backend without running an ignored case', () => {
+  const e2e = 'Dev/src/application/run/e2e/';
+  const plan = (path: string, ...args: string[]) => checkpoint(matrix,
+    { ...changes, paths: [path] }, options(args));
+  for (const path of ['openssh.rs', 'openssh/blocks.rs']) {
+    const result = plan(e2e + path);
+    assert.equal(result.level, 3);
+    assert.deepEqual(result.unverified, ['live-sftp', 'loopback-ssh']);
+    assert.match(result.required.join(), /--allow-full/);
+  }
+  const client = plan('Dev/src/base/fs/vfs/sftp/openssh.rs');
+  assert.equal(client.level, 2);
+  assert.ok(client.unverified.includes('native-host'));
+  const lanes = e2e + 'lanes.rs';
+  assert.deepEqual(plan(lanes).unverified, ['exfat-volume', 'live-ftp', 'live-ftps', 'live-sftp', 'live-smb']);
+  assert.deepEqual(plan(e2e + 'unicode.rs').unverified, ['live-sftp']);
+  for (const path of [lanes, e2e + 'unicode.rs']) assert.ok(plan(path).checks.includes('core:fs::vfs::conformance::'));
+  assert.throws(() => plan(lanes, '--omit', 'live-ftp= '));
+  assert.throws(() => plan(lanes, '--omit', 'live-ftp=offline', '--verified', 'live-ftp=fixture'));
+  assert.throws(() => plan(lanes, '--flag', 'platform', '--omit', 'native-host=offline'));
+  assert.deepEqual(plan(lanes, '--omit', 'exfat-volume=network-only').unverified,
+    ['live-ftp', 'live-ftps', 'live-sftp', 'live-smb']);
+});
+
+test('only an isolated geometry edit may defer the other results checks', () => {
+  const root = 'Dev/typescript/ui/features/compare-results/';
+  const geometry = root + 'model/virtualGeometry.ts';
+  const input = { stage: 'iterate', paths: [geometry] };
+  const all = ['ui:display-path', 'ui:grouping', 'ui:recorded-compare', 'ui:virtual-geometry'];
+  assert.deepEqual(select(matrix, input).checks, ['ui:virtual-geometry']);
+  for (const extra of [{ level: 1 }, { flags: ['boundary'] }, { deleted: [geometry] },
+    { paths: [geometry, root + 'hooks/useVirtualRows.ts'] },
+    { paths: [geometry, root + 'hooks/useVirtualScopeFolders.ts'] }]) {
+    assert.deepEqual(select(matrix, { ...input, ...extra }).checks, all);
+  }
+  assert.deepEqual(select(matrix, { ...input, paths: [geometry, logs] }).checks, [...all, 'ui:log-parsing'].sort());
+  for (const stage of ['handoff', 'publish']) {
+    const plan = select(matrix, { ...input, stage, flags: ['presentation', 'boundary'] });
+    for (const check of [...all, 'ui:run-scope', 'ui:compare-workspace', 'audit:frontend-contracts', 'typecheck']) {
+      assert.ok(plan.checks.includes(check), check);
+    }
+    assert.deepEqual(plan.separate, ['visual']);
+    assert.equal(plan.checks.includes('audit:frontend-dist'), stage === 'publish');
+  }
+  const bad = structuredClone(matrix);
+  bad.rules.results.iterate![geometry] = ['ui:log-parsing'];
+  assert.throws(() => parseMatrix(bad), /Invalid iteration subset/);
 });

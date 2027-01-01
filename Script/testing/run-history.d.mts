@@ -3,6 +3,7 @@ export interface Step {
   name: string;
   status: Outcome | 'running' | 'pending';
   durationMs?: number;
+  results?: Record<string, number>;
 }
 
 export class Run {

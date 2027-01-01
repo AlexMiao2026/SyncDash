@@ -1,29 +1,41 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { readChanges } from '../../tools/builder/testing/changes.mts';
 import { nativeRunner, NativeFailure } from '../../tools/builder/testing/diagnostics.mts';
-import { unchanged } from '../../tools/builder/testing/evidence.mts';
+import { environment, preparation, receipt, unchanged } from '../../tools/builder/testing/evidence.mts';
 import { discover, execute, verifyFull } from '../../tools/builder/testing/runner.mts';
 import { removeScratch, scratch } from '../testing/scratch.mjs';
 import { suites } from '../../tools/builder/testing/suites.mts';
 import { readMatrix } from '../../tools/builder/testing/selection.mts';
 
 const inventory = {
-  rust: [{ target: 'core', names: ['pipeline::one'] }],
-  node: [{ file: 'Script/tests/a.test.mts', names: ['case two'] }],
-  count: 2,
+  rust: ['core', 'desktop'].map(target => ({ target, names: ['pipeline::one'] })),
+  node: ['Script/tests/a.test.mts', 'Script/audits/b.audit.mts'].map(file => ({ file, names: ['case two'] })),
+  count: 4,
 };
-const output = [
-  'done: 71 generated types are current.',
+const rustOutput = ['Dev/src/lib.rs', 'src/main.rs'].map(path => [
+  '     Running unittests ' + path + ' (target/debug/deps/test)',
+  'running 2 tests',
   'test pipeline::one ... ok',
-  'test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.01s',
-  '✔ case two (4.32ms)',
-  'ℹ skipped 0',
-].join('\n');
+  'test pipeline::live ... ignored, needs authorization',
+  'test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s',
+].join('\n')).join('\n');
+const nodeRows = inventory.node.map(({ file }) => JSON.stringify({ file, name: 'case two', passed: true }));
+function fullOutput(rust = rustOutput, node = nodeRows, bindings = 'done: 71 generated types are current.') {
+  return (program: string, args: string[], capture?: 'ordered') => {
+    if (program === 'cargo') {
+      assert.equal(capture, 'ordered');
+      return rust;
+    }
+    if (args.includes('--check')) return bindings;
+    assert.ok(args.some(arg => arg.startsWith('--test-reporter=file:')));
+    return node[args.at(-1)!.includes('audits') ? 1 : 0];
+  };
+}
 
 test('the SSH fixture previews a small bounded workload and requires an explicit stress budget', () => {
   // No CLI path or Apply authority is supplied, even to the large plan preview.
@@ -64,29 +76,70 @@ test('the CLI only previews requested cases and denies unauthorized full executi
   assert.ok(blocked.data.required.some((s: string) => s.includes('--allow-full')));
 });
 
-test('full regression checks exact Rust and Node names and rejects missing evidence', () => {
-  const expected = { passed: 2, bindings: 71, ignored: 2 };
-  assert.deepEqual(verifyFull(output, inventory), expected);
-  assert.deepEqual(verifyFull(output.replace('✔ case two (4.32ms)', 'ok 1 - case two'), inventory), expected);
+test('full regression reconciles titles within each Rust target and Node file', () => {
+  assert.deepEqual(verifyFull(inventory, fullOutput()), { passed: 4, bindings: 71, ignored: 2 });
   for (const broken of [
-    output.replace('case two', 'case three'), output.replace('one', 'other'),
-    output.replace('71', '0'), output.replace('skipped 0', 'skipped 1'),
-  ]) assert.throws(() => verifyFull(broken, inventory));
+    fullOutput(rustOutput.replace('src/main.rs', 'Dev/src/lib.rs')),
+    fullOutput(rustOutput.replace('pipeline::one', 'pipeline::other')),
+    fullOutput(rustOutput.replace('1 ignored', '0 ignored')),
+    fullOutput(rustOutput.replace(' ... ok', ' ... FAILED')),
+    fullOutput(rustOutput.slice(rustOutput.indexOf('running 2'))),
+    fullOutput(rustOutput, [nodeRows[0], nodeRows[0]]),
+    fullOutput(rustOutput, [nodeRows[0], nodeRows[1].replace('case two', 'case three')]),
+    fullOutput(rustOutput, [nodeRows[0], nodeRows[1].replace('true', 'false')]),
+    fullOutput(rustOutput, [nodeRows[0], '']),
+    fullOutput(rustOutput, nodeRows, 'stale generated types'),
+  ]) assert.throws(() => verifyFull(inventory, broken));
 });
 
-test('a full run keeps typechecking and avoids executing selected groups twice', () => {
+test('a full run keeps independent checks and avoids executing selected groups twice', () => {
   const calls: string[] = [];
-  const result = execute(['full', 'typecheck'], inventory, (program, args) => {
-    if (program === 'cargo') {
-      calls.push('cargo');
-      return output;
-    }
-    assert.equal(program, process.execPath);
-    calls.push(args.at(-1)!);
-    return '';
-  });
-  assert.equal(result.passed, 2);
-  assert.deepEqual(calls, ['--noEmit', '--check', 'cargo', 'Script/tests/*.test.mts', 'Script/audits/*.audit.mts']);
+  const full = fullOutput();
+  const result = execute(['adapter', 'format', 'lint:core', 'lint:desktop', 'full', 'typecheck'], inventory,
+    (program, args, capture) => {
+      if (args.at(-1) === 'verify') {
+        calls.push('adapter');
+        return 'test result: ok. 3 passed; 0 failed;';
+      }
+      if (program === 'cargo' && args[0] !== 'test') {
+        calls.push(args[0] === 'fmt' ? 'format' : args[args.indexOf('-p') + 1]);
+        return '';
+      }
+      calls.push(program === 'cargo' ? 'cargo' : args.at(-1)!);
+      return args.includes('--noEmit') ? '' : full(program, args, capture);
+    });
+  assert.equal(result.passed, 4);
+  assert.equal(result.adapterPassed, 3);
+  assert.deepEqual(calls, ['adapter', 'format', 'syncdash', 'syncdash-desktop', '--noEmit', '--check',
+    'cargo', 'Script/tests/*.test.mts', 'Script/audits/*.audit.mts']);
+});
+
+test('preparation counts overlapping prefixes once per target and lists both inventories before reuse', () => {
+  const matrix = readMatrix();
+  matrix.rules = { sample: { paths: ['sample'], floor: 1, also: [],
+    own: ['core', 'core:unit::', 'cli', 'desktop', 'integration:apply_ops',
+      'integration:pack_roundtrip', 'integration:version_restore'] } };
+  matrix.additive_checks = [];
+  matrix.flags = {};
+  for (const checks of [['core', 'core:unit::'], ['full']]) {
+    const calls: string[] = [];
+    const metrics = preparation();
+    const run = (program: string, args: string[]) => {
+      calls.push(program);
+      if (args.includes('--version')) return 'fixture';
+      assert.ok(args.includes('--list'));
+      return args.includes('--ignored') ? '0 tests, 0 benchmarks' : 'unit::one: test\n1 test, 0 benchmarks';
+    };
+    const selected = discover(checks, ['Script/tests/log-parsing.test.mts'], matrix, run, metrics.measure);
+    environment(true, run, metrics.measure);
+    const targets = checks.includes('full') ? 6 : 1;
+    assert.equal(selected.rust.length, targets);
+    assert.equal(calls.length, targets * 2 + 2);
+    assert.equal(metrics.results.coreListCalls, 1);
+    assert.equal(metrics.results.coreIgnoredListCalls, 1);
+    assert.equal(metrics.results.cargoVersionCalls, 1);
+    assert.equal(metrics.results.rustcVersionCalls, 1);
+  }
 });
 
 test('log parsing discovery stays local and never starts Cargo', () => {
@@ -104,6 +157,46 @@ test('evidence is invalidated by changed bytes, revision, paths or staged drift'
     assert.ok(!unchanged(snapshot, { ...snapshot, ...update }, false));
   }
   assert.ok(!unchanged(snapshot, { ...snapshot, dirty: true }, true));
+});
+
+test('receipt identity rejects different inputs and bounds age to the original run', t => {
+  const root = scratch('SyncDash', 'receipt-');
+  const original = process.cwd();
+  const git = Object.entries(process.env).filter(([name]) => name.startsWith('GIT_'));
+  t.after(() => {
+    process.chdir(original);
+    for (const [name, value] of git) process.env[name] = value;
+    removeScratch(root);
+  });
+  for (const [name] of git) delete process.env[name];
+  process.chdir(root);
+  execFileSync('git', ['init', '-q']);
+  mkdirSync('node_modules');
+  const lock = 'node_modules/.package-lock.json';
+  writeFileSync(lock, 'first');
+  const identity = { head: 'commit', host: 'mac', flags: [], checks: ['core'], toolchain: 'A', names: ['one'] };
+  const now = Date.now();
+  const clock = t.mock.method(Date, 'now', () => now);
+  const id = 'run-' + 'a'.repeat(32);
+  const task = () => receipt('fixture', identity);
+  task().store({ passed: 1, ignored: 0, adapterPassed: 0, bindings: 0 }, id);
+  assert.equal(task().read(1)?.reusedFrom, id);
+  assert.equal(receipt('different', identity).read(1), undefined);
+  for (const update of [{ head: 'new' }, { host: 'win' }, { flags: ['wire'] }, { checks: ['cli'] },
+    { toolchain: 'B' }, { names: ['renamed'] }, { names: [] }]) {
+    assert.equal(receipt('fixture', { ...identity, ...update }).read(1), undefined, JSON.stringify(update));
+  }
+  writeFileSync(lock, 'second');
+  assert.equal(task().read(1), undefined);
+  writeFileSync(lock, 'first');
+  mkdirSync('other');
+  process.chdir('other');
+  assert.equal(task().read(1), undefined);
+  process.chdir(root);
+  for (const age of [-1, 8 * 3600_000, 8 * 3600_000 + 1]) {
+    clock.mock.mockImplementation(() => now + age);
+    assert.equal(task().read(1), undefined);
+  }
 });
 
 test('history follows the verification result independently of receipts and previews', (t) => {
@@ -125,13 +218,17 @@ test('history follows the verification result independently of receipts and prev
   // Expose just the synthetic input to discovery and keep task receipts in scratch.
   writeFileSync(join(root, 'git.mjs'), `
     import child from 'node:child_process';
-    import { existsSync } from 'node:fs';
+    import { appendFileSync, existsSync } from 'node:fs';
+    let inventories = 0;
     import { syncBuiltinESMExports } from 'node:module';
     child.execFileSync = (command, args) => {
       if (command !== 'git') throw new Error(command);
       if (args.includes('--absolute-git-dir')) return process.cwd();
       if (args.includes('--show-prefix')) return Buffer.from('\\n');
       if (args.includes('--verify')) return Buffer.from('1'.repeat(40));
+      if (args.includes('ls-files') && ++inventories === 2 && existsSync('simulate-drift')) {
+        appendFileSync('Script/tests/example.test.mts', ' ');
+      }
       if (args.includes('ls-files')) return Buffer.from(existsSync('Script/tests/example.test.mts')
         ? '? Script/tests/example.test.mts\\0' : '');
       if (args.includes('ls-tree') || args.includes('diff')) return Buffer.alloc(0);
@@ -183,9 +280,26 @@ test('history follows the verification result independently of receipts and prev
     import { appendFileSync } from 'node:fs';
     test('private case', () => { ${code} });`);
   body("console.warn('private warning'); console.log('private stdout');");
+  const preliminary = invoke('changed', '--stage', 'iterate', '--task', 'iteration');
+  const hit = invoke('changed', '--stage', 'iterate', '--task', 'iteration');
+  for (const { record, report } of [preliminary, hit]) {
+    assert.equal(record.status, 'partial');
+    assert.equal(record.exitCode, 0);
+    assert.equal(record.steps.at(-1).status, 'pending');
+    assert.equal(report.canContinue, false);
+    assert.equal(report.verification, 'partial');
+    assert.equal(report.preparation.nodeParsingCalls, 1);
+    assert.equal(report.preparation.receiptLookupCalls, 1);
+    assert.equal(report.preparation.inputRecheckCalls, 1);
+    assert.deepEqual(Object.assign({}, ...record.steps.map((step: { results: object }) => step.results)),
+      report.preparation);
+  }
+  assert.equal(hit.record.reusedFrom, preliminary.record.runId);
+  assert.ok(!hit.record.steps.some((step: { name: string }) => step.name === 'Node tests'));
   const first = invoke('changed', '--task', 'private');
   assert.equal(first.report.status, 'PASS');
   assert.equal(first.record.status, 'passed');
+  assert.equal(first.report.canContinue, true);
   assert.equal(first.record.results.passed, 1);
   assert.deepEqual(first.record.modules, ['ui:example']);
   const transcript = (record: {diagnosticRef: string}) =>
@@ -201,6 +315,13 @@ test('history follows the verification result independently of receipts and prev
   const partial = invoke('changed', '--flag', 'platform');
   assert.equal(partial.report.status, 'UNVERIFIED');
   assert.equal(partial.record.status, 'partial');
+  const drift = join(root, 'simulate-drift');
+  writeFileSync(drift, '');
+  const staleHit = invoke('changed', '--task', 'private');
+  assert.equal(staleHit.record.status, 'stale');
+  assert.ok(staleHit.record.steps.some((step: { status: string }) => step.status === 'reused'));
+  assert.equal(staleHit.report.canContinue, false);
+  unlinkSync(drift);
   body("appendFileSync(new URL(import.meta.url), ' ')");
   const stale = invoke('changed', '--task', 'private');
   assert.equal(stale.report.status, 'BLOCKED');
@@ -403,6 +524,8 @@ test('native output survives parser overflow and abnormal termination', () => {
   const chunks: Buffer[] = [];
   const run = nativeRunner({ ref: 'fixture.log', write: chunk => chunks.push(Buffer.from(chunk)) }, 8192);
   const output = () => Buffer.concat(chunks).toString('utf8');
+  assert.equal(run(process.execPath, ['-e',
+    "const fs = require('node:fs'); fs.writeSync(2, 'target'); fs.writeSync(1, 'case')"], 'ordered'), 'targetcase');
   assert.throws(() => run(process.execPath, ['-e', "console.log('early' + '中'.repeat(30000) + 'late')"]),
     /parser limit/);
   assert.ok(output().includes('early' + '中'.repeat(30000) + 'late'));

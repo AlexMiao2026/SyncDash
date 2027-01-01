@@ -18,6 +18,7 @@ interface Rule extends Requirement {
   execution?: Preference;
   paths: string[];
   own: string[];
+  iterate?: Record<string, string[]>;
   also: string[];
 }
 interface Overlay extends Requirement {
@@ -115,6 +116,14 @@ export function parseMatrix(raw: unknown): Matrix {
     strings(rule.own, key);
     strings(rule.also, key);
     if (!rule.own.length) throw new Error('Empty owner ' + key);
+    for (const [path, subset] of Object.entries(rule.iterate ?? {})) {
+      strings(subset, path);
+      if (rule.floor !== 1 || !path.endsWith('.ts') || owner(matrix, path) !== key ||
+          !subset.length || new Set(subset).size !== subset.length ||
+          subset.some(check => !rule.own.includes(check) || !check.startsWith('ui:'))) {
+        throw new Error('Invalid iteration subset ' + path);
+      }
+    }
     for (const pattern of rule.paths) {
       if (paths.has(pattern)) throw new Error('Ambiguous path ' + pattern);
       paths.add(pattern);
@@ -184,7 +193,9 @@ export function select(matrix: Matrix, input: Selection) {
     const selected = preliminary ? Math.max(level, Math.min(1, rule.floor)) : floor;
     highest = Math.max(highest, selected);
     pending = Math.max(pending, floor);
-    const local = new Set(rule.own);
+    const isolated = preliminary && paths.length === 1 && !modules.length && !level &&
+      !overlays.length && !input.deleted?.length;
+    const local = new Set(isolated && rule.iterate?.[path] ? rule.iterate[path] : rule.own);
     if (selected >= 2) for (const s of rule.also) local.add(s);
     if (!preliminary || selected >= 2) {
       for (const v of overlays) for (const s of v.add ?? []) local.add(s);

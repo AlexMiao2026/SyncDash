@@ -3,7 +3,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { readChanges } from './changes.mts';
 import { checkpoint, decision, help, options } from './checkpoint.mts';
 import { NativeFailure, nativeRunner, type Transcript } from './diagnostics.mts';
-import { digest, environment, receipt, unchanged } from './evidence.mts';
+import { digest, environment, preparation, receipt, unchanged } from './evidence.mts';
 import { Run, type Step } from '../../../Script/testing/run-history.mjs';
 import { discover, execute } from './runner.mts';
 import { directSelector, levels, readMatrix } from './selection.mts';
@@ -81,6 +81,12 @@ function main() {
   }
   for (const lane of lanes) log(lane.status + ' · ' + lane.lane + (lane.evidence ? ' · ' + lane.evidence : ''));
   for (const reason of [...blocked, ...required]) log('  ' + reason);
+  if (plan.pendingHandoff) {
+    const gap = plan.pendingHandoff;
+    log('Preliminary only · handoff L' + gap.level);
+    for (const item of gap.paths) log('  Deferred ' + item.path + ' → ' + item.owner);
+    for (const item of [...gap.checks, ...gap.blocked, ...gap.required, ...gap.lanes]) log('  Pending ' + item);
+  }
   if (checks.length) log('Checks · ' + checks.join(', '));
   if (blocked.length || (!preview && required.length)) {
     publish('blocked');
@@ -112,8 +118,11 @@ function main() {
   let preparing = true;
   let diagnostics: Transcript | undefined;
   const steps: Step[] = [];
-  function check<T>(name: string, action: () => T) {
-    const step: Step = { name, status: 'running' };
+  const metrics = preparation();
+  const counters: Record<string, number> = {};
+  report.preparation = counters;
+  function check<T>(name: string, action: () => T, results?: Record<string, number>) {
+    const step: Step = { name, status: 'running', ...(results ? { results } : {}) };
     steps.push(step);
     history.update({ steps });
     const started = performance.now();
@@ -126,7 +135,13 @@ function main() {
       throw error;
     } finally {
       step.durationMs = Math.floor(performance.now() - started);
+      if (results) Object.assign(counters, results);
     }
+  }
+
+  function prepare<T>(label: string, key: string, action: () => T): T {
+    const { measure, results } = preparation();
+    return check(label, () => measure(key, action), results);
   }
 
   try {
@@ -135,18 +150,22 @@ function main() {
     log('Diagnostics ' + diagnostics.ref);
     const invoke = nativeRunner(diagnostics);
     const { inventory, host } = check('Inventory and toolchain', () => {
-      const inventory = discover(checks, changes.files, matrix, invoke);
+      const inventory = discover(checks, changes.files, matrix, invoke, metrics.measure);
       const host = environment(!!inventory.rust.length || checks.some(c =>
-        c === 'adapter' || c === 'bindings' || c === 'format' || c.startsWith('lint:')), invoke);
+        c === 'adapter' || c === 'bindings' || c === 'format' || c.startsWith('lint:')), invoke, metrics.measure);
       return { inventory, host };
-    });
+    }, metrics.results);
     Object.assign(report, { inventory, host });
     log(inventory.count + ' cases · ' + inventory.rust.length + ' Rust targets · ' +
       inventory.node.length + ' Node files · ' + host.host);
 
-    const cache = opts.task && inventory.count ? receipt(opts.task,
-      { head, base, inputs, policy, inventory, checks, host, paths: changes.paths, flags: opts.flags }) : undefined;
-    const prior = cache?.read(inventory.count);
+    const task = opts.task;
+    const lookup = task && inventory.count ? prepare('Task lookup', 'receiptLookup', () => {
+      const cache = receipt(task, { head, base, inputs, policy, inventory, checks, host,
+        paths: changes.paths, flags: opts.flags });
+      return { cache, prior: cache.read(inventory.count) };
+    }) : undefined;
+    const prior = lookup?.prior;
     log(prior ? 'Reusing matching task evidence' : 'Running selected checks');
     preparing = false;
     const prepared = steps.length;
@@ -154,7 +173,8 @@ function main() {
     const result = prior ?? execute(checks, inventory, invoke, check);
     if (checks.includes('adapter') !== (result.adapterPassed > 0)) throw new Error('Missing or unexpected adapter evidence');
     if (result.passed !== inventory.count) throw new Error('Incomplete verification');
-    if (!unchanged(changes, readChanges(opts), opts.staged)) {
+    const executed = steps.length > prepared;
+    if (!prepare('Input recheck', 'inputRecheck', () => unchanged(changes, readChanges(opts), opts.staged))) {
       history.finish('stale', { steps, exitCode: 2 });
       publish('stale');
       return finish('BLOCKED', 2, 'Inputs changed during verification. Replan before handoff.');
@@ -163,9 +183,10 @@ function main() {
     if (result.adapterPassed) log(result.adapterPassed + ' Builder adapter tests passed');
     if (result.passed || !result.adapterPassed) log(result.passed + ' passed · ' + result.bindings + ' generated types checked' +
       (checks.includes('full') ? ' · ' + result.ignored + ' opt-in cases ignored' : ''));
-    if (!prior) cache?.store(result, history.runId);
-    const partial = unverified.length > 0 || pending > level;
-    const outcome = partial ? 'partial' : prior ? 'reused' : steps.length > prepared ? 'passed' : 'skipped';
+    if (!prior) lookup?.cache.store(result, history.runId);
+    const partial = unverified.length > 0 || !!plan.pendingHandoff;
+    if (plan.pendingHandoff) steps.push({ name: 'Handoff', status: 'pending' });
+    const outcome = partial ? 'partial' : prior ? 'reused' : executed ? 'passed' : 'skipped';
     for (const lane of lanes) {
       const name = /^[a-z][a-z0-9-]{0,63}$/.test(lane.lane) ? lane.lane : 'Separate verification';
       steps.push({ name, status: lane.status === 'PASS' ? 'reused'

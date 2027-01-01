@@ -1,3 +1,5 @@
+import { unmeasured, type Measure } from './evidence.mts';
+
 // Use compiled libtest names. Paths can differ and Cargo can succeed with zero matched cases.
 type Run = (program: string, args: string[]) => string;
 export interface RustGroup {
@@ -48,7 +50,7 @@ function inventory(target: string, ignored: boolean, run: Run): Set<string> {
   return names;
 }
 
-export function resolveRust(selectors: readonly string[], run: Run): RustGroup[] {
+export function resolveRust(selectors: readonly string[], run: Run, measure: Measure = unmeasured): RustGroup[] {
   if (!Array.isArray(selectors)) throw new Error('Expected an array of Rust selectors');
   const requests = new Map<string, Set<string>>();
   for (const selector of selectors) {
@@ -59,8 +61,10 @@ export function resolveRust(selectors: readonly string[], run: Run): RustGroup[]
   }
 
   return Array.from(requests, ([target, prefixes]) => {
-    const runnable = inventory(target, false, run);
-    for (const name of inventory(target, true, run)) {
+    const list = (ignored: boolean) => measure(target.replace(':', '_') + (ignored ? 'IgnoredList' : 'List'),
+      () => inventory(target, ignored, run));
+    const runnable = list(false);
+    for (const name of list(true)) {
       if (!runnable.delete(name)) throw new Error(`Inconsistent ignored inventory for ${target}`);
     }
     const selected = new Set<string>();
@@ -124,4 +128,55 @@ export function executeRust(groups: readonly RustGroup[], run: Run): number {
     }
   }
   return passed;
+}
+
+// Cargo reports source paths relative to each package, including the desktop package.
+const workspaceTargets = new Map([
+  ['unittests Dev/src/lib.rs', 'core'],
+  ['unittests Dev/src/main.rs', 'cli'],
+  ['unittests src/main.rs', 'desktop'],
+  ...rustTargets.filter(target => target.startsWith('integration:')).map((target): [string, string] =>
+    ['tests/' + target.slice('integration:'.length) + '.rs', target]),
+]);
+
+export function verifyWorkspace(groups: RustGroup[], output: string) {
+  const remaining = new Map(groups.map(group => [group.target, new Set(group.names)]));
+  let target: string | undefined;
+  let expected: Set<string> | undefined;
+  let passed = 0;
+  let ignored = 0;
+  let successes = 0;
+  let skips = 0;
+  for (const line of output.split(/\r?\n/)) {
+    const marker = /^\s*Running (.+?) \(.+\)$/.exec(line);
+    const docs = /^\s*Doc-tests \S+$/.test(line);
+    if (marker || docs) {
+      if (expected) throw new Error('Missing Rust summary for ' + target);
+      target = docs ? 'doctests' : workspaceTargets.get(marker![1].replaceAll('\\', '/'));
+      expected = docs ? new Set<string>() : target ? remaining.get(target) : undefined;
+      if (!target || !expected) throw new Error('Unexpected Rust target ' + line);
+      remaining.delete(target);
+      successes = skips = 0;
+      continue;
+    }
+    const result = /^test (\S+)(?: - should panic)? \.\.\. (ok|ignored(?:, .*)?)$/.exec(line);
+    if (result && expected) {
+      if (result[2] === 'ok') {
+        if (!expected.delete(result[1])) throw new Error('Unexpected Rust case in ' + target + ': ' + line);
+        successes++;
+      } else skips++;
+      continue;
+    }
+    if (line.startsWith('test result:')) {
+      const summary = /^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored; 0 measured; 0 filtered out;/.exec(line);
+      if (!summary || !expected || expected.size || successes !== Number(summary[1]) || skips !== Number(summary[2])) {
+        throw new Error('Incomplete Rust results for ' + target);
+      }
+      passed += successes;
+      ignored += skips;
+      expected = undefined;
+    } else if (line.startsWith('test ')) throw new Error('Unexpected Rust result ' + line);
+  }
+  if (expected || remaining.size) throw new Error('Incomplete Rust workspace results');
+  return { passed, ignored };
 }
