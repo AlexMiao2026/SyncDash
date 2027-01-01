@@ -7,6 +7,7 @@ Historical dates below use the first repository record for each topic.
 
 | Start | Plan or report | Evidence |
 |---|---|---|
+| 2027-01-01 | [Design review entry points](2027-01-01-design-audit/plan.md) | [Checks](2027-01-01-design-audit/plan.md#checks) |
 | 2026-12-31 | [Test selection audit](2026-12-31-test-reduction-review/audit.md) and [reduction plan](2026-12-31-test-reduction-review/plan.md) | [Verification matrix](2026-12-31-test-reduction-review/verification.md) |
 | 2026-12-31 | [CLI snapshot build cache](2026-12-31-cli-snapshot-cache/plan.md) | [Checks](2026-12-31-cli-snapshot-cache/plan.md#checks) |
 | 2026-12-29 | [Background sync and recovery](2026-12-29-background-recovery/plan.md) | [Checks](2026-12-29-background-recovery/plan.md#checks) |

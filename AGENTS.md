@@ -21,7 +21,7 @@ Leave the user's personal `.docs/0 dev note.md` untouched.
 - A successful Compare is immutable evidence. Only explicit forget removes it. Keep expired results viewable, require fresh Compare after restart for execution, and set invalid stored results aside unchanged with a warning in `app.jsonl`.
 - Run Scope owns membership in engine plan order. Sorting, grouping, folding and path display never change it. Pending or failed filters block Apply. Manual Apply requires authenticated Differences and executable rows.
 - Keep window authorities separate. Tauri commands delegate to features. Frontend IPC stays in `Dev/typescript/core/infrastructure/tauri/`. Keep wire fields `snake_case`, annotate 64-bit values for JSON-compatible TypeScript numbers and regenerate via `npm run gen:types`.
-- Start UI work with the interactive page in `design/`. Match layout, colors and basic interaction across webviews. Use the `Dev/typescript/styles.css` entry, shared tokens and webview zoom. Text needs at least 11 px and 4.5:1 contrast. Avoid inline styles and opacity for dim text.
+- Start UI work in the corresponding [design page](docs/local-development.md#design-and-visual-checks). Keep one current HTML file per window. Confine experiments to [dated test folders](design/test/README.md) and load them only through an explicit A/B selection. Use [app.html](design/app.html) for navigation and [index.html](design/index.html) for review controls and layout checks. Match layout, colors and basic interaction across webviews. Use the `Dev/typescript/styles.css` entry, shared tokens and webview zoom. Text needs at least 11 px and 4.5:1 contrast. Avoid inline styles and opacity for dim text.
 
 ## Verification and collaboration
 

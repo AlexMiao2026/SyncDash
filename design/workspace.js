@@ -1,6 +1,6 @@
 'use strict';
 const find = selector => document.querySelector(selector);
-const state = find('#state');
+let state = 'review';
 const { jobs, differences } = workspaceSample;
 const matches = workspaceSample.identical.map(([path, size]) => [path, 'identical', size]);
 const historyLabels = ['2 min ago · 28 items', 'Yesterday · 314 items', '1 target'];
@@ -18,7 +18,6 @@ const demo = (title, message = 'This action is available in the desktop app. Sam
   find('dialog').showModal();
 };
 document.querySelectorAll('[data-demo]').forEach(button => button.onclick = () => demo(button.dataset.demo));
-find('#theme').onchange = event => document.documentElement.dataset.theme = event.target.value;
 find('#toggle').onclick = event => {
   find('#jobs').hidden = !find('#jobs').hidden;
   find('.app').classList.toggle('jobs-hidden', find('#jobs').hidden);
@@ -92,7 +91,7 @@ find('#inspect-storage').onclick = () => {
   if (!keep.reportValidity() || !keep.value) return;
   const count = Math.max(0, 23 - keep.valueAsNumber);
   find('#usage').hidden = false;
-  const repair = state.value === 'interrupted';
+  const repair = state === 'interrupted';
   find('#maintenance-note').textContent = repair
     ? 'Both preparation records match. Only the missing history will be written. Synced files stay unchanged.'
     : 'Each compacted version keeps its identifier for offline devices.';
@@ -131,7 +130,7 @@ jobs.forEach(([name, mode], index) => {
     if (jobIndex === index) return;
     jobIndex = index;
     targetIndex = 0;
-    state.value = 'ready';
+    state = 'ready';
     identical = false;
     unchecked.clear(); decisions.clear(); find('#usage').hidden = true; folded.clear(); clearScope();
   };
@@ -172,9 +171,9 @@ function render() {
   picker.hidden = targets.length < 2;
   picker.replaceChildren(...targets.map((root, index) => new Option(`Target ${index + 1}/${targets.length} · ${root}`, index)));
   picker.selectedIndex = targetIndex;
-  const ready = state.value === 'ready';
-  find('.compare-workspace-notice').hidden = state.value !== 'expired';
-  find('#repair-history').hidden = state.value !== 'interrupted';
+  const ready = state === 'ready';
+  find('.compare-workspace-notice').hidden = state !== 'expired';
+  find('#repair-history').hidden = state !== 'interrupted';
   find('.result-bar').hidden = ready;
   find('.run-scope-panel').hidden = ready || identical;
   find('.result-bar-scope').hidden = find('.result-bar-view').hidden = identical;
@@ -194,7 +193,7 @@ function render() {
     `<span class="st result-type-${type}">${type} <b>${selected.filter(row => row[1] === type).length}</b></span>`
   ).join('') + `<b>${transfer} MiB</b>`;
   find('#review').textContent = 'Review ' + mode;
-  find('#review').disabled = !['review', 'interrupted'].includes(state.value) || !selected.length;
+  find('#review').disabled = !['review', 'interrupted'].includes(state) || !selected.length;
   find('#review').onclick = () => demo('Review ' + mode, `${selected.length} selected · ${transfer} MiB to transfer. No changes can be applied in the demo.`);
   find('.run-scope-any').classList.toggle('on', !selectedTypes.size);
   for (const type of Object.keys(labels)) find('.result-type-'+type).classList.toggle('on', selectedTypes.has(type));
@@ -235,7 +234,7 @@ function render() {
       const choice = document.createElement('select');
       choice.className = 'conflict-choice';
       choice.setAttribute('aria-label', 'Resolve ' + path);
-      choice.disabled = !['review', 'interrupted'].includes(state.value);
+      choice.disabled = !['review', 'interrupted'].includes(state);
       for (const [id, name] of [['', 'Skip conflict'], ['keep_source', 'Keep source'], ['keep_target', 'Keep target'], ['keep_both', 'Keep both']]) {
         choice.add(new Option(name, id));
       }
@@ -253,7 +252,7 @@ function render() {
     }
     if (!identical && (type !== 'conflict' || decisions.has(path))) {
       const box = document.createElement('input');
-      box.type = 'checkbox'; box.checked = !unchecked.has(path); box.disabled = state.value === 'expired';
+      box.type = 'checkbox'; box.checked = !unchecked.has(path); box.disabled = state === 'expired';
       box.setAttribute('aria-label','Include '+path);
       box.onchange = () => {if (box.checked) unchecked.delete(path); else unchecked.add(path); render()};
       row.cells[0].append(box);
@@ -262,14 +261,20 @@ function render() {
 }
 find('.target-sel').onchange = event => {
   targetIndex = event.target.selectedIndex;
-  state.value = 'ready';
+  state = 'ready';
   identical = false;
   unchecked.clear(); decisions.clear(); find('#usage').hidden = true; folded.clear(); clearScope();
 };
-state.onchange = () => {
+connectPreview({
+  review: 'Compared',
+  interrupted: 'Interrupted history',
+  ready: 'Ready',
+  expired: 'View only',
+}, () => state, value => {
+  state = value;
   find('#usage').hidden = true;
   render();
-};
+});
 search.oninput = render;
 find('#fold').onclick = () => {
   if (folded.size) folded.clear();
@@ -279,7 +284,7 @@ find('#fold').onclick = () => {
 find('#clear').onclick = clearScope;
 find('.run-scope-clear-all').onclick = clearScope;
 find('.run-scope-any').onclick = () => { selectedTypes.clear(); render() };
-find('#compare').onclick = () => {state.value = 'review'; identical = false; unchecked.clear(); decisions.clear(); find('#usage').hidden = true; clearScope()};
+find('#compare').onclick = () => {state = 'review'; identical = false; unchecked.clear(); decisions.clear(); find('#usage').hidden = true; clearScope()};
 for (const id of ['differences','identical']) find('#'+id).onclick = () => { identical = id === 'identical'; render() };
 for (const id of ['tree','list']) find('#'+id).onclick = () => { tree = id === 'tree'; render() };
 for (const id of ['relative','full']) find('#'+id).onclick = () => { full = id === 'full'; render() };

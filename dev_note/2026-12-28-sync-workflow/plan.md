@@ -4,7 +4,7 @@ Keep the registered job, root ledgers, immutable Compare and existing Apply tran
 Only explicitly reviewed actions can create a baseline, import a job or undo a run.
 
 ```text
-design/workspace -> workspace controllers -> Tauri commands -> desktop features
+Workspace UI -> workspace controllers -> Tauri commands -> desktop features
                       CLI -------------------------------> run
                                                            |-- pairing / baseline
                                                            |-- undo -> retained originals

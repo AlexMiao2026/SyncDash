@@ -22,7 +22,16 @@ Ask once for the specific scope below if the user has not already authorized it.
 ## Design and visual checks
 
 Update the [workspace](../design/workspace.html) or [progress](../design/progress.html) interactive
-HTML first. Settle the layout, colors and interactions with sample data before changing React.
+HTML in place. Keep one current design per window and use Git for earlier revisions.
+For [A/B review](../design/README.md#compare-an-experiment), isolate each experiment under
+`design/test/YYYY-MM-DD-test-<topic>/`. Keep test files out of the current navigation and production assets.
+The [app preview](../design/app.html) retains both windows. Choose **Progress** in the workspace
+footer and **‹ SyncDash** to return. The [review host](../design/index.html) adds sample states,
+theme and viewport controls. Choose **Check layout** for document overflow and clipped content.
+Verify intentional ellipses by inspection. The stage scrolls when the chosen window is larger
+than the available space. All four files open locally without a server.
+
+Settle the layout, colors and interactions with sample data before changing React.
 Keep page-specific code under `Dev/typescript/ui/pages/`, reuse feature components and import
 product styles through `Dev/typescript/styles.css`. Native materials may differ by host.
 
@@ -38,6 +47,10 @@ zoom and states checked. Browser checks leave native window behavior unverified.
 Check keyboard focus, contrast, overflow and increased zoom in both themes. Use fixtures or disposable roots.
 Verify actual host integration on affected platforms when authorized. Cross-compilation and
 static audits cannot verify native rendering or interaction.
+
+With `playwright-core` resolvable by Node, run `node --test Script/visual/design.test.cjs` for
+the offline designs. Allow about 10 seconds and one headless Chrome or Edge process tree.
+Check both entry points, direct pages, navigation, theme, scenarios and narrow layout diagnostics.
 
 With an existing Playwright installation resolvable by Node, run
 `node --test Script/visual/desktop.test.cjs` against a refreshed `dist/`. The checks use

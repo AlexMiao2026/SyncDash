@@ -1,5 +1,5 @@
 const find = (selector) => document.querySelector(selector);
-const state = find('#state');
+let state = 'running';
 const action = find('#action');
 const autoClose = find('#close');
 const countdown = find('.countdown');
@@ -33,7 +33,7 @@ function plot(index, rate, fraction) {
 }
 
 function render() {
-  const mode = state.value;
+  const mode = state;
   const paused = mode === 'paused';
   const stopped = mode === 'stopped';
   const done = mode === 'done';
@@ -102,18 +102,30 @@ function render() {
   }
 }
 
-state.onchange = () => {
-  if (!['paused', 'stopped'].includes(state.value)) {
-    lastActive = ['issues', 'done'].includes(state.value) ? 'running' : state.value;
+connectPreview({
+  running: 'Syncing',
+  reconnecting: 'Reconnecting',
+  resumed: 'Resumed download',
+  indexing: 'Matching blocks',
+  verifying: 'Verifying',
+  paused: 'Paused',
+  finalizing: 'Finalizing',
+  stopped: 'Stopped',
+  issues: 'With issues',
+  done: 'Completed',
+}, () => state, value => {
+  state = value;
+  if (!['paused', 'stopped'].includes(state)) {
+    lastActive = ['issues', 'done'].includes(state) ? 'running' : state;
   }
   render();
-};
+});
 pause.onclick = () => {
-  state.value = state.value === 'paused' ? lastActive : 'paused';
+  state = state === 'paused' ? lastActive : 'paused';
   render();
 };
 stop.onclick = () => {
-  state.value = 'stopped';
+  state = 'stopped';
   render();
 };
 find('.errhead').onclick = () => {
@@ -130,6 +142,4 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !countdown.hidden) find('#cancel').click();
 });
 autoClose.onchange = action.onchange = render;
-find('#theme').onchange = (event) => { document.documentElement.dataset.theme = event.target.value; };
-find('#size').onchange = (event) => find('article').classList.toggle('compact', event.target.value === 'compact');
 render();

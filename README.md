@@ -415,9 +415,11 @@ Progress shows cumulative bytes and item counts side by side. **Active** tracks 
 first event, excluding pauses. The final elapsed time includes preparation and pauses. Paused
 and completed charts hold their last reading. Hidden charts redraw when the window returns.
 
-Open the [workspace preview](design/workspace.html) or [progress preview](design/progress.html)
-from the checkout to try both themes with sample data. These previews work offline and have no
-access to the sync engine.
+Open the [offline app](design/app.html) and choose **Progress** in the workspace footer.
+Use **‹ SyncDash** to return with your filters intact. The [design review](design/index.html)
+adds sample states, light and dark themes, window sizing and layout checks. Both use the same
+[workspace](design/workspace.html) and [progress](design/progress.html) pages with no access
+to the sync engine or power settings. See the [design guide](design/README.md) for A/B comparisons.
 
 Run logs are streamed under the configured log directory:
 

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en-US" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SyncDash · Design review</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="host.css">
+  <script defer src="host.js"></script>
+  <script defer src="compare.js"></script>
+</head>
+<body>
+  <header>
+    <strong>SyncDash</strong>
+    <label>Window <select id="page"><option value="workspace">Workspace</option><option value="progress">Progress</option></select></label>
+    <label>Sample <select id="scenario" disabled></select></label>
+    <label>Theme <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+    <label>Size <select id="preset"><option value="default">Default</option><option value="minimum">Minimum</option><option value="custom">Custom</option></select></label>
+    <div role="group" aria-label="Viewport in pixels">
+      <input id="width" aria-label="Width" type="number" min="320" max="3840" value="1280"> ×
+      <input id="height" aria-label="Height" type="number" min="240" max="2160" value="760">
+    </div>
+    <button id="check">Check layout</button>
+    <button type="button" id="compare">A/B</button>
+    <a id="open-app" href="app.html" target="_blank" rel="noopener">Open app ↗</a>
+  </header>
+  <main><iframe title="SyncDash app" src="app.html" width="1280" height="760"></iframe></main>
+  <footer>
+    <details>
+      <summary><output aria-live="polite">Loading preview…</output></summary>
+      <p>Measurements use CSS pixels. Check whether clipped text has an intentional ellipsis. Scrollable panes are allowed.</p>
+      <ul></ul>
+    </details>
+    <span>Sample data only. Files and power settings stay unchanged.</span>
+  </footer>
+</body>
+</html>

@@ -8,16 +8,10 @@
   <link rel="stylesheet" href="tokens.css">
   <link rel="stylesheet" href="workspace.css">
   <script defer src="workspace-sample.js"></script>
+  <script defer src="preview.js"></script>
   <script defer src="workspace.js"></script>
 </head>
 <body>
-  <nav class="strip" aria-label="Preview options">
-    <strong>SyncDash · Demo</strong>
-    <label>Theme <select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
-    <label>Result <select id="state"><option value="review">Compared</option><option value="interrupted">Interrupted history</option><option value="ready">Ready</option><option value="expired">View only</option></select></label>
-    <span>Sample data only. No files will change.</span>
-    <a href="progress.html">Progress ↗</a>
-  </nav>
   <div class="app">
     <aside class="sidebar" id="jobs">
       <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18l-5-5M21 16H3l5 5"/></svg>SyncDash</div>
@@ -254,7 +248,7 @@
         </div>
         <span class="inspection-notice" role="status"></span>
       </section>
-      <footer class="status"><div class="status-primary"><span class="statusmsg" role="status"></span><span class="counts"></span><span>100%</span></div></footer>
+      <footer class="status"><div class="status-primary"><span class="statusmsg" role="status"></span><span class="counts"></span><a href="progress.html" data-page="progress">Progress</a><span>100%</span></div></footer>
     </main>
   </div>
   <dialog class="demo-dialog"><h2></h2><p></p><label id="share-setting" hidden><input type="checkbox"> Share sync history across devices</label><form method="dialog"><button class="btn primary">Close preview</button></form></dialog>

@@ -4,7 +4,7 @@ Keep one owner for each operation. A queued job always starts with a fresh
 Compare. The desktop keeps control of evidence, execution and user consent.
 
 ```text
-design/workspace -> Log panels -> main-window IPC -> desktop queue -> run lifecycle
+Workspace UI -> Log panels -> main-window IPC -> desktop queue -> run lifecycle
 CLI / desktop -> run -> watched Compare -> scoped reads or full verification
                      -> authorized Apply -> completed change -> local undo journal
                                                             -> final receipt(s)

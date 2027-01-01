@@ -10,7 +10,7 @@ Dev/
 |-- src/                    Rust synchronization core and CLI
 |-- src-tauri/              Tauri desktop crate
 `-- typescript/             Shared frontend logic and both webview windows
-design/                     Interactive HTML pages and sample data for design review
+design/                     Offline review host, app navigation, two window designs and samples
 tools/testing/              Module suites, global selection policy and test parameters
 tools/builder/config/       Registered build targets and defaults
 tools/builder/testing/      Generated matrix, change discovery, execution and local evidence
@@ -23,6 +23,10 @@ Script/audits/              Repository dependency and delivery checks
 tests/                      Cargo integration tests across the Rust library boundary
 dist/                       Generated webviews embedded by Tauri
 ```
+
+[Design review](../design/index.html) embeds the [app preview](../design/app.html), which keeps
+the [workspace](../design/workspace.html) and [progress](../design/progress.html) windows mounted
+across navigation. Each window renders and measures its own content so local files work offline.
 
 The root `index.html` and `progress.html` are Vite inputs. Keep interactive design fixtures out of
 these entry points, IPC and generated bindings. See [local development](../docs/local-development.md)
