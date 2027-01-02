@@ -3,7 +3,7 @@
 This audit follows a job from the desktop editor and CLI through root resolution, scanning,
 Compare, review, Apply, preservation and history refresh. It covers the shared Rust engine,
 the desktop review rules, remote protocols and failure handling. The reference revision before
-these changes was `bc59a1b`. See [SSH setup](../../README.md#cloud-folders-over-openssh) for examples.
+these changes was `bc59a1b`. See [SSH setup](../../../README.md#cloud-folders-over-openssh) for examples.
 
 ```text
 Desktop / CLI -> job -> run
@@ -21,13 +21,13 @@ Scan both -> Compare -> review -> authorized Apply -> scan both -> paired archiv
 
 | Risk | Evidence and correction | Regression coverage |
 |---|---|---|
-| **High** · False deletes after a partial run | Refreshing from the source alone could record a deferred addition as synchronized. [Archive reconciliation](../../Dev/src/application/run/archive/agreement.rs) now compares both post-Apply snapshots. Deferred differences can keep the previous common version. Conflicts and colliding names cannot create agreement. A failed target refresh leaves the previous file intact. | [Partial runs, late additions, unread subtrees and refresh failure](../../Dev/src/application/run/archive/tests/refresh_cases.rs) |
-| **High** · History reused across unrelated folders | [Pair binding](../../Dev/src/application/run/archive/binding.rs) includes the ordered roots, hosts, case policy and peer endpoint where applicable. A different pair blocks the job. Unbound history cannot authorize deletions. | Retargeting, byte-for-byte backup and tier mismatch cases |
-| **High** · Empty second scan on macOS | A duplicated directory descriptor shared the enumeration cursor. The local regression returned zero entries on a second scan of a two-file folder. [The directory reader](../../Dev/src/base/fs/local_root/directory.rs) reopens retained directories relative to their handle. | [Repeated local walks](../../Dev/src/workflow/pipeline/scan/local/discovery/bulk/tests.rs) and zero changes after two-way SSH sync |
-| **High** · Stale operations could displace newer data | [Apply](../../Dev/src/workflow/pipeline/apply/execute/destination.rs) uses exclusive Copy publication, checks the Update predecessor before and after staging, checks available Delete evidence, and blocks a dependent recreation if its Move failed. Copy/Delete reversal keeps the digest or link target. | [Changed files, late occupants, same-size replacement, failed Move and changed samples](../../Dev/src/workflow/pipeline/apply/tests/stale.rs) |
-| **High** · Incomplete evidence or unsupported remote writes | Short samples and incomplete SFTP metadata fail. Ambiguous missing entries require a parent listing. [SFTP negotiation](../../Dev/src/base/fs/vfs/sftp/handshake.rs) reads the server's advertised extensions. Apply checks exclusive lease publication and requested SFTP file durability before writing. A requested Unix mode is applied to the staged handle. | Malformed VERSION packets, simulated missing extensions and the OpenSSH fixture |
-| **High** · Wrong SSH destination | [System OpenSSH](../../Dev/src/base/fs/vfs/sftp/openssh.rs) uses strict host trust and no interactive prompts. Paths travel only in SFTP or the optional read-only helper's stdin. Neither accepts a job-supplied command. A digest of the effective hostname, user and port binds history and Compare. A changed endpoint blocks Apply. Two aliases resolving to the same account are checked for overlapping source and target paths. | Unknown and changed host keys, stale endpoint, alternate alias and private staged permissions |
-| **High** · Partial or incompatible peer Apply | [Peer transport](../../Dev/src/workflow/transfer/peer.rs) checks protocol compatibility, quotes command arguments for the remote shell and limits network waits. Scans and package Apply honor required markers. Receipt requires the exact byte count. A failed push stops dependent pulls. | Peer probe, shell quoting, package receipt and mount preflight tests |
+| **High** · False deletes after a partial run | Refreshing from the source alone could record a deferred addition as synchronized. [Archive reconciliation](../../../Dev/src/application/run/archive/agreement.rs) now compares both post-Apply snapshots. Deferred differences can keep the previous common version. Conflicts and colliding names cannot create agreement. A failed target refresh leaves the previous file intact. | [Partial runs, late additions, unread subtrees and refresh failure](../../../Dev/src/application/run/archive/tests/refresh_cases.rs) |
+| **High** · History reused across unrelated folders | [Pair binding](../../../Dev/src/application/run/archive/binding.rs) includes the ordered roots, hosts, case policy and peer endpoint where applicable. A different pair blocks the job. Unbound history cannot authorize deletions. | Retargeting, byte-for-byte backup and tier mismatch cases |
+| **High** · Empty second scan on macOS | A duplicated directory descriptor shared the enumeration cursor. The local regression returned zero entries on a second scan of a two-file folder. [The directory reader](../../../Dev/src/base/fs/local_root/directory.rs) reopens retained directories relative to their handle. | [Repeated local walks](../../../Dev/src/workflow/pipeline/scan/local/discovery/bulk/tests.rs) and zero changes after two-way SSH sync |
+| **High** · Stale operations could displace newer data | [Apply](../../../Dev/src/workflow/pipeline/apply/execute/destination.rs) uses exclusive Copy publication, checks the Update predecessor before and after staging, checks available Delete evidence, and blocks a dependent recreation if its Move failed. Copy/Delete reversal keeps the digest or link target. | [Changed files, late occupants, same-size replacement, failed Move and changed samples](../../../Dev/src/workflow/pipeline/apply/tests/stale.rs) |
+| **High** · Incomplete evidence or unsupported remote writes | Short samples and incomplete SFTP metadata fail. Ambiguous missing entries require a parent listing. [SFTP negotiation](../../../Dev/src/base/fs/vfs/sftp/handshake.rs) reads the server's advertised extensions. Apply checks exclusive lease publication and requested SFTP file durability before writing. A requested Unix mode is applied to the staged handle. | Malformed VERSION packets, simulated missing extensions and the OpenSSH fixture |
+| **High** · Wrong SSH destination | [System OpenSSH](../../../Dev/src/base/fs/vfs/sftp/openssh.rs) uses strict host trust and no interactive prompts. Paths travel only in SFTP or the optional read-only helper's stdin. Neither accepts a job-supplied command. A digest of the effective hostname, user and port binds history and Compare. A changed endpoint blocks Apply. Two aliases resolving to the same account are checked for overlapping source and target paths. | Unknown and changed host keys, stale endpoint, alternate alias and private staged permissions |
+| **High** · Partial or incompatible peer Apply | [Peer transport](../../../Dev/src/workflow/transfer/peer.rs) checks protocol compatibility, quotes command arguments for the remote shell and limits network waits. Scans and package Apply honor required markers. Receipt requires the exact byte count. A failed push stops dependent pulls. | Peer probe, shell quoting, package receipt and mount preflight tests |
 | **Medium** · Misconfigured jobs and confusing failures | The editor explains SSH paths, preserves remote path case, and keeps archive suggestions local. Generated jobs append a territory before connection options. Invalid hosts, ports, pasted passwords, unsupported flags and duplicate options are rejected. Connection diagnostics avoid echoing SSH banners. | Job and credential tests, path history, generated review vectors and browser tests |
 
 ## Mac and Windows over Tailscale
@@ -54,16 +54,16 @@ checks, zero leftover stages, an empty Compare and an unchanged archive during t
 | Existing Windows file, 24 MiB update | Windows reported 10,485,760 staged bytes. Apply resumed at exactly that offset. The replacement and the original retained in the Windows root's trash each matched their respective SHA-256 digests. |
 | Concurrent Windows edit, 24 MiB update | After interruption the test changed the destination without changing its length or modification time. The resumed upload detected the different destination digest before preservation. Both edits survived. The next Compare reported one `both-changed` conflict. |
 
-[Connection recovery](../../Dev/src/base/fs/vfs/sftp/connection.rs) now backs off through
+[Connection recovery](../../../Dev/src/base/fs/vfs/sftp/connection.rs) now backs off through
 250 ms, 1 s, 2.5 s, 5 s, 10 s, 20 s and 30 s. Each attempt has its own timeout.
 A monitored Apply can keep retrying at the cap. Unmonitored recovery retains the four-attempt limit.
-[Upload recovery](../../Dev/src/base/fs/vfs/sftp/resume.rs) retains up to eight 256 KiB
+[Upload recovery](../../../Dev/src/base/fs/vfs/sftp/resume.rs) retains up to eight 256 KiB
 requests plus a 64 KiB overlap between write calls. It checks the retained bytes before
 continuing. The current input buffer can also be outstanding during a failed write.
 A resumed copy always reads back the stage. If Compare lacks a full digest, Apply
 also reads the source again to reject mixed versions. These checks use extra bandwidth.
 The current local execution lane checks the prior destination against full Compare
-evidence before transfer and again before preservation on every Update. [Apply regression tests](../../Dev/src/workflow/pipeline/apply/tests/stale/resume.rs)
+evidence before transfer and again before preservation on every Update. [Apply regression tests](../../../Dev/src/workflow/pipeline/apply/tests/stale/resume.rs)
 cover changed sources, same-metadata destination edits and required verification.
 
 ### Earlier cross-process recovery and conflict checks
@@ -79,8 +79,8 @@ These cases predate automatic reconnect. A new CLI process performed each retry.
 | Conflicting modifications | One edit on both sides and two opposite edit-versus-delete cases produced three conflicts. Before the fix, two became copies after an unrelated Apply. After the fix all three persisted through two such runs. Manual resolution and two independent deletions converged with matching digests and zero remaining operations. |
 | Standard evidence | With Windows as the source, a one-byte edit 1 MiB into an 8 MiB file missed the sample windows. The modification time changed by eight seconds and the other side deleted its copy. Compare reported a conflict that survived an unrelated Apply. |
 
-[Lease recovery](../../Dev/src/base/fs/lock/pending.rs) only uses a local record left by the stopped
-writer for that endpoint and claim. [Regression tests](../../Dev/src/base/fs/lock/pending/tests.rs)
+[Lease recovery](../../../Dev/src/base/fs/lock/pending.rs) only uses a local record left by the stopped
+writer for that endpoint and claim. [Regression tests](../../../Dev/src/base/fs/lock/pending/tests.rs)
 cover corrupt records, changed owners, competing writers, lost acknowledgments and staging path checks.
 
 ## Earlier local regression checks

@@ -1,6 +1,6 @@
 # Shared recovery, conflict review, directory checks and storage
 
-Recorded in `a480a54`. See the [test history](../README.md) for related work.
+Recorded in `a480a54`. See the [test history](../../README.md) for related work.
 
 
 The baseline was `c492418`. The development CLIs used the unoptimized Cargo test

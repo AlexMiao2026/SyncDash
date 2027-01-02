@@ -17,4 +17,4 @@ An offline run verifies the generated bindings and both embedded webviews. It do
 authorize an Apply or establish connectivity to a live server. Check native delivery,
 live transfers and visual behavior separately.
 
-[Plan](plan.md) · [Test selection](../../docs/TESTING.md)
+[Plan](plan.md) · [Test selection](../../../docs/TESTING.md)

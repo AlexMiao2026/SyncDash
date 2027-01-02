@@ -1,6 +1,6 @@
 # Cross-device history, recovery and diagnostics
 
-Recorded in `c492418`. See the [test history](../README.md) for related work.
+Recorded in `c492418`. See the [test history](../../README.md) for related work.
 
 
 These tests started from `25c6d54`. Both CLIs used Cargo's unoptimized test profile.
@@ -19,7 +19,7 @@ Compare -> verify both versions -> reviewed Apply -> both leases
 
 #### Small-file performance
 
-The [many-file harness](../../Script/performance/ssh-files.mjs) ran with `--updates`,
+The [many-file harness](../../../Script/performance/ssh-files.mjs) ran with `--updates`,
 128 files originating on each device, four workers, Delta, fsync and write verification.
 Each run copied 256 files, updated all 256, checked both manifests and performed a final
 no-change Compare. The initial payload totaled 3,148,158 bytes. Names, sizes and layout
@@ -41,9 +41,9 @@ repeat of the baseline interrupted by a Windows build. The final P3 runs sampled
 the CLI every 500 ms and verified trash contents outside the measured phases.
 The earlier baseline runs used only whole-process measurements.
 
-[Apply coordination](../../Dev/src/workflow/pipeline/apply/coordination.rs) schedules
+[Apply coordination](../../../Dev/src/workflow/pipeline/apply/coordination.rs) schedules
 small SSH updates that cannot use delta transfers on the bounded streaming workers.
-[Lease checks](../../Dev/src/base/fs/lock/ledger.rs) share one fresh observation among
+[Lease checks](../../../Dev/src/base/fs/lock/ledger.rs) share one fresh observation among
 callers already waiting before its start. The SFTP connection checks independent
 ownership records together. A later request always requires a newer observation.
 
@@ -53,11 +53,11 @@ In the first 4,096-file run, two already-verified files lost their channel durin
 last lease check. An update run then exposed a lost SFTP CREATE reply. The server
 can have created the private file even when the client times out.
 
-- [Staged publication](../../Dev/src/base/fs/vfs/sftp/staged.rs) now requires a fresh
+- [Staged publication](../../../Dev/src/base/fs/vfs/sftp/staged.rs) now requires a fresh
   channel proof after such a reconnect. Apply rechecks the complete staged bytes,
   the source, any predecessor still awaiting preservation and both leases. A failed
   match cannot authorize cleanup of a substituted file.
-- [Private file recovery](../../Dev/src/workflow/pipeline/apply/execute/preservation.rs)
+- [Private file recovery](../../../Dev/src/workflow/pipeline/apply/execute/preservation.rs)
   checks the exact random name and parents. A confirmed empty file goes to in-root
   trash by exclusive rename. A new stage always uses a new name. A link or unexpected
   contents stop the operation. Lost namespace replies are never replayed.
@@ -98,7 +98,7 @@ zero operations and zero conflicts.
 | Resolution | Version 4 recorded zero conflicts. The second client could read older pages pinned to the same head |
 | Already identical pair | CLI Compare found zero operations. Explicit `--apply` established a two-file baseline without copying payloads |
 
-The [shared archive](../../Dev/src/application/run/archive/shared/mod.rs) uses immutable
+The [shared archive](../../../Dev/src/application/run/archive/shared/mod.rs) uses immutable
 metadata snapshots and separate local pins. Tests also cover a missing ledger, split or
 rolled-back history, damaged version contents, policy drift and a changed generation
 between Compare and Apply. Shared metadata requires durable staging even when a device
@@ -126,13 +126,13 @@ No host network adapter, SSH service or other user's session was stopped.
 | Mac downloading from Windows | Resumed at byte 6,553,600 after one retry | Receipt confirmed 4,300,800 bytes. Staged and resumed at 6,553,600 |
 | Windows uploading to Mac | Resumed at byte 13,893,632 with 1,835,008 queued bytes replayed | Receipt confirmed zero bytes. Staged and resumed at 6,291,456 |
 
-The [connection timeline](../../Dev/src/application/run/history/connections.rs) on each
+The [connection timeline](../../../Dev/src/application/run/history/connections.rs) on each
 client reported one interruption, one recovery and no unreadable lines. Time from the
 start of retries to reconnection was 1,020 ms on Mac and 672 ms on Windows. These figures
 exclude failure detection. The Windows upload was still advancing while its SSH child
 was being stopped. The verified remote offset determines the replay point.
 
-The offline [recovery list](../../Dev/src/workflow/pipeline/apply/recovery.rs) did not
+The offline [recovery list](../../../Dev/src/workflow/pipeline/apply/recovery.rs) did not
 contact the remote folder. An explicit check reported actual staged lengths. A new
 Compare left the partial intact. An authorized Apply then verified the partial, resumed
 and retired the receipt. Independent manifests matched and the other device's Compare

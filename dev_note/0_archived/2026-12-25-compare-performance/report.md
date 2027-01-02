@@ -87,4 +87,4 @@ Packaged Tauri, WebKit, WebView2, idle and hidden windows, GPU usage, live trans
 network backends still need separate measurements before drawing conclusions about them.
 
 
-[Reproduction procedure](../../docs/PERFORMANCE_GUIDE.md)
+[Reproduction procedure](../../../docs/PERFORMANCE_GUIDE.md)

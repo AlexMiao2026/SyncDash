@@ -1,6 +1,6 @@
 # Performance checks
 
-[Recorded results](../dev_note/2026-12-25-compare-performance/report.md) · [Local limits](local-development.md#limits)
+[Recorded results](../dev_note/0_archived/2026-12-25-compare-performance/report.md) · [Local limits](local-development.md#limits)
 
 ## Reproduce
 

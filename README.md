@@ -393,7 +393,7 @@ outside the current filters.
 Large comparisons render the visible section of the folder tree and table. Scrolling leaves
 the review and its selected rows unchanged. SyncDash keeps the full comparison on disk and
 uses a compact in-memory view for browsing Identical files. See the
-[performance audit](dev_note/2026-12-25-compare-performance/report.md) for measured costs and limitations.
+[performance audit](dev_note/0_archived/2026-12-25-compare-performance/report.md) for measured costs and limitations.
 
 The result workspace separates three concerns:
 

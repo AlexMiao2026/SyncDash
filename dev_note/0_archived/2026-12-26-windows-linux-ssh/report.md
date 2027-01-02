@@ -1,6 +1,6 @@
 # Windows clients and Linux SSH servers
 
-Recorded in `25c6d54`. See the [test history](../README.md) for related work.
+Recorded in `25c6d54`. See the [test history](../../README.md) for related work.
 
 
 These checks started at `e85fc73`. The native Windows CLI ran from a temporary Git
@@ -18,17 +18,17 @@ The Linux server ran Ubuntu 20.04 under WSL with OpenSSH 8.2, a temporary host k
 a private listener and an SFTP-only account. The Mac used an OpenSSH forwarding
 command in a dedicated local profile. Both clients exercised real Linux permissions,
 paths and SFTP extensions. No public cloud host or provider firewall was involved.
-See [Windows and Linux setup](../../README.md#start-on-windows-or-connect-to-a-linux-server)
-and [live test instructions](../../docs/local-development.md).
+See [Windows and Linux setup](../../../README.md#start-on-windows-or-connect-to-a-linux-server)
+and [live test instructions](../../../docs/local-development.md).
 
 | Finding | Correction and evidence |
 |---|---|
-| Windows launched through `ssh win` stalled after sending 9 bytes and receiving none. | The [OpenSSH launcher](../../Dev/src/base/fs/vfs/sftp/openssh.rs) clears the [inherited Windows descriptor table](https://github.com/PowerShell/Win32-OpenSSH/issues/2037) for the new SSH process only. The native client completed the Mac and Ubuntu tests in the same outer session. |
+| Windows launched through `ssh win` stalled after sending 9 bytes and receiving none. | The [OpenSSH launcher](../../../Dev/src/base/fs/vfs/sftp/openssh.rs) clears the [inherited Windows descriptor table](https://github.com/PowerShell/Win32-OpenSSH/issues/2037) for the new SSH process only. The native client completed the Mac and Ubuntu tests in the same outer session. |
 | A login profile could override the SFTP subsystem. | Command and terminal defaults are disabled. Resolution, probes, reconnects and block helpers share the initiating client's optional `SYNCDASH_SSH_CONFIG`. A forced terminal and an interactive command in a test profile did not interfere. A missing profile, a mismatched key, a missing folder and a requested but unavailable block helper all failed safely. |
-| Space on SSH roots was unknown. | A separate authenticated [statvfs query](../../Dev/src/base/fs/vfs/sftp/connection.rs) checks the endpoint, canonical root and capabilities. It uses available fragments for the login user. A 100% reserve blocked a 256 KiB Linux upload without changing the archive or publishing the file. A retargeted alias failed the query while the original session remained readable. |
-| A Linux folder contained two names differing only by case. The first spelling could win. | [Compare](../../Dev/src/workflow/pipeline/compare/matching.rs) protects the full colliding scope before pairing files, directories or links. On Windows, both spellings, a reserved name and an alternate stream name became four conflicts. On Mac, the Linux case and Unicode test reported six colliding paths, protected two other children in those folders and copied two unrelated files. The archive excluded disputed paths. |
-| A single spelling per side compared correctly, but Apply used the destination name on Linux. | Two of four operations failed and a new child created a second folder. [Planning](../../Dev/src/workflow/pipeline/compare/planning/names.rs) retains each root's spelling and uses the nearest paired parent for new children. Two successive rounds of Windows and Linux edits each applied all four changes. Both SHA-256 manifests matched their expected paths and each repeat Compare was empty. |
-| A 300-file scan reported 48 false conflicts. A separate Apply lost lease validation after 42 of 256 copies. | The Mac server advertised 251 handles. Dropping a reader sent CLOSE without returning the client library's handle slot. [Readers](../../Dev/src/base/fs/vfs/sftp/resume.rs) now wait for CLOSE, including early exits and parallel ranges. A low-limit loopback test reproduced the failure before the fix. The live rescan read 300 of 300 files. A fresh Compare left the original receipt intact, and the next Apply completed the 214 outstanding copies. SHA-256 matched on all 256 files. |
+| Space on SSH roots was unknown. | A separate authenticated [statvfs query](../../../Dev/src/base/fs/vfs/sftp/connection.rs) checks the endpoint, canonical root and capabilities. It uses available fragments for the login user. A 100% reserve blocked a 256 KiB Linux upload without changing the archive or publishing the file. A retargeted alias failed the query while the original session remained readable. |
+| A Linux folder contained two names differing only by case. The first spelling could win. | [Compare](../../../Dev/src/workflow/pipeline/compare/matching.rs) protects the full colliding scope before pairing files, directories or links. On Windows, both spellings, a reserved name and an alternate stream name became four conflicts. On Mac, the Linux case and Unicode test reported six colliding paths, protected two other children in those folders and copied two unrelated files. The archive excluded disputed paths. |
+| A single spelling per side compared correctly, but Apply used the destination name on Linux. | Two of four operations failed and a new child created a second folder. [Planning](../../../Dev/src/workflow/pipeline/compare/planning/names.rs) retains each root's spelling and uses the nearest paired parent for new children. Two successive rounds of Windows and Linux edits each applied all four changes. Both SHA-256 manifests matched their expected paths and each repeat Compare was empty. |
+| A 300-file scan reported 48 false conflicts. A separate Apply lost lease validation after 42 of 256 copies. | The Mac server advertised 251 handles. Dropping a reader sent CLOSE without returning the client library's handle slot. [Readers](../../../Dev/src/base/fs/vfs/sftp/resume.rs) now wait for CLOSE, including early exits and parallel ranges. A low-limit loopback test reproduced the failure before the fix. The live rescan read 300 of 300 files. A fresh Compare left the original receipt intact, and the next Apply completed the 214 outstanding copies. SHA-256 matched on all 256 files. |
 
 The Windows client applied changes in both directions. For two files just over
 24 MiB, changing 4 KiB on each side while preserving size and timestamp sent

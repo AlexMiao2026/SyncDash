@@ -134,7 +134,7 @@ an SFTP-only account. The live tests use randomly named subfolders under the sup
 root and preserve connection options. Check that the folder is empty again afterward.
 Use the same client for Compare and Apply. Repeat in both directions with a temporary
 job, isolated recovery data and independent SHA-256 manifests. See the
-[Windows and Linux checks](../dev_note/2026-12-26-windows-linux-ssh/report.md).
+[Windows and Linux checks](../dev_note/0_archived/2026-12-26-windows-linux-ssh/report.md).
 
 To check [shared history](../README.md#start-a-two-way-sync-from-either-device),
 use the same two folders and a new archive on each client. Enable `shared_history` in
@@ -203,7 +203,7 @@ Use a trusted absolute path with forward slashes and single-word path components
 in `syncdash` or `syncdash.exe`. The job cannot supply a helper path.
 Run timing comparisons alone on the same route with the same settings.
 
-Only for an explicitly requested large-file benchmark, reproduce the [large-file checks](../dev_note/2026-12-26-ssh-blocks/report.md)
+Only for an explicitly requested large-file benchmark, reproduce the [large-file checks](../dev_note/0_archived/2026-12-26-ssh-blocks/report.md)
 in disposable folders, isolate the job, archive, trash, cache and recovery records. First
 check space on both hosts for the input, full stage and retained originals.
 `syncdash cred test` can report available space on OpenSSH servers with statvfs v2.

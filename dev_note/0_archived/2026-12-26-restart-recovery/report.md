@@ -1,6 +1,6 @@
 # Restart, longer outages and competing edits
 
-Recorded in `b39d89e`. See the [test history](../README.md) for related work.
+Recorded in `b39d89e`. See the [test history](../../README.md) for related work.
 
 
 The follow-up used a five-second request timeout and the shared Rust engine in a Mac
@@ -29,14 +29,14 @@ Native Windows tests also exposed an open receipt handle blocking the next atomi
 progress update. Closing that handle before replacement fixed the access error.
 With the current Rust changes applied to an isolated Git export of `fa0dab9`, Windows
 passed 88 focused library tests, 39 `apply_ops` tests and 16 `pack_roundtrip` tests.
-The [cache and conflict regressions](../../Dev/src/application/run/archive/tests/refresh_cases/protection.rs)
+The [cache and conflict regressions](../../../Dev/src/application/run/archive/tests/refresh_cases/protection.rs)
 exercise both sampled and whole-file digests.
 
-The [checkpoint](../../Dev/src/workflow/pipeline/apply/execute/checkpoint/mod.rs) and
-[owner record](../../Dev/src/base/fs/lock/owner.rs) serve different purposes. A checkpoint
+The [checkpoint](../../../Dev/src/workflow/pipeline/apply/execute/checkpoint/mod.rs) and
+[owner record](../../../Dev/src/base/fs/lock/owner.rs) serve different purposes. A checkpoint
 can resume bytes only under fresh authority. The owner record can release a prior claim
 only after the corresponding process has stopped. Losing either proof cannot authorize
-a replacement. The [isolated SSH fixture](../../Dev/src/application/run/e2e/openssh/checkpoint.rs)
+a replacement. The [isolated SSH fixture](../../../Dev/src/application/run/e2e/openssh/checkpoint.rs)
 also exercises cooperative cancellation, reopened backends and a damaged partial.
 During a resumed download it closes four replacement connections before SSH
 negotiation and checks that a fifth connection completes the file.
