@@ -18,11 +18,28 @@ const entries = (value, valid) => value !== null && typeof value === "object"
   && Object.getPrototypeOf(value) === Object.prototype && Object.entries(value).every(([k, v]) => valid(k, v));
 const list = (value, valid) => Array.isArray(value) && Array.from(value).every(valid);
 
+const choice = (...allowed) => value => allowed.includes(value);
+const exactly = (value, rules) => entries(value, (k, v) => Object.hasOwn(rules, k) && rules[k](v))
+  && Object.keys(value).length === Object.keys(rules).length;
+const reasons = value => list(value, text => typeof text === "string" && text.isWellFormed()
+  && !/\p{Cc}/u.test(text) && text.length > 0 && Buffer.byteLength(text) <= 1024)
+  && value.length >= 1 && value.length <= 16;
+// Builder's reader applies the same rule in src/workflow/mode.rs and refuses a run that breaks it.
+const modeDecision = value => exactly(value, {
+  requested: choice(null, "standard", "quick", "direct"),
+  suggested: v => exactly(v, { mode: choice("standard", "quick"), reasons }),
+  actual: choice("standard", "quick", "direct"),
+  difference: choice(null, "requested", "queue worker", "CI", "no Builder queue"),
+  category: choice(null, "debug", "toolchain", "offline", "other"),
+  quick: v => exactly(v, { eligible: n => typeof n === "boolean", reasons }),
+});
+
 function valid(key, value) {
   switch (key) {
     case "reason": case "batchId": case "reusedFrom": return id(value);
     case "stage": case "tier": case "target": return label(value);
     case "modules": return list(value, label);
+    case "modeDecision": return modeDecision(value);
     case "device": return devices.has(value);
     case "exitCode": return value === null || Number.isSafeInteger(value);
     case "results": return entries(value, (k, v) => id(k) && count(v));
