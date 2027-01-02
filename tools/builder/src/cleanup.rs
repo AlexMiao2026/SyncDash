@@ -57,7 +57,7 @@ pub(crate) fn clean(runtime: &Runtime, level: CleanLevel) -> BuildResult<()> {
 fn require_cleanup_preconditions(runtime: &Runtime, level: CleanLevel) -> BuildResult<()> {
     require_cleanup_blockers_stopped(runtime, level == CleanLevel::Purge)?;
     if runtime.host() == Host::Macos {
-        let mut disk_image_roots = vec![release_dir(runtime).join("bundle")];
+        let mut disk_image_roots = vec![release_dir(runtime)?.join("bundle")];
         if level == CleanLevel::Purge {
             disk_image_roots.push(runtime.project_artifact_root(PROJECT_ID)?);
         }

@@ -9,24 +9,33 @@ pub(crate) const BUNDLE_ID: &str = "com.dosmiao.syncdash";
 pub(crate) const WINDOWS_OUTPUT_HOME: &str = "tools/builder/out";
 /// Import-only location for Windows outputs rescued during older supervised cleans.
 pub(crate) const LEGACY_RESCUE_DIRECTORY: &str = "tools/builder/.rescue";
+/// Cargo's default for the workspace. Builder can place it on another volume on a Mac.
+const WORKSPACE_TARGET: &str = "target";
 pub(crate) const PACKAGED_TIERS: [Tier; 3] = [Tier::Dist, Tier::Max, Tier::Release];
 
-pub(crate) fn release_dir(runtime: &Runtime) -> PathBuf {
-    runtime.path("target/release")
+/// Every Cargo run of a checkout shares the one target folder that Builder names for it.
+pub(crate) fn target_root(runtime: &Runtime) -> BuildResult<PathBuf> {
+    runtime.cargo_target_directory(PROJECT_ID, WORKSPACE_TARGET)
 }
 
-pub(crate) fn desktop_binary(runtime: &Runtime) -> PathBuf {
-    release_dir(runtime).join(format!("syncdash-desktop{}", runtime.host().exe_suffix()))
+pub(crate) fn release_dir(runtime: &Runtime) -> BuildResult<PathBuf> {
+    Ok(target_root(runtime)?.join("release"))
 }
 
-pub(crate) fn cli_binary(runtime: &Runtime) -> PathBuf {
-    release_dir(runtime).join(format!("syncdash{}", runtime.host().exe_suffix()))
+pub(crate) fn desktop_binary(runtime: &Runtime) -> BuildResult<PathBuf> {
+    let name = format!("syncdash-desktop{}", runtime.host().exe_suffix());
+    Ok(release_dir(runtime)?.join(name))
+}
+
+pub(crate) fn cli_binary(runtime: &Runtime) -> BuildResult<PathBuf> {
+    Ok(release_dir(runtime)?.join(cli_file_name(runtime)))
 }
 
 pub(crate) fn cargo_environment(
     runtime: &Runtime,
     base: &[(String, Option<String>)],
-) -> Vec<(String, Option<String>)> {
+) -> BuildResult<Vec<(String, Option<String>)>> {
+    let target = runtime.claim_cargo_target_directory(PROJECT_ID, WORKSPACE_TARGET)?;
     let mut environment = base
         .iter()
         .filter(|(name, _)| name != "CARGO_TARGET_DIR")
@@ -34,9 +43,9 @@ pub(crate) fn cargo_environment(
         .collect::<Vec<_>>();
     environment.push((
         "CARGO_TARGET_DIR".to_owned(),
-        Some(runtime.path("target").display().to_string()),
+        Some(target.display().to_string()),
     ));
-    environment
+    Ok(environment)
 }
 
 pub(crate) fn tier_file_name(runtime: &Runtime, tier: Tier) -> String {

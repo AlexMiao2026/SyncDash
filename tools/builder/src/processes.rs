@@ -1,6 +1,6 @@
 use crate::project::{
-    cli_binary, desktop_binary, published_cli, published_root, release_dir, tier_desktop_binary,
-    PACKAGED_TIERS, PROJECT_ID, VITE_PORT,
+    cli_binary, desktop_binary, published_cli, published_root, release_dir, target_root,
+    tier_desktop_binary, PACKAGED_TIERS, PROJECT_ID, VITE_PORT,
 };
 use builder_core::{
     normalize_process_path, BuildError, BuildResult, CleanLevel, CleanPlan, Host, Runtime,
@@ -11,7 +11,7 @@ pub(crate) fn free_desktop(runtime: &Runtime) -> BuildResult<()> {
     println!();
     println!("  [Kill] Freeing syncdash-desktop ...");
     let needles = [
-        format!("{}/", runtime.path("target").display()),
+        format!("{}/", target_root(runtime)?.display()),
         format!("{}/", runtime.path("node_modules").display()),
         format!("{}/", published_root(runtime)?.display()),
     ];
@@ -65,7 +65,7 @@ pub(crate) fn free_cli(runtime: &Runtime) -> BuildResult<()> {
         return Ok(());
     }
     let roots = [
-        format!("{}/", runtime.path("target").display()),
+        format!("{}/", target_root(runtime)?.display()),
         format!("{}/", published_root(runtime)?.display()),
     ];
     let processes = runtime
@@ -109,9 +109,9 @@ pub(crate) fn kill_and_unlock(runtime: &Runtime) -> BuildResult<()> {
     kill_only(runtime)?;
     match runtime.host() {
         Host::Windows => {
-            runtime.wait_unlocked(&desktop_binary(runtime))?;
+            runtime.wait_unlocked(&desktop_binary(runtime)?)?;
             runtime.wait_unlocked(&runtime.path("target/debug/syncdash-desktop.exe"))?;
-            runtime.wait_unlocked(&cli_binary(runtime))?;
+            runtime.wait_unlocked(&cli_binary(runtime)?)?;
             runtime.wait_unlocked(&published_cli(runtime)?)?;
             for tier in PACKAGED_TIERS {
                 runtime.wait_unlocked(&tier_desktop_binary(runtime, tier)?)?;
@@ -181,7 +181,7 @@ pub(crate) fn require_cleanup_blockers_stopped(
         runtime.print_dry_run("verify scoped SyncDash CLI and installer processes are stopped");
         return Ok(());
     }
-    let mut roots = vec![format!("{}/", runtime.path("target").display())];
+    let mut roots = vec![format!("{}/", target_root(runtime)?.display())];
     if include_published_artifacts {
         roots.push(format!("{}/", published_root(runtime)?.display()));
     }
@@ -213,10 +213,10 @@ pub(crate) fn require_package_outputs_idle(runtime: &Runtime) -> BuildResult<()>
         return Ok(());
     }
     let host = runtime.host();
-    let source = desktop_binary(runtime);
+    let source = desktop_binary(runtime)?;
     let normalize = |path: &Path| normalize_process_path(&path.to_string_lossy(), host);
     let desktop = normalize(&source);
-    let bundle = normalize(&release_dir(runtime).join("bundle"));
+    let bundle = normalize(&release_dir(runtime)?.join("bundle"));
     let installers = normalize(&published_root(runtime)?.join("installers"));
     for process in runtime.processes()? {
         let executable = normalize_process_path(&process.executable, host);
@@ -239,7 +239,7 @@ pub(crate) fn require_installer_processes_stopped(runtime: &Runtime) -> BuildRes
         return Ok(());
     }
     let roots = [
-        format!("{}/", release_dir(runtime).join("bundle").display()),
+        format!("{}/", release_dir(runtime)?.join("bundle").display()),
         format!("{}/", published_root(runtime)?.display()),
     ];
     let blockers = runtime
@@ -268,14 +268,14 @@ pub(crate) fn require_installer_disk_images_unmounted(runtime: &Runtime) -> Buil
         return Ok(());
     }
     runtime.require_disk_images_unmounted(&[
-        release_dir(runtime).join("bundle"),
+        release_dir(runtime)?.join("bundle"),
         runtime.project_artifact_root(PROJECT_ID)?,
     ])
 }
 
 pub(crate) fn release_cleanup_desktop(runtime: &Runtime, level: CleanLevel) -> BuildResult<()> {
     let mut owned_roots = vec![
-        format!("{}/", runtime.path("target").display()),
+        format!("{}/", target_root(runtime)?.display()),
         format!("{}/", runtime.path("node_modules").display()),
     ];
     if level == CleanLevel::Purge {

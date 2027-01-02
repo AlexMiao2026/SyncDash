@@ -25,7 +25,14 @@ impl Fixture {
             "syncdash-artifact-adoption-{label}-{}-{sequence}",
             std::process::id()
         ));
-        fs::create_dir_all(&root).unwrap();
+        // Builder can name another volume for Cargo output, which needs a project identity.
+        let identity = root.join("tools/builder");
+        fs::create_dir_all(&identity).unwrap();
+        fs::write(
+            identity.join("project.toml"),
+            "schema_version = 1\nid = \"syncdash\"\n",
+        )
+        .unwrap();
         Self { root }
     }
 }
@@ -133,7 +140,12 @@ fn cli_cache_only_moves_intermediates_and_rejects_unusable_paths() {
         let mut expected = Tier::Dist.release_environment(host);
         expected.push((
             "CARGO_TARGET_DIR".into(),
-            Some(runtime.path("target").display().to_string()),
+            Some(
+                crate::project::target_root(&runtime)
+                    .unwrap()
+                    .display()
+                    .to_string(),
+            ),
         ));
         assert_eq!(environment(None).unwrap(), expected);
         expected.push((
@@ -142,9 +154,9 @@ fn cli_cache_only_moves_intermediates_and_rejects_unusable_paths() {
         ));
         assert_eq!(environment(Some(&cache)).unwrap(), expected);
         assert_eq!(
-            crate::project::cli_binary(&runtime),
-            runtime
-                .path("target/release")
+            crate::project::cli_binary(&runtime).unwrap(),
+            crate::project::release_dir(&runtime)
+                .unwrap()
                 .join(crate::project::cli_file_name(&runtime))
         );
         assert!(environment(Some(std::path::Path::new("."))).is_err());
@@ -161,9 +173,10 @@ fn cli_cache_only_moves_intermediates_and_rejects_unusable_paths() {
 
 #[test]
 fn package_log_and_tauri_environment_use_the_selected_desktop_tier() {
+    let fixture = Fixture::new("package");
     for host in [Host::Macos, Host::Windows] {
         let runtime = Runtime::new(
-            std::env::current_dir().unwrap(),
+            fixture.root.clone(),
             &CommonArgs {
                 host,
                 dry_run: true,
@@ -200,13 +213,18 @@ fn package_log_and_tauri_environment_use_the_selected_desktop_tier() {
                 let mut expected = tier.release_environment(host);
                 expected.push((
                     "CARGO_TARGET_DIR".into(),
-                    Some(runtime.path("target").display().to_string()),
+                    Some(
+                        crate::project::target_root(&runtime)
+                            .unwrap()
+                            .display()
+                            .to_string(),
+                    ),
                 ));
                 if host == Host::Macos && command[0] == "build" {
                     expected.push(("CI".into(), Some("true".into())));
                     expected.push(("TAURI_BUNDLER_DMG_IGNORE_CI".into(), None));
                 }
-                assert_eq!(package.environment(&runtime), expected);
+                assert_eq!(package.environment(&runtime).unwrap(), expected);
             }
         }
     }

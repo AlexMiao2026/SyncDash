@@ -15,7 +15,7 @@ pub(crate) fn build_macos_installer(runtime: &Runtime, package: Package) -> Buil
         runtime.capture("xcode-select", ["-p"], runtime.root(), &[])?;
         let start = SystemTime::now();
         package.build(runtime, "app,dmg")?;
-        let bundle = release_dir(runtime).join("bundle");
+        let bundle = release_dir(runtime)?.join("bundle");
         let version = if runtime.dry_run() {
             "<version>".to_owned()
         } else {
@@ -88,7 +88,11 @@ pub(crate) fn build_macos_installer(runtime: &Runtime, package: Package) -> Buil
 
 pub(crate) fn build_app_self(runtime: &Runtime, package: Package) -> BuildResult<()> {
     runtime.ensure_node_modules(runtime.root())?;
-    free_exact_executable(runtime, &desktop_binary(runtime), "syncdash-desktop source")?;
+    free_exact_executable(
+        runtime,
+        &desktop_binary(runtime)?,
+        "syncdash-desktop source",
+    )?;
     runtime.total(|| {
         let start = SystemTime::now();
         package.build(runtime, "app")?;
@@ -99,7 +103,7 @@ pub(crate) fn build_app_self(runtime: &Runtime, package: Package) -> BuildResult
         };
         let app = checked_app(
             runtime,
-            &release_dir(runtime).join("bundle"),
+            &release_dir(runtime)?.join("bundle"),
             &version,
             start,
         )?;

@@ -11,7 +11,7 @@ pub(crate) fn build_windows_installer(runtime: &Runtime, package: Package) -> Bu
     runtime.total(|| {
         let start = SystemTime::now();
         package.build(runtime, "nsis")?;
-        let dir = release_dir(runtime).join("bundle/nsis");
+        let dir = release_dir(runtime)?.join("bundle/nsis");
         // Validate standalone installer lookups exactly as for Builder receipts.
         let setup = runtime.newest_entry(&dir, "-setup.exe")?;
         if !runtime.dry_run() {

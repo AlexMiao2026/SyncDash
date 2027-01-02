@@ -229,7 +229,7 @@ fn remove_empty_rescue_directories(
 }
 
 pub(crate) fn adopt_legacy_artifacts(runtime: &Runtime) -> BuildResult<()> {
-    let cli = cli_binary(runtime);
+    let cli = cli_binary(runtime)?;
     match runtime.host() {
         Host::Windows => {
             let published = published_cli(runtime)?;
@@ -259,7 +259,7 @@ pub(crate) fn adopt_legacy_artifacts(runtime: &Runtime) -> BuildResult<()> {
         }
     }
 
-    let bundle = release_dir(runtime).join("bundle");
+    let bundle = release_dir(runtime)?.join("bundle");
     match runtime.host() {
         Host::Windows => {
             let home = windows_installer_home(runtime);

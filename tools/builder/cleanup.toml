@@ -8,6 +8,14 @@ path = "target"
 level = "build"
 
 [[targets]]
+id = "build-root-target"
+label = "Workspace Cargo outputs on the build root"
+base = "build-cache"
+path = "target"
+level = "build"
+host = "macos"
+
+[[targets]]
 id = "vite-cache"
 label = "Vite dependency cache"
 path = "node_modules/.vite"

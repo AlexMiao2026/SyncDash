@@ -26,7 +26,7 @@ pub(crate) fn dev(runtime: &Runtime) -> BuildResult<()> {
         "npx",
         ["tauri", "dev"],
         &runtime.path("Dev"),
-        &cargo_environment(runtime, &[]),
+        &cargo_environment(runtime, &[])?,
     )
 }
 
@@ -41,7 +41,11 @@ pub(crate) fn build_tiers(runtime: &Runtime, tiers: &[Tier]) -> BuildResult<()> 
         Host::Windows => runtime.ensure_node_modules(runtime.root())?,
         Host::Macos => require_committed_dist(runtime)?,
     }
-    free_exact_executable(runtime, &desktop_binary(runtime), "syncdash-desktop source")?;
+    free_exact_executable(
+        runtime,
+        &desktop_binary(runtime)?,
+        "syncdash-desktop source",
+    )?;
     runtime.total(|| {
         let frontend_steps = usize::from(runtime.host() == Host::Windows);
         let step_count = frontend_steps + tiers.len();
@@ -85,7 +89,7 @@ pub(crate) fn build_tiers(runtime: &Runtime, tiers: &[Tier]) -> BuildResult<()> 
 pub(crate) fn build_cli(runtime: &Runtime) -> BuildResult<()> {
     runtime.require_program("cargo")?;
     free_cli(runtime)?;
-    runtime.wait_unlocked(&cli_binary(runtime))?;
+    runtime.wait_unlocked(&cli_binary(runtime)?)?;
     let cache = std::env::var_os("BUILDER_SYNCDASH_CLI_CACHE");
     let environment = cli_environment(runtime, cache.as_deref().map(Path::new))?;
     let published_cli = published_cli(runtime)?;
@@ -93,17 +97,17 @@ pub(crate) fn build_cli(runtime: &Runtime) -> BuildResult<()> {
     runtime.total(|| {
         cli_step(runtime, "[1/1]", Tier::Dist, &environment)?;
         free_cli(runtime)?;
-        runtime.wait_unlocked(&cli_binary(runtime))?;
+        runtime.wait_unlocked(&cli_binary(runtime)?)?;
         runtime.wait_unlocked(&published_cli)?;
         let published = match runtime.host() {
             Host::Windows => {
                 runtime.create_directory(parent_directory(&published_cli)?)?;
-                publish_file(runtime, &cli_binary(runtime), &published_cli)?;
+                publish_file(runtime, &cli_binary(runtime)?, &published_cli)?;
                 published_cli.clone()
             }
             Host::Macos => runtime.publish_artifact_file(
                 PROJECT_ID,
-                &cli_binary(runtime),
+                &cli_binary(runtime)?,
                 cli_store_relative(runtime),
             )?,
         };
@@ -125,7 +129,7 @@ fn desktop_step(
     tier: Tier,
     environment: &[(String, Option<String>)],
 ) -> BuildResult<()> {
-    let environment = cargo_environment(runtime, environment);
+    let environment = cargo_environment(runtime, environment)?;
     runtime
         .phase(
             &format!("{counter} CARGO - SyncDash {} Desktop", tier.output_label()),
@@ -146,7 +150,7 @@ pub(crate) fn cli_environment(
     cache: Option<&Path>,
 ) -> BuildResult<Vec<(String, Option<String>)>> {
     let mut environment =
-        cargo_environment(runtime, &Tier::Dist.release_environment(runtime.host()));
+        cargo_environment(runtime, &Tier::Dist.release_environment(runtime.host()))?;
     if let Some(cache) = cache {
         // Cargo expands template variables in build.build-dir. Only accept the
         // literal directory bound and verified by the snapshot worker.
@@ -186,7 +190,7 @@ fn cli_step(
 /// packed size and whether a running instance of that copy had to be stopped
 /// for the overwrite — the caller relaunches it once the pack is complete.
 fn pack_desktop_tier(runtime: &Runtime, tier: Tier) -> BuildResult<(u64, bool)> {
-    let source = desktop_binary(runtime);
+    let source = desktop_binary(runtime)?;
     if runtime.host() == Host::Macos {
         runtime.run(
             "chmod",
@@ -227,7 +231,11 @@ pub(crate) fn build_installer(runtime: &Runtime, package: Package) -> BuildResul
     require_installer_processes_stopped(runtime)?;
     require_installer_disk_images_unmounted(runtime)?;
     if package == Package::LegacyInstaller {
-        free_exact_executable(runtime, &desktop_binary(runtime), "syncdash-desktop source")?;
+        free_exact_executable(
+            runtime,
+            &desktop_binary(runtime)?,
+            "syncdash-desktop source",
+        )?;
     } else {
         require_package_outputs_idle(runtime)?;
     }
