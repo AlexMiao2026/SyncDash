@@ -165,6 +165,15 @@ coverage as `partial` with 0 steps and the number of pending items. The task its
 All 12 scopes in the December 2026 audit select `review`, so without a confirmation they are
 blocked. With every required confirmation their checks run, and coverage is still `partial`.
 
+A step lists `consumers` only as the rules name them. `owner` is the module that owns a changed
+path and selected the check through `checks`. `imports` is a module reached through the owner's
+`also` or an additive path overlay, as the owner of that check in its suite. It becomes
+`contract` when the changed path has an overlay that adds `bindings`, or is a Rust wire export.
+Side checks such as typecheck, selectors that no suite owns, such as `integration:apply_ops#ledger_`,
+and change-intent flags name no consumer. The full suite lists the union of the checks it replaces
+and omits the field above Builder's limit of 512. Separate lanes are pending items, not steps, so
+no step names a `platform` consumer.
+
 An undeclared stage is a handoff, as in the native plan. `--stage classify` never runs
 anything and publishes no selection. User-supplied references and reasons stay out of it.
 

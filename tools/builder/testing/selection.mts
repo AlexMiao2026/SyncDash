@@ -164,6 +164,20 @@ export function readMatrix() {
   return parseMatrix(JSON.parse(readFileSync(policyFile, 'utf8')));
 }
 
+// A module that uses what changed, named only from the rules that selected a check.
+export interface Consumer {
+  module: string;
+  kind: 'owner' | 'imports' | 'contract';
+}
+
+// Modules whose own checks include this one. A direct Node selector is its own module.
+// A side check such as typecheck belongs to no module.
+function modulesOf(matrix: Matrix, check: string) {
+  if (sideChecks.includes(check)) return [];
+  const found = Object.entries(matrix.rules).filter(([, rule]) => rule.own.includes(check)).map(([key]) => key);
+  return found.length || !/^(ui|audit):/.test(check) ? found : [check];
+}
+
 export interface Selection {
   paths: string[];
   deleted?: string[];
@@ -191,6 +205,12 @@ export function select(matrix: Matrix, input: Selection) {
   const separate = new Set<string>();
   const impact = new Set<string>();
   const rows: {path: string, owner: string, floor: number, level: number, checks: string[]}[] = [];
+  const consumers = new Map<string, Map<string, Consumer>>();
+  function uses(check: string, found: Consumer) {
+    const known = consumers.get(check) ?? new Map<string, Consumer>();
+    known.set(found.module + '\0' + found.kind, found);
+    consumers.set(check, known);
+  }
   let highest = level;
   let pending = minimum;
 
@@ -204,9 +224,22 @@ export function select(matrix: Matrix, input: Selection) {
     const isolated = preliminary && paths.length === 1 && !modules.length && !level &&
       !overlays.length && !input.deleted?.length;
     const local = new Set(isolated && rule.iterate?.[path] ? rule.iterate[path] : rule.own);
-    if (selected >= 2) for (const s of rule.also) local.add(s);
+    // A module request changes nothing, so nobody uses a change.
+    const real = !!path && key !== 'unmapped' && key !== 'requested';
+    if (real) for (const s of local) uses(s, { module: key, kind: 'owner' });
+    // A path that needs its generated bindings checked is a wire contract for everyone who uses it.
+    const kind = overlays.some(v => !intent.includes(v) && v.add?.includes('bindings')) ? 'contract' : 'imports';
+    const consume = (checks: string[]) => {
+      if (path) for (const s of checks) for (const module of modulesOf(matrix, s)) uses(s, { module, kind });
+    };
+    if (selected >= 2) {
+      for (const s of rule.also) local.add(s);
+      consume(rule.also);
+    }
     if (!preliminary || selected >= 2) {
       for (const v of overlays) for (const s of v.add ?? []) local.add(s);
+      // Path overlays name the other modules that use this file. Change intent names none.
+      for (const v of overlays) if (!intent.includes(v)) consume(v.add ?? []);
       if (path.endsWith('.rs') && !path.startsWith('tools/builder/')) {
         local.add('format');
         local.add(path.startsWith('Dev/src-tauri/') ? 'lint:desktop' : 'lint:core');
@@ -222,7 +255,10 @@ export function select(matrix: Matrix, input: Selection) {
       for (const v of [rule, ...overlays]) for (const lane of v.separate ?? []) separate.add(lane);
     }
     for (const s of local) {
-      for (const member of matrix.nodeGroups?.[s] ?? []) local.add(member);
+      for (const member of matrix.nodeGroups?.[s] ?? []) {
+        local.add(member);
+        for (const found of consumers.get(s)?.values() ?? []) uses(member, found);
+      }
       checks.add(s);
     }
     rows.push({ path, owner: key, floor, level: selected, checks: [...local] });
@@ -255,11 +291,17 @@ export function select(matrix: Matrix, input: Selection) {
     add('', 'requested', { paths: [], floor: minimum, own: [], also: [] });
   }
   if (highest === 3) {
-    for (const s of checks) if (!sideChecks.includes(s) || s === 'bindings') checks.delete(s);
+    for (const s of checks) {
+      if (sideChecks.includes(s) && s !== 'bindings') continue;
+      checks.delete(s);
+      for (const found of consumers.get(s)?.values() ?? []) uses('full', found);
+    }
     checks.add('full');
   }
+  const named = [...checks].filter(s => consumers.has(s)).map(s => [s, [...consumers.get(s)!.values()]
+    .sort((a, b) => a.module.localeCompare(b.module) || a.kind.localeCompare(b.kind))] as const);
   return { rows, level: highest, pending, blocked, impact: [...impact],
-    separate: [...separate].sort(), checks: [...checks].sort() };
+    separate: [...separate].sort(), checks: [...checks].sort(), consumers: Object.fromEntries(named) };
 }
 
 // The example counts describe a particular host and revision. The obligations survive new tests.

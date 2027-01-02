@@ -88,7 +88,7 @@ export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
   const local = evaluate(matrix, changes, opts, policyChanged);
   const handoff = opts.stage === 'iterate' && local.rows.length
     ? evaluate(matrix, changes, { ...opts, stage: 'handoff' }, policyChanged) : undefined;
-  const { required, duties: _, ...plan } = local;
+  const { required, duties: _, consumers, ...plan } = local;
   const unverified: string[] = [];
   const verified = decisions(opts.verified);
   const omitted = decisions(opts.omit);
@@ -109,7 +109,7 @@ export function checkpoint(matrix: Matrix, changes: Changes, opts: Options) {
   // Intent alone selects nothing. The run refuses it, so it must not look like an empty change.
   const unscoped = plan.rows.length > 0 && !plan.checks.length && !lanes.length;
   if (unscoped) duties.push({ id: 'scope', kind: 'manual', reason: noScope });
-  const obligations = { rows, duties, unscoped, lanes: separate.map(decide) };
+  const obligations = { rows, duties, unscoped, consumers, lanes: separate.map(decide) };
   // Only the declared local checks qualify. Consumers, risk overlays and pending work stay queued.
   const quick = plan.level === 1 && plan.pending === 1 && plan.rows.length > 0 &&
     !plan.blocked.length && !required.length && !lanes.length && !opts.flags.length &&

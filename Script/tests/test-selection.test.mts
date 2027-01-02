@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { checkpoint, options, type Changes } from '../../tools/builder/testing/checkpoint.mts';
-import { parseMatrix, policyFile, readMatrix, replayExamples, select } from '../../tools/builder/testing/selection.mts';
+import { directSelector, owner, parseMatrix, policyFile, readMatrix, replayExamples, select } from '../../tools/builder/testing/selection.mts';
 import { summarize } from '../../tools/builder/testing/summary.mts';
+import { selector } from '../../tools/builder/testing/catalog.mts';
+import { readdirSync, readFileSync } from 'node:fs';
 
 const matrix = readMatrix();
 const logs = 'Dev/typescript/core/domain/runs/logs.ts';
@@ -283,6 +285,18 @@ test('only an isolated geometry edit may defer the other results checks', () => 
   assert.throws(() => parseMatrix(bad), /Invalid iteration subset/);
 });
 
+// Builder's reader rules for one step's consumers.
+function readable(step: { id: string, consumers?: { module: string, kind: string }[] }) {
+  if (!step.consumers) return;
+  const label = (text: string) => !!text.trim() && text.length <= 1024 && !/[\u0000-\u001f\u007f-\u009f]/.test(text);
+  assert.ok(step.consumers.length > 0 && step.consumers.length <= 512, step.id);
+  assert.equal(new Set(step.consumers.map(c => c.module + '\0' + c.kind)).size, step.consumers.length, step.id);
+  for (const c of step.consumers) {
+    assert.deepEqual(Object.keys(c).sort(), ['kind', 'module']);
+    assert.ok(label(c.module) && label(c.kind), step.id);
+  }
+}
+
 function published(paths: string[], args: string[], extra: Partial<Changes> = {}) {
   const input = { ...changes, paths, ...extra };
   const opts = options(args);
@@ -353,6 +367,7 @@ test('the public summary accounts for every native check, lane, obligation and u
       const label = [...inputs, decided, ...paths, dirty].join(' ');
       assert.deepEqual(found.sort(), [...expected].sort(), label);
       assert.doesNotMatch(JSON.stringify(selection), /private/);
+      for (const step of selection.steps) readable(step);
       if (selection.steps.length) seen.executable++;
       if ([...expected.values()].includes('confirmed')) seen.confirmed++;
       if (decided) seen[decided]++;
@@ -388,7 +403,7 @@ test('the summary follows the declared stage and keeps a default handoff as the 
   assert.deepEqual(published(geometry, []).selection, handoff);
   assert.deepEqual(handoff.steps[4], {
     id: 'ui:virtual-geometry', kind: 'ui', host: 'any', target: 'virtual-geometry', filters: [], needs: [],
-    covers: ['results'], reasons: ['results: handoff L1'],
+    covers: ['results'], reasons: ['results: handoff L1'], consumers: [{ module: 'results', kind: 'owner' }],
   });
   assert.match(handoff.selector, /^[0-9a-f]{64}$/);
 });
@@ -413,4 +428,110 @@ test('each separate lane declares whether it needs another host or a person', ()
   }
   // Earlier revisions are still replayed from Git history.
   assert.ok(parseMatrix({ ...matrix, lanes: undefined }));
+});
+
+test('step consumers name exactly the modules that the rules connect to the changed path', () => {
+  // Read the suite and policy sources directly instead of the compiled matrix.
+  const suites = readdirSync('tools/testing/modules').map(id =>
+    JSON.parse(readFileSync('tools/testing/modules/' + id + '/suite.json', 'utf8')));
+  const policy = JSON.parse(readFileSync('tools/testing/policy.json', 'utf8'));
+  const groups: Record<string, string[]> = policy.nodeGroups ?? {};
+  const group = (checks: string[]) => checks.flatMap(check => [check, ...(groups[check] ?? [])]);
+  const holders = new Map<string, string[]>();
+  for (const suite of suites) for (const id of suite.checks) {
+    const check = selector(id);
+    holders.set(check, [...holders.get(check) ?? [], suite.id]);
+  }
+  const side = ['adapter', 'bindings', 'typecheck', 'review', 'format', 'lint:core', 'lint:desktop', 'full'];
+  const modulesOf = (check: string) => side.includes(check) ? []
+    : holders.get(check) ?? (/^(ui|audit):/.test(check) ? [check] : []);
+  const glob = (pattern: string, path: string) => pattern.endsWith('/**') ? path.startsWith(pattern.slice(0, -2)) : pattern === path;
+  function expected(path: string) {
+    const suite = suites.find(item => item.id === owner(matrix, path))!;
+    const overlays: { paths: string[], floor: number, add: string[] }[] = policy.additive_checks
+      .filter((v: { paths: string[] }) => v.paths.some(p => p.endsWith('/') ? path.startsWith(p) : p === path));
+    assert.ok(suite.paths.some((pattern: string) => glob(pattern, path)), path);
+    const kind = overlays.some(v => v.add.includes('bindings')) ? 'contract' : 'imports';
+    const found = new Map<string, Set<string>>();
+    const note = (check: string, module: string, as: string) =>
+      found.set(check, (found.get(check) ?? new Set()).add(module + ' ' + as));
+    for (const check of group(suite.checks.map(selector))) note(check, suite.id, 'owner');
+    const others = [...(Math.max(suite.tier, ...overlays.map(v => v.floor)) >= 2 ? suite.also : []),
+      ...overlays.flatMap(v => v.add)];
+    for (const check of others) for (const member of group([check])) {
+      for (const module of modulesOf(check)) note(member, module, kind);
+    }
+    return found;
+  }
+  const exact = [...Object.values(matrix.rules), ...matrix.additive_checks].flatMap(rule => rule.paths)
+    .filter(path => !path.endsWith('/') && owner(matrix, path) && !directSelector(path));
+  let compared = 0;
+  const kinds = new Set<string>();
+  for (const path of new Set(exact)) {
+    const { plan, selection } = published([path], ['--reviewed', '--tooling-only', 'test']);
+    if (plan.level === 3 || plan.blocked.length) continue;
+    const want = expected(path);
+    for (const step of selection.steps) {
+      readable(step);
+      const got = (step.consumers ?? []).map(c => c.module + ' ' + c.kind).sort();
+      assert.deepEqual(got, [...want.get(step.id) ?? []].sort(), path + ' ' + step.id);
+      got.forEach(item => kinds.add(item.split(' ')[1]));
+      compared++;
+    }
+  }
+  assert.ok(compared > 300, String(compared));
+  assert.deepEqual([...kinds].sort(), ['contract', 'imports', 'owner']);
+
+  const consumers = (paths: string[], ...args: string[]) => Object.fromEntries(published(paths, args).selection.steps
+    .map(step => [step.id, step.consumers?.map(c => c.module + ' ' + c.kind)]));
+  const geometry = 'Dev/typescript/ui/features/compare-results/model/virtualGeometry.ts';
+  assert.deepEqual(consumers([geometry], '--stage', 'iterate'), { 'ui:virtual-geometry': ['results owner'] });
+  // Read by hand from the roots, job-editor, history, logs-ui, events and plan-contract suites.
+  assert.deepEqual(consumers(['Dev/typescript/ui/features/roots/model/configPills.ts']), {
+    'ui:config-pills': ['job-editor imports'], 'ui:endpoint-readiness': ['roots owner'],
+    'ui:path-history': ['roots owner'], 'ui:root-editor': ['roots owner'], typecheck: undefined,
+  });
+  assert.deepEqual(consumers(['Dev/src/application/run/history/migration.rs'], '--reviewed'), {
+    format: undefined, 'lint:core': undefined,
+    'core:run::history::': ['history owner'], 'core:obs::logging::': ['history owner'],
+    'ui:log-parsing': ['logs-ui imports'], 'integration:apply_ops#ledger_': undefined,
+    'desktop:features::operations::events::': ['events imports'],
+  });
+  // A module request changes no path, so it names no consumer.
+  for (const step of published([], ['--module', 'run-scope', '--reviewed']).selection.steps) {
+    assert.equal(step.consumers, undefined, step.id);
+  }
+  // Change intent raises the level and adds checks, but names nobody who uses the file.
+  const wired = consumers([geometry], '--flag', 'wire');
+  assert.equal(wired['audit:ipc-capabilities'], undefined);
+  assert.deepEqual(wired['ui:run-scope'], modulesOf('ui:run-scope').map(module => module + ' imports'));
+  const history = consumers(['Dev/src/application/run/history/migration.rs']);
+  assert.equal(history['integration:apply_ops#ledger_'], undefined);
+  assert.deepEqual(history['ui:log-parsing'], ['logs-ui imports']);
+  const vectors = consumers(['Dev/typescript/core/types/generated/comparePlanRuleVectors.ts'], '--reviewed');
+  assert.deepEqual(vectors['ui:compare-plan-rules'], ['plan-contract contract']);
+});
+
+test('a step names up to 512 consumers and otherwise leaves them to covers and reasons', () => {
+  // Builder's reader accepts 512. Every module that owns ui:grouping uses the edge file through also.
+  function grouping(owners: number) {
+    const wide = structuredClone(matrix);
+    for (let n = 0; n < owners; n++) wide.rules['wide-' + n] = { paths: ['wide/' + n + '/'], floor: 1, own: ['ui:grouping'], also: [] };
+    wide.rules.edge = { paths: ['edge/'], floor: 2, own: ['ui:display-path'], also: ['ui:grouping'] };
+    const input = { ...changes, paths: ['edge/a.ts'] };
+    const opts = options(['--reviewed']);
+    const step = summarize(wide, checkpoint(wide, input, opts), input, opts).steps.find(s => s.id === 'ui:grouping')!;
+    readable(step);
+    return step;
+  }
+  const owners = Object.keys(matrix.rules).filter(key => matrix.rules[key].own.includes('ui:grouping')).length;
+  assert.equal(grouping(512 - owners).consumers?.length, 512);
+  const over = grouping(513 - owners);
+  assert.equal(over.consumers, undefined);
+  assert.ok(over.covers.includes('edge'));
+  // The full suite of a wide change keeps its union below that limit.
+  const paths = [...new Set(Object.values(matrix.rules).flatMap(rule => rule.paths).filter(path => !path.endsWith('/')))];
+  const full = published(paths, ['--reviewed', '--allow-full', '--tooling-only', 'test']).selection.steps
+    .find(step => step.id === 'full')!;
+  assert.ok(full.consumers!.length > 64, String(full.consumers?.length));
 });

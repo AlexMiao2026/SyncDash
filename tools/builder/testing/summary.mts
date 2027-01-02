@@ -11,10 +11,11 @@ import { NativeFailure } from './diagnostics.mts';
 import { digest } from './evidence.mts';
 import { ordered } from './runner.mts';
 import { parseRustSelector } from './rust.mts';
-import { sideChecks, type Matrix } from './selection.mts';
+import { sideChecks, type Consumer, type Matrix } from './selection.mts';
 
 const maxReceipt = 8192;
 const maxReport = 262_144;
+const maxConsumers = 512;
 
 interface Step {
   id: string;
@@ -25,6 +26,7 @@ interface Step {
   needs: string[];
   covers: string[];
   reasons: string[];
+  consumers?: Consumer[];
 }
 export interface Summary {
   version: 1;
@@ -42,6 +44,11 @@ export interface Outcome {
 }
 type Plan = ReturnType<typeof checkpoint>;
 type Rows = Plan['rows'];
+
+// Builder's label rule: printable, not blank, at most 1,024 characters.
+function isLabel(text: string) {
+  return !!text.trim() && [...text].length <= 1024 && !/\p{Cc}/u.test(text);
+}
 
 // Both hosts must agree, so checkout line endings cannot take part.
 function identity(matrix: Matrix) {
@@ -65,11 +72,15 @@ function describe(check: string, plan: Plan, stage: string): Step {
     ? parseRustSelector(check) : undefined;
   const rows = ownersOf(check, plan.rows);
   const reasons = rows.map(row => row.owner + ': ' + stage + ' L' + row.level);
+  const consumers = plan.obligations.consumers[check] ?? [];
+  if (consumers.some(c => !isLabel(c.module))) throw new Error('Invalid consumer module for ' + check);
+  // Builder accepts 512. A longer list would have to drop someone, so it stays with covers and reasons.
   return {
     id: check, kind, host: 'any', target: rust?.target ?? rest.join(':'),
     filters: rust?.prefix ? [rust.prefix] : [], needs: [],
     covers: [...new Set(rows.map(row => row.owner))],
     reasons: reasons.length ? [...new Set(reasons)] : [stage + ' L' + plan.level],
+    ...(consumers.length && consumers.length <= maxConsumers ? { consumers } : {}),
   };
 }
 
