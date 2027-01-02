@@ -73,14 +73,14 @@ function describe(check: string, plan: Plan, stage: string): Step {
   const rows = ownersOf(check, plan.rows);
   const reasons = rows.map(row => row.owner + ': ' + stage + ' L' + row.level);
   const consumers = plan.obligations.consumers[check] ?? [];
-  if (consumers.some(c => !isLabel(c.module))) throw new Error('Invalid consumer module for ' + check);
-  // Builder accepts 512. A longer list would have to drop someone, so it stays with covers and reasons.
+  // Builder accepts 512 valid labels. Dropping someone would misstate the list, so it stays with covers and reasons.
+  const named = consumers.length <= maxConsumers && consumers.every(c => isLabel(c.module));
   return {
     id: check, kind, host: 'any', target: rust?.target ?? rest.join(':'),
     filters: rust?.prefix ? [rust.prefix] : [], needs: [],
     covers: [...new Set(rows.map(row => row.owner))],
     reasons: reasons.length ? [...new Set(reasons)] : [stage + ' L' + plan.level],
-    ...(consumers.length && consumers.length <= maxConsumers ? { consumers } : {}),
+    ...(consumers.length && named ? { consumers } : {}),
   };
 }
 

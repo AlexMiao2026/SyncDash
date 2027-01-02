@@ -514,9 +514,9 @@ test('step consumers name exactly the modules that the rules connect to the chan
 
 test('a step names up to 512 consumers and otherwise leaves them to covers and reasons', () => {
   // Builder's reader accepts 512. Every module that owns ui:grouping uses the edge file through also.
-  function grouping(owners: number) {
+  function grouping(owners: number, label = 'wide-') {
     const wide = structuredClone(matrix);
-    for (let n = 0; n < owners; n++) wide.rules['wide-' + n] = { paths: ['wide/' + n + '/'], floor: 1, own: ['ui:grouping'], also: [] };
+    for (let n = 0; n < owners; n++) wide.rules[label + n] = { paths: ['wide/' + n + '/'], floor: 1, own: ['ui:grouping'], also: [] };
     wide.rules.edge = { paths: ['edge/'], floor: 2, own: ['ui:display-path'], also: ['ui:grouping'] };
     const input = { ...changes, paths: ['edge/a.ts'] };
     const opts = options(['--reviewed']);
@@ -529,6 +529,10 @@ test('a step names up to 512 consumers and otherwise leaves them to covers and r
   const over = grouping(513 - owners);
   assert.equal(over.consumers, undefined);
   assert.ok(over.covers.includes('edge'));
+  // A label Builder would refuse leaves the list out in the same way.
+  const unnamed = grouping(1, 'x'.repeat(1024));
+  assert.equal(unnamed.consumers, undefined);
+  assert.ok(unnamed.covers.includes('edge'));
   // The full suite of a wide change keeps its union below that limit.
   const paths = [...new Set(Object.values(matrix.rules).flatMap(rule => rule.paths).filter(path => !path.endsWith('/')))];
   const full = published(paths, ['--reviewed', '--allow-full', '--tooling-only', 'test']).selection.steps

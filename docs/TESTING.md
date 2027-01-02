@@ -171,7 +171,8 @@ path and selected the check through `checks`. `imports` is a module reached thro
 `contract` when the changed path has an overlay that adds `bindings`, or is a Rust wire export.
 Side checks such as typecheck, selectors that no suite owns, such as `integration:apply_ops#ledger_`,
 and change-intent flags name no consumer. The full suite lists the union of the checks it replaces
-and omits the field above Builder's limit of 512. Separate lanes are pending items, not steps, so
+and, like any step, omits the field above Builder's limit of 512 or when a module name is not a
+valid Builder label. Covers and reasons still name those modules. Separate lanes are pending items, not steps, so
 no step names a `platform` consumer.
 
 An undeclared stage is a handoff, as in the native plan. `--stage classify` never runs

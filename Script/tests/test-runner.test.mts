@@ -15,6 +15,9 @@ import { suites } from '../../tools/builder/testing/suites.mts';
 import { directSelector, readMatrix } from '../../tools/builder/testing/selection.mts';
 import { tracker, withOutcomes, type Outcome, type Summary } from '../../tools/builder/testing/summary.mts';
 
+// A fixture run is never the outer queued run, whose worker flag and report paths it would inherit.
+const unqueued = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^BUILDER_(TEST|QUEUE)_/.test(key)));
+
 const inventory = {
   rust: ['core', 'desktop'].map(target => ({ target, names: ['pipeline::one'] })),
   node: ['Script/tests/a.test.mts', 'Script/audits/b.audit.mts'].map(file => ({ file, names: ['case two'] })),
@@ -257,7 +260,7 @@ test('history follows the verification result independently of receipts and prev
     const outcome = join(root, 'outcome-' + seen.size + '.json');
     const result = spawnSync(process.execPath, [
       '--experimental-strip-types', '--import', './git.mjs', resolve('tools/builder/testing/cli.mts'), mode, '--json', ...args,
-    ], { cwd: root, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined,
+    ], { cwd: root, encoding: 'utf8', env: { ...unqueued, NODE_TEST_CONTEXT: undefined,
       RUN_HISTORY_DIR: mirror, RUN_HISTORY_PARENT_ID: 'fixture', BUILDER_TEST_RECEIPT: outcome } });
     const report = JSON.parse(result.stdout);
     const files = existsSync(local) ? readdirSync(local, { recursive: true, encoding: 'utf8' })
@@ -367,7 +370,7 @@ test('a queued run records its selection first and accounts for every selected c
     count++;
     const child = spawnSync(process.execPath, ['--experimental-strip-types', '--import', './git.mjs',
       resolve('tools/builder/testing/cli.mts'), 'run', '--json', ...args], { cwd: root, encoding: 'utf8', env: {
-      ...process.env, NODE_TEST_CONTEXT: undefined, RUN_HISTORY_DIR: join(root, 'mirror'), ...paths, ...env } });
+      ...unqueued, NODE_TEST_CONTEXT: undefined, RUN_HISTORY_DIR: join(root, 'mirror'), ...paths, ...env } });
     const read = (name: string) => existsSync(paths['BUILDER_TEST_' + name])
       ? JSON.parse(readFileSync(paths['BUILDER_TEST_' + name], 'utf8')) : undefined;
     const report = JSON.parse(child.stdout);
